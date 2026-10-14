@@ -8,7 +8,7 @@ set -u
 # port captured for `stop`, and the security/validation guardrails.
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-LAUNCHER="$ROOT/bin/ai-sandbox"
+LAUNCHER="$ROOT/bin/oc-sandbox"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/dockerbin" "$TMP/ocbin" "$TMP/home" "$TMP/project"

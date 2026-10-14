@@ -2,7 +2,7 @@
 set -u
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-LAUNCHER="$ROOT/bin/ai-sandbox"
+LAUNCHER="$ROOT/bin/oc-sandbox"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin" "$TMP/home" "$TMP/project"
@@ -163,7 +163,7 @@ cleanup_bwrap
 if run_bwrap serve start --runtime bwrap --tool opencode@1.18.31 "$TMP/project"; then
   ok=1
   grep -q 'version pins are ignored' "$TMP/err" || ok=0
-  grep -q "connect a client with 'asb serve attach'" "$TMP/out" || ok=0
+  grep -q "connect a client with 'oc-sandbox serve attach'" "$TMP/out" || ok=0
   grep -q 'password from OPENCODE_SERVER_PASSWORD' "$TMP/out" && ok=0
   if [[ "$ok" == 1 ]]; then echo 'PASS: bwrap serve warns on a version pin and follows the host version'
   else echo "FAIL: pin warning/connect message: err=[$(cat "$TMP/err")] out=[$(cat "$TMP/out")]"; fail=1; fi

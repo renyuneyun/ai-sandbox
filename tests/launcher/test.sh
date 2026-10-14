@@ -172,13 +172,6 @@ assert_eq "parse: tool equals form keeps @version" "opencode@v2.0.18" "$CLI_TOOL
 parse_launcher_args --git-preset=relaxed
 assert_eq "parse: git-preset equals form" "relaxed" "${CLI_GIT_PRESET:-}"
 
-parse_launcher_args serve start --tool=opencode --hostname=lo --port=5080 /ws
-assert_eq "parse: serve equals form tool" "opencode" "$CLI_TOOL"
-assert_eq "parse: serve equals form action" "start" "$SERVE_ACTION"
-assert_eq "parse: serve equals form hostname" "127.0.0.1" "$SERVE_HOSTNAME"
-assert_eq "parse: serve equals form port" "5080" "$SERVE_PORT"
-assert_eq "parse: serve equals form workspace" "/ws" "$WORKSPACE_ARG"
-
 if parse_launcher_args --allow-local-git=true >/dev/null 2>&1; then bad "parse: flag with equals value rejected"; else ok "parse: flag with equals value rejected"; fi
 
 # Reset state

@@ -14,19 +14,16 @@ for _mod in common mounts docker bwrap; do
   source "$SANDBOX_COMPOSE_DIR/lib/$_mod.sh"
 done
 
-
 # Print the CLI usage reference. Kept outside the main guard for testability,
 # and as the single source of truth for the launcher's own options — keep it in
 # sync with the shell completion files when options/tools/aliases change (see
 # docs/development.md "Keeping docs in sync").
 print_help() {
   cat <<'EOF'
-ai-sandbox - run a coding agent (Claude Code, Codex, or OpenCode) inside a Docker sandbox
+ai-sandbox - run a coding agent (Claude Code, Codex, or OpenCode) inside a sandbox
 
 USAGE:
   ai-sandbox [OPTIONS] [WORKSPACE] [-- TOOL_ARGS...]
-  ai-sandbox serve <start|stop|attach> [OPTIONS] [WORKSPACE]
-  ai-sandbox openchamber <start|stop> [OPTIONS] [WORKSPACE]
 
 OPTIONS:
   --tool <claude|codex|opencode>  Which tool to run (default: claude). Append
@@ -50,16 +47,6 @@ OPTIONS:
                                    sandbox (repeatable). FLAGS defaults to ro;
                                    use :rw to allow writes. Same grammar as
                                    mounts.extra in the config.
-  --hostname <ADDRESS|all|lo>      Server bind address (default: all / 0.0.0.0).
-  --port <PORT>                     Server port (default: 4096).
-  --headless                        API-only server (OpenCode v1 only; no-op for v2).
-  --ui-port <PORT>                  openchamber only: OpenChamber UI port. Default:
-                                   3000, or the next free port when taken. When
-                                   given explicitly, an occupied port is an error.
-  --ui-host <ADDRESS|all|lo>        openchamber only: UI bind address (default:
-                                   all / 0.0.0.0, reachable on LAN/ZeroTier).
-  --keep-server                     openchamber stop only: stop the UI but leave the
-                                   sandboxed OpenCode server running.
   -h, --help                       Show this help and exit.
   -V, --version                    Show the version and exit.
 
@@ -77,23 +64,13 @@ EXAMPLES:
   ai-sandbox
   ai-sandbox --tool codex
   ai-sandbox --tool opencode@v2.5.0 ~/my-project
-  asb serve start ~/my-project
-  asb serve attach ~/my-project
-  asb serve stop ~/my-project
-  asb openchamber start ~/my-project
-  asb openchamber stop ~/my-project
   asb --mount ~/.cache/opencode:rw ~/my-project
   ai-sandbox ~/my-project -- --resume
   asb-codex -- --model gpt-5.4
 
-OPENCHAMBER:
-  'openchamber start' starts the sandboxed OpenCode server (as 'serve start'
-  does) and then starts the OpenChamber web UI ON THE HOST, attached to that
-  server. The agent runs in the sandbox; OpenChamber's own terminal/git features
-  run on the host. It requires the 'openchamber' binary on PATH and OpenCode v2
-  (2.0.20+). Passwords come from OPENCODE_PASSWORD / OPENCODE_SERVER_PASSWORD
-  (server) and OPENCHAMBER_UI_PASSWORD (UI); when unset, an insecure default is
-  used, printed, and warned about.
+OPENCODE SERVER / OPENCHAMBER:
+  The 'serve' and 'openchamber' subcommands now live in 'oc-sandbox'. The
+  'ai-sandbox oc ...' form is a temporary alias; run 'oc-sandbox --help'.
 
 CONFIGURATION:
   Per-project:   $WORKSPACE_DIR/.ai-sandbox.yaml
@@ -111,26 +88,17 @@ parse_launcher_args() {
   CLI_READ_HOME=""
   CLI_HELP=false
   CLI_MOUNTS=()
-  SERVE_ACTION=""
-  SERVE_HOSTNAME="0.0.0.0"
-  SERVE_PORT="4096"
-  SERVE_HEADLESS=false
-  OPENCHAMBER_ACTION=""
-  OPENCHAMBER_UI_PORT=""
-  OPENCHAMBER_UI_HOST=""
-  OPENCHAMBER_KEEP_SERVER=false
   WORKSPACE_ARG=""
   TOOL_USER_ARGS=()
 
   # Accept the "--opt=value" single-token form alongside "--opt value" by
   # expanding it into the two-token form the cases below already handle. Only
-  # value-taking options are split; a flag given a "=" value (e.g.
-  # --headless=true) is left intact and rejected by the unsupported-option
-  # catch-all below.
+  # value-taking options are split; a flag given a "=" value is left intact and
+  # rejected by the unsupported-option catch-all below.
   local _asb_args=()
   while (($#)); do
     case "$1" in
-      --tool=*|--git-preset=*|--hostname=*|--port=*|--runtime=*|--ui-port=*|--ui-host=*|--mount=*)
+      --tool=*|--git-preset=*|--runtime=*|--mount=*)
         _asb_args+=("${1%%=*}" "${1#*=}")
         ;;
       *)
@@ -143,30 +111,6 @@ parse_launcher_args() {
     set -- "${_asb_args[@]}"
   fi
 
-  if [[ "${1:-}" == serve ]]; then
-    shift
-    case "${1:-}" in
-      -h|--help) CLI_HELP=true; return 0 ;;
-    esac
-    SERVE_ACTION="${1:-}"
-    case "$SERVE_ACTION" in
-      start|stop|attach) shift ;;
-      *) launcher_error "serve requires start, stop or attach"; return ;;
-    esac
-  elif [[ "${1:-}" == openchamber ]]; then
-    shift
-    case "${1:-}" in
-      -h|--help) CLI_HELP=true; return 0 ;;
-    esac
-    OPENCHAMBER_ACTION="${1:-}"
-    case "$OPENCHAMBER_ACTION" in
-      start) SERVE_ACTION=start ;;
-      stop)  SERVE_ACTION=stop ;;
-      *) launcher_error "openchamber requires start or stop"; return ;;
-    esac
-    shift
-  fi
-
   while (($#)); do
     case "$1" in
       -h|--help)
@@ -174,7 +118,6 @@ parse_launcher_args() {
         return 0
         ;;
       --)
-        [[ -z "$SERVE_ACTION" ]] || { launcher_error "serve does not accept tool arguments"; return; }
         shift
         TOOL_USER_ARGS=("$@")
         return 0
@@ -207,41 +150,6 @@ parse_launcher_args() {
         CLI_TOOL="$2"
         shift 2
         ;;
-      --hostname)
-        [[ "$SERVE_ACTION" == start && $# -ge 2 && -n "$2" ]] || { launcher_error "--hostname requires a server address after serve/openchamber start"; return; }
-        case "$2" in
-          all) SERVE_HOSTNAME="0.0.0.0" ;;
-          lo) SERVE_HOSTNAME="127.0.0.1" ;;
-          local) launcher_error "--hostname local is no longer supported; use lo for loopback"; return ;;
-          *) SERVE_HOSTNAME="$2" ;;
-        esac
-        shift 2
-        ;;
-      --port)
-        [[ "$SERVE_ACTION" == start && $# -ge 2 && "$2" =~ ^[0-9]+$ && $2 -ge 1 && $2 -le 65535 ]] || { launcher_error "--port requires a number from 1 to 65535 after serve/openchamber start"; return; }
-        SERVE_PORT="$2"
-        shift 2
-        ;;
-      --headless)
-        [[ "$SERVE_ACTION" == start && -z "$OPENCHAMBER_ACTION" ]] || { launcher_error "--headless is valid only for serve start"; return; }
-        SERVE_HEADLESS=true
-        shift
-        ;;
-      --ui-port)
-        [[ -n "$OPENCHAMBER_ACTION" && $# -ge 2 && "$2" =~ ^[0-9]+$ && $2 -ge 1 && $2 -le 65535 ]] || { launcher_error "--ui-port requires a number from 1 to 65535 for openchamber"; return; }
-        OPENCHAMBER_UI_PORT="$2"
-        shift 2
-        ;;
-      --ui-host)
-        [[ -n "$OPENCHAMBER_ACTION" && $# -ge 2 && -n "$2" ]] || { launcher_error "--ui-host requires an address after openchamber"; return; }
-        OPENCHAMBER_UI_HOST="$2"
-        shift 2
-        ;;
-      --keep-server)
-        [[ "$OPENCHAMBER_ACTION" == stop ]] || { launcher_error "--keep-server is valid only for openchamber stop"; return; }
-        OPENCHAMBER_KEEP_SERVER=true
-        shift
-        ;;
       -*)
         launcher_error "unsupported option before --: $1"
         return
@@ -257,388 +165,6 @@ parse_launcher_args() {
     esac
   done
 }
-
-# --- OpenChamber UI (host-side companion to a sandboxed OpenCode server) ---
-
-# Map an --ui-host / openchamber.ui_host value to a bind address. Accepts the
-# same shorthand as the server's --hostname (all / lo) plus any raw address.
-openchamber_ui_host() {  # VALUE
-  case "$1" in
-    ""|all) echo "0.0.0.0" ;;
-    lo)     echo "127.0.0.1" ;;
-    local)  launcher_error "--ui-host local is not supported; use lo for loopback"; return 1 ;;
-    *)      echo "$1" ;;
-  esac
-}
-
-# Insecure, well-known fallbacks used when the user supplies no password. They
-# are only a hint: the launcher prints them and warns, so a real password can be
-# set instead. OpenChamber requires OpenCode 2.0.20+, hence the v2 check below.
-OPENCHAMBER_DEFAULT_SERVER_PASSWORD="opencode"
-OPENCHAMBER_DEFAULT_UI_PASSWORD="openchamber"
-
-# Load the OpenChamber-specific configuration into OC_* globals. Precedence:
-# CLI flag > env var > workspace config > user config > default.
-openchamber_load_config() {
-  local host
-  if [[ -n "$OPENCHAMBER_UI_HOST" ]]; then
-    host="$OPENCHAMBER_UI_HOST"
-  else
-    host="$(resolve SANDBOX_OPENCHAMBER_UI_HOST .openchamber.ui_host all)"
-  fi
-  OC_UI_HOST="$(openchamber_ui_host "$host")" || return 1
-
-  if [[ -n "$OPENCHAMBER_UI_PORT" ]]; then
-    OC_UI_PORT="$OPENCHAMBER_UI_PORT"
-  else
-    # Empty means "let OpenChamber pick 3000 or a free port"; a value (from env
-    # or config) is explicit, so an occupied port is an error.
-    OC_UI_PORT="$(resolve SANDBOX_OPENCHAMBER_UI_PORT .openchamber.ui_port "")"
-  fi
-
-  OC_DATA_DIR="$(resolve SANDBOX_OPENCHAMBER_DATA_DIR .openchamber.data_dir "")"
-  OC_BIN="$(resolve SANDBOX_OPENCHAMBER_BIN .openchamber.bin openchamber)"
-
-  # Passwords: use the user's, or the insecure default we print and warn about.
-  if [[ -n "${OPENCODE_PASSWORD:-}" ]]; then
-    OC_SERVER_PASSWORD="$OPENCODE_PASSWORD"; OC_SERVER_PASSWORD_DEFAULT=false
-  elif [[ -n "${OPENCODE_SERVER_PASSWORD:-}" ]]; then
-    OC_SERVER_PASSWORD="$OPENCODE_SERVER_PASSWORD"; OC_SERVER_PASSWORD_DEFAULT=false
-  else
-    OC_SERVER_PASSWORD="$OPENCHAMBER_DEFAULT_SERVER_PASSWORD"; OC_SERVER_PASSWORD_DEFAULT=true
-  fi
-
-  if [[ -n "${OPENCHAMBER_UI_PASSWORD:-}" ]]; then
-    OC_UI_PASSWORD="$OPENCHAMBER_UI_PASSWORD"; OC_UI_PASSWORD_DEFAULT=false
-  else
-    OC_UI_PASSWORD="$OPENCHAMBER_DEFAULT_UI_PASSWORD"; OC_UI_PASSWORD_DEFAULT=true
-  fi
-}
-
-# Prerequisites that must fail before any container is touched, plus the
-# default-password hints. The binary must exist and the tool must be OpenCode v2
-# (OpenChamber requires 2.0.20+). A missing password is not fatal: it falls back
-# to a weak, printed default with a warning.
-openchamber_prepare_start() {
-  command -v "$OC_BIN" >/dev/null 2>&1 ||
-    { launcher_error "openchamber binary '$OC_BIN' not found; install it with 'npm install -g @openchamber/web', put it on PATH, or set openchamber.bin"; return 1; }
-  local effective="${TOOL_PACKAGE}"
-  if [[ "$RUNTIME" == bwrap ]]; then
-    local hv; hv="$(detect_host_version opencode)"
-    case "${hv#v}" in
-      ''|1|1.*) effective="opencode-ai${hv:+@$hv}" ;;
-      *)        effective="@opencode/cli${hv:+@$hv}" ;;
-    esac
-  fi
-  case "$effective" in
-    @opencode/cli*) ;;
-    *)
-      if [[ "$RUNTIME" == bwrap ]]; then
-        launcher_error "openchamber requires OpenCode 2.0.20+; the host OpenCode is too old for --runtime bwrap; install OpenCode 2.0.20+"
-      else
-        launcher_error "openchamber requires OpenCode 2.0.20+; use --tool opencode@2.x"
-      fi
-      return 1
-      ;;
-  esac
-  if [[ "$OC_SERVER_PASSWORD_DEFAULT" == true ]]; then
-    # Forward the default by name through the shared serve path.
-    export OPENCODE_PASSWORD="$OC_SERVER_PASSWORD"
-    warn_msg "no OpenCode server password set; using the insecure default '$OC_SERVER_PASSWORD' (set OPENCODE_PASSWORD to choose your own)"
-  fi
-  if [[ "$OC_UI_PASSWORD_DEFAULT" == true ]]; then
-    warn_msg "no OpenChamber UI password set; using the insecure default '$OC_UI_PASSWORD' (set OPENCHAMBER_UI_PASSWORD to choose your own)"
-  fi
-}
-
-# Start the host-side OpenChamber UI attached to the sandboxed server, and record
-# its resolved port so 'openchamber stop' can target exactly this instance.
-openchamber_start_ui() {
-  local ui_port out rc=0
-  # 'serve' is the default command, but naming it is explicit and future-proof.
-  # --quiet prints just the resolved port on stdout (the parseable contract).
-  local -a args=(serve --host "$OC_UI_HOST" --quiet)
-  [[ -n "$OC_UI_PORT" ]] && args=(serve --port "$OC_UI_PORT" --host "$OC_UI_HOST" --quiet)
-
-  # Passwords are exported to the child, never passed as arguments.
-  out="$(
-    export OPENCODE_HOST="http://127.0.0.1:${SERVE_PORT}"
-    export OPENCODE_SKIP_START=true
-    export OPENCODE_PASSWORD="$OC_SERVER_PASSWORD"
-    export OPENCHAMBER_UI_PASSWORD="$OC_UI_PASSWORD"
-    [[ -n "$OC_DATA_DIR" ]] && export OPENCHAMBER_DATA_DIR="$OC_DATA_DIR"
-    exec "$OC_BIN" "${args[@]}"
-  )" || rc=$?
-  if (( rc != 0 )); then
-    launcher_error "OpenChamber failed to start (exit $rc); the OpenCode server is still running at http://127.0.0.1:${SERVE_PORT} (stop it with 'asb serve stop')"
-    return 1
-  fi
-
-  # Stable output contract: 'openchamber --quiet' prints the resolved port, or
-  # '<port> pass:<password>' when it generated one.
-  ui_port="$(printf '%s\n' "$out" | head -1 | awk '{print $1}')"
-  [[ "$ui_port" =~ ^[0-9]+$ ]] ||
-    { launcher_error "could not determine the OpenChamber UI port from: $out"; return 1; }
-
-  if [[ -n "$SERVE_STATE_DIR" ]]; then
-    printf '%s\n' "$ui_port" > "$SERVE_STATE_DIR/openchamber.port"
-  fi
-
-  local shown_host="$OC_UI_HOST"
-  [[ "$shown_host" == "0.0.0.0" ]] && shown_host="127.0.0.1"
-  echo "ai-sandbox: OpenChamber UI started at http://$shown_host:$ui_port"
-  if [[ "$shown_host" != "$OC_UI_HOST" ]]; then
-    echo "ai-sandbox: also reachable on the host's LAN and ZeroTier IPv4 addresses"
-  fi
-}
-
-# Stop the recorded OpenChamber UI instance. It targets one port, so a shared
-# data dir with another OpenChamber instance is left untouched.
-openchamber_stop_ui() {
-  local ui_port="$OC_UI_PORT"
-  if [[ -z "$ui_port" && -n "$SERVE_STATE_DIR" && -f "$SERVE_STATE_DIR/openchamber.port" ]]; then
-    ui_port="$(cat "$SERVE_STATE_DIR/openchamber.port")"
-  fi
-  if [[ -z "$ui_port" ]]; then
-    warn_msg "no OpenChamber UI instance is recorded for $WORKSPACE_DIR"
-    return 0
-  fi
-  if command -v "$OC_BIN" >/dev/null 2>&1; then
-    # Pass the same data dir the instance was started with, so a non-default
-    # openchamber.data_dir can still be located.
-    if [[ -n "$OC_DATA_DIR" ]]; then
-      OPENCHAMBER_DATA_DIR="$OC_DATA_DIR" "$OC_BIN" stop --port "$ui_port" >/dev/null 2>&1 || true
-    else
-      "$OC_BIN" stop --port "$ui_port" >/dev/null 2>&1 || true
-    fi
-  fi
-  [[ -n "$SERVE_STATE_DIR" ]] && rm -f "$SERVE_STATE_DIR/openchamber.port"
-  echo "ai-sandbox: stopped OpenChamber UI (port $ui_port)"
-}
-
-# --- Serve runtime state (bwrap backend) ---
-
-# Write the bwrap server record for this workspace. Arguments are KEY=VALUE
-# pairs; the file is replaced atomically so a reader never sees a partial record.
-serve_state_write() {  # KEY=VALUE...
-  [[ -n "$SERVE_STATE_DIR" ]] || return 1
-  mkdir -p -m 700 "$SERVE_STATE_DIR" || return 1
-  local tmp
-  tmp="$(mktemp "$SERVE_STATE_DIR/.state.XXXXXX")" || return 1
-  printf '%s\n' "$@" > "$tmp"
-  mv -f -- "$tmp" "$SERVE_STATE_DIR/serve.state"
-}
-
-# Print the value of KEY from the record. Returns 1 when it is absent.
-serve_state_get() {  # KEY
-  local line
-  [[ -f "$SERVE_STATE_DIR/serve.state" ]] || return 1
-  while IFS= read -r line; do
-    case "$line" in
-      "$1="*) printf '%s' "${line#*=}"; return 0 ;;
-    esac
-  done < "$SERVE_STATE_DIR/serve.state"
-  return 1
-}
-
-# Populate SERVER_PACKAGE, SERVER_COMMAND, and SERVE_HEALTH_PATH for the
-# resolved runtime. Docker uses the requested package; bwrap uses the host
-# OpenCode version (pins are ignored, matching interactive bwrap).
-serve_resolve_shape() {
-  case "$RUNTIME" in
-    bwrap)
-      local hv; hv="$(detect_host_version opencode)"
-      case "${hv#v}" in
-        ''|1|1.*)
-          SERVER_PACKAGE="opencode-ai${hv:+@$hv}"
-          SERVER_COMMAND=web
-          [[ "$SERVE_HEADLESS" == true ]] && SERVER_COMMAND=serve
-          SERVE_HEALTH_PATH=/global/health
-          ;;
-        *)
-          SERVER_PACKAGE="@opencode/cli${hv:+@$hv}"
-          SERVER_COMMAND=serve
-          SERVE_HEALTH_PATH=/api/info
-          ;;
-      esac
-      ;;
-    *)
-      SERVER_PACKAGE="$TOOL_PACKAGE"
-      case "$TOOL_PACKAGE" in
-        opencode-ai*)
-          SERVER_COMMAND=web
-          [[ "$SERVE_HEADLESS" == true ]] && SERVER_COMMAND=serve
-          SERVE_HEALTH_PATH=/global/health
-          ;;
-        @opencode/cli*)
-          SERVER_COMMAND=serve
-          SERVE_HEALTH_PATH=/api/info
-          ;;
-      esac
-      ;;
-  esac
-}
-
-# The env var the sandboxed server reads its password from (mirrors Docker's
-# choice): v1 uses OPENCODE_SERVER_PASSWORD; v2 uses OPENCODE_SERVER_PASSWORD
-# when the user set that, else OPENCODE_PASSWORD.
-serve_bwrap_pw_var() {  # PACKAGE
-  case "$1" in
-    opencode-ai*) printf '%s' OPENCODE_SERVER_PASSWORD ;;
-    *) if [[ -n "${OPENCODE_SERVER_PASSWORD:-}" ]]; then printf '%s' OPENCODE_SERVER_PASSWORD; else printf '%s' OPENCODE_PASSWORD; fi ;;
-  esac
-}
-
-# Probe a detached bwrap server on loopback until it answers or the process
-# dies. PW is supplied through the environment, never argv. Returns 0 when ready.
-serve_probe_bwrap() {  # PW
-  local pw="$1" url_host="$SERVE_HOSTNAME"
-  case "$url_host" in ""|0.0.0.0) url_host=127.0.0.1 ;; "::") url_host="::1" ;; esac
-  local attempt
-  for ((attempt=0; attempt<20; attempt++)); do
-    if [[ -n "${SERVE_PGID:-}" ]] && ! kill -0 -- "-$SERVE_PGID" 2>/dev/null; then
-      return 1
-    fi
-    if command -v node >/dev/null 2>&1; then
-      if OPENCODE_SERVER_PASSWORD="$pw" OPENCODE_PASSWORD="$pw" \
-         OPENCODE_SERVER_USERNAME="${OPENCODE_SERVER_USERNAME:-opencode}" node -e '
-        let host = process.argv[1]
-        if (host.includes(":") && !host.startsWith("[")) host = `[${host}]`
-        const url = `http://${host}:${process.argv[2]}${process.argv[3]}`
-        const username = process.env.OPENCODE_SERVER_USERNAME || "opencode"
-        const password = process.env.OPENCODE_SERVER_PASSWORD || process.env.OPENCODE_PASSWORD || ""
-        const auth = "Basic " + Buffer.from(`${username}:${password}`).toString("base64")
-        fetch(url, {headers: {Authorization: auth}, signal: AbortSignal.timeout(1000)})
-          .then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))
-      ' "$url_host" "$SERVE_PORT" "$SERVE_HEALTH_PATH" >/dev/null 2>&1; then
-        return 0
-      fi
-    elif command -v curl >/dev/null 2>&1; then
-      local netrc; netrc="$(mktemp "$SERVE_STATE_DIR/.netrc.XXXXXX")"
-      chmod 600 "$netrc"
-      printf 'machine %s login %s password %s\n' \
-        "$url_host" "${OPENCODE_SERVER_USERNAME:-opencode}" "$pw" > "$netrc"
-      if curl -sf --netrc-file "$netrc" --max-time 2 \
-           "http://$url_host:$SERVE_PORT$SERVE_HEALTH_PATH" >/dev/null 2>&1; then
-        rm -f "$netrc"; return 0
-      fi
-      rm -f "$netrc"
-    fi
-    sleep 1
-  done
-  return 1
-}
-
-# Start a detached OpenCode server under bwrap. Returns 0 when ready.
-serve_start_bwrap() {
-  bwrap_available || return 1
-  local tool_path; tool_path="$(bwrap_resolve_host_tool opencode)" || return 1
-  serve_resolve_shape
-
-  local pwfile="$SERVE_STATE_DIR/server-password" pw
-  case "$SERVER_PACKAGE" in
-    opencode-ai*) pw="${OPENCODE_SERVER_PASSWORD:-}" ;;
-    *) pw="${OPENCODE_SERVER_PASSWORD:-${OPENCODE_PASSWORD:-}}" ;;
-  esac
-  printf '%s' "$pw" > "$pwfile"
-  chmod 600 "$pwfile"
-  local pw_var; pw_var="$(serve_bwrap_pw_var "$SERVER_PACKAGE")"
-
-  SANDBOX_BWRAP_PASSTHROUGH="$(resolve_list SANDBOX_BWRAP_PASSTHROUGH .bwrap.passthrough)"
-  SANDBOX_BWRAP_DENY="$(resolve_list SANDBOX_BWRAP_DENY .bwrap.deny)"
-  BWRAP_DETACHED=true
-  BWRAP_GENERATED_DIR="$SERVE_STATE_DIR"
-  BWRAP_SERVER_PASSWORD_FILE="$pwfile"
-  bwrap_assemble /bin/sh -c \
-    "export $pw_var=\"\$(cat /run/ai-sandbox/server-password)\"; exec \"\$0\" \"\$@\"" \
-    "$tool_path" "$SERVER_COMMAND" --hostname "$SERVE_HOSTNAME" --port "$SERVE_PORT"
-
-  local log="$SERVE_STATE_DIR/server.log" pgidfile="$SERVE_STATE_DIR/server.pgid"
-  rm -f "$pgidfile"
-  setsid sh -c 'echo $$ > "$1"; shift; exec "$@"' _ "$pgidfile" bwrap "${BWRAP_ALL_ARGS[@]}" \
-    </dev/null >>"$log" 2>&1 &
-  local i
-  for ((i=0; i<100; i++)); do [[ -s "$pgidfile" ]] && break; sleep 0.02; done
-  SERVE_PGID="$(cat "$pgidfile" 2>/dev/null || true)"
-  if [[ -z "$SERVE_PGID" ]]; then
-    launcher_error "failed to start the bwrap server; see $log"
-    return 1
-  fi
-  SERVE_STARTED=true
-
-  # Record the server before probing so a never-ready server is still
-  # recognizable and removable with 'serve stop'.
-  if ! serve_state_write \
-    "runtime=bwrap" \
-    "package=$SERVER_PACKAGE" \
-    "port=$SERVE_PORT" \
-    "hostname=$SERVE_HOSTNAME" \
-    "pgid=$SERVE_PGID" \
-    "pw_var=$pw_var"; then
-    launcher_error "failed to record server state under $SERVE_STATE_DIR"
-    return 1
-  fi
-
-  if ! serve_probe_bwrap "$pw"; then
-    launcher_error "OpenCode server did not become ready; see the OpenCode log and $log, then use 'asb serve stop'"
-    return 1
-  fi
-
-  return 0
-}
-
-# Stop a detached bwrap server: signal its recorded process group, escalate to
-# SIGKILL if it lingers, then remove the state directory.
-serve_stop_bwrap() {
-  local pgid; pgid="$(serve_state_get pgid 2>/dev/null || true)"
-  if [[ -n "$pgid" ]] && kill -0 -- "-$pgid" 2>/dev/null; then
-    kill -TERM -- "-$pgid" 2>/dev/null || true
-    local i
-    for ((i=0; i<50; i++)); do
-      kill -0 -- "-$pgid" 2>/dev/null || break
-      sleep 0.1
-    done
-    if kill -0 -- "-$pgid" 2>/dev/null; then
-      kill -KILL -- "-$pgid" 2>/dev/null || true
-    fi
-  fi
-  rm -rf -- "$SERVE_STATE_DIR"
-  SERVE_STATE_DIR=""
-  echo "ai-sandbox: stopped OpenCode server for $WORKSPACE_DIR"
-}
-
-# Open a TUI against a running bwrap server, in a second interactive sandbox
-# that shares the workspace and home layer.
-serve_attach_bwrap() {
-  bwrap_available || return 2
-  local tool_path; tool_path="$(bwrap_resolve_host_tool opencode)" || return 2
-  SANDBOX_BWRAP_PASSTHROUGH="$(resolve_list SANDBOX_BWRAP_PASSTHROUGH .bwrap.passthrough)"
-  SANDBOX_BWRAP_DENY="$(resolve_list SANDBOX_BWRAP_DENY .bwrap.deny)"
-
-  local attach_host="$SERVE_HOSTNAME"
-  [[ "$attach_host" == "0.0.0.0" ]] && attach_host=127.0.0.1
-  local -a attach_args
-  case "$SERVE_PACKAGE" in
-    opencode-ai*)   attach_args=(attach "http://$attach_host:$SERVE_PORT") ;;
-    @opencode/cli*) attach_args=(--server "http://$attach_host:$SERVE_PORT") ;;
-    *) launcher_error "server package metadata is missing"; return 2 ;;
-  esac
-
-  BWRAP_DETACHED=false
-  local pwfile="$SERVE_STATE_DIR/server-password"
-  if [[ -n "${SERVE_PW_VAR:-}" && -f "$pwfile" ]]; then
-    BWRAP_SERVER_PASSWORD_FILE="$pwfile"
-    bwrap_assemble /bin/sh -c \
-      "export ${SERVE_PW_VAR}=\"\$(cat /run/ai-sandbox/server-password)\"; exec \"\$0\" \"\$@\"" \
-      "$tool_path" "${attach_args[@]}"
-  else
-    bwrap_assemble "$tool_path" "${attach_args[@]}"
-  fi
-  progress_stop
-  exec bwrap "${BWRAP_ALL_ARGS[@]}"
-}
-
-# --- Main execution (only runs when executed, not sourced) ---
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
 set -e
@@ -664,6 +190,29 @@ if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
     exit 0
 fi
 
+# Forward the OpenCode server/UI subcommands to the sibling oc-sandbox script.
+_oc_sandbox_bin() {
+  local dir
+  dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  if [[ -x "$dir/oc-sandbox" ]]; then printf '%s' "$dir/oc-sandbox"
+  else command -v oc-sandbox 2>/dev/null
+  fi
+}
+case "${1:-}" in
+  oc)
+    shift
+    OC_SANDBOX_BIN="$(_oc_sandbox_bin)"
+    [[ -n "$OC_SANDBOX_BIN" ]] || { launcher_error "oc-sandbox not found on PATH"; exit 2; }
+    exec "$OC_SANDBOX_BIN" "$@"
+    ;;
+  serve|openchamber)
+    OC_SANDBOX_BIN="$(_oc_sandbox_bin)"
+    [[ -n "$OC_SANDBOX_BIN" ]] || { launcher_error "oc-sandbox not found on PATH"; exit 2; }
+    warn_msg "'$1' now lives in oc-sandbox; use 'oc-sandbox $1 ...' (or 'ai-sandbox oc $1 ...')"
+    exec "$OC_SANDBOX_BIN" "$@"
+    ;;
+esac
+
 parse_launcher_args "$@"
 if [[ "${CLI_HELP:-false}" == true ]]; then
   print_help
@@ -671,238 +220,10 @@ if [[ "${CLI_HELP:-false}" == true ]]; then
 fi
 # Apply the entrypoint default only when no --tool was given.
 [[ -z "$CLI_TOOL" && -n "$ENTRYPOINT_TOOL" ]] && CLI_TOOL="$ENTRYPOINT_TOOL"
-[[ -n "$SERVE_ACTION" && -z "$CLI_TOOL" ]] && CLI_TOOL=opencode
-
 
 resolve_workspace
-
 launcher_init
-
-if [[ -n "$SERVE_ACTION" ]]; then
-  [[ "$SELECTED_TOOL" == opencode ]] || { launcher_error "serve and openchamber support only OpenCode"; exit 2; }
-fi
-
-# A deterministic name scopes the server to one host user and workspace.
-if [[ -n "$SERVE_ACTION" ]]; then
-  SERVE_HASH="$(printf '%s' "$WORKSPACE_DIR" | git hash-object --stdin)"
-  SERVE_NAME="ai-sandbox-serve-${SANDBOX_UID}-${SERVE_HASH:0:12}"
-  SERVE_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/ai-sandbox/serve/$SERVE_NAME"
-fi
-# Stop and attach use the existing container. They need neither a fresh
-# sandbox nor generated policy files, and work after the original shell exits.
-if [[ "$SERVE_ACTION" == stop ]]; then
-  if [[ -n "$OPENCHAMBER_ACTION" ]]; then
-    openchamber_load_config || exit 2
-    openchamber_stop_ui
-    if [[ "$OPENCHAMBER_KEEP_SERVER" == true ]]; then
-      echo "ai-sandbox: OpenCode server left running for $WORKSPACE_DIR"
-      exit 0
-    fi
-  fi
-  if [[ -f "$SERVE_STATE_DIR/serve.state" ]]; then
-    serve_stop_bwrap
-    exit 0
-  fi
-  docker container inspect "$SERVE_NAME" >/dev/null 2>&1 || { launcher_error "server is not running for $WORKSPACE_DIR"; exit 2; }
-  docker stop "$SERVE_NAME" >/dev/null 2>&1 || true
-  docker rm "$SERVE_NAME" >/dev/null
-  rm -rf -- "$SERVE_STATE_DIR"
-  SERVE_STATE_DIR=""
-  echo "ai-sandbox: stopped OpenCode server for $WORKSPACE_DIR"
-  exit 0
-fi
-if [[ "$SERVE_ACTION" == attach ]]; then
-  if [[ -f "$SERVE_STATE_DIR/serve.state" ]]; then
-    SERVE_PACKAGE="$(serve_state_get package || true)"
-    SERVE_PORT="$(serve_state_get port || true)"
-    SERVE_HOSTNAME="$(serve_state_get hostname || true)"
-    SERVE_PGID="$(serve_state_get pgid || true)"
-    SERVE_PW_VAR="$(serve_state_get pw_var || true)"
-    [[ "$SERVE_PORT" =~ ^[0-9]+$ ]] || { launcher_error "server port metadata is missing"; exit 2; }
-    if [[ -z "$SERVE_PGID" ]] || ! kill -0 -- "-$SERVE_PGID" 2>/dev/null; then
-      launcher_error "server is not running for $WORKSPACE_DIR"; exit 2
-    fi
-    serve_attach_bwrap
-    exit $?
-  fi
-  SERVE_PORT="$(docker inspect -f '{{ index .Config.Labels "ai-sandbox.serve.port" }}' "$SERVE_NAME")" || { launcher_error "server is not running for $WORKSPACE_DIR"; exit 2; }
-  [[ "$SERVE_PORT" =~ ^[0-9]+$ ]] || { launcher_error "server port metadata is missing"; exit 2; }
-  SERVE_HOSTNAME="$(docker inspect -f '{{ index .Config.Labels "ai-sandbox.serve.hostname" }}' "$SERVE_NAME")"
-  [[ -n "$SERVE_HOSTNAME" && "$SERVE_HOSTNAME" != '<no value>' ]] || { launcher_error "server hostname metadata is missing"; exit 2; }
-  SERVE_PACKAGE="$(docker inspect -f '{{ index .Config.Labels "ai-sandbox.serve.package" }}' "$SERVE_NAME")"
-  SERVE_ATTACH_HOST="$SERVE_HOSTNAME"
-  [[ "$SERVE_ATTACH_HOST" == "0.0.0.0" ]] && SERVE_ATTACH_HOST="127.0.0.1"
-  case "$SERVE_PACKAGE" in
-    opencode-ai*)   SERVE_ATTACH_ARGS=(attach "http://$SERVE_ATTACH_HOST:$SERVE_PORT") ;;
-    @opencode/cli*) SERVE_ATTACH_ARGS=(--server "http://$SERVE_ATTACH_HOST:$SERVE_PORT") ;;
-    *) launcher_error "server package metadata is missing"; exit 2 ;;
-  esac
-  progress_stop
-  docker exec -u "${SANDBOX_UID}:${SANDBOX_GID}" -w "$WORKSPACE_DIR" -it "$SERVE_NAME" \
-    npx --yes "$SERVE_PACKAGE" "${SERVE_ATTACH_ARGS[@]}"
-  exit $?
-fi
-
-if [[ "$SERVE_ACTION" == start ]]; then
-  if [[ -n "$OPENCHAMBER_ACTION" ]]; then
-    openchamber_load_config || exit 2
-    openchamber_prepare_start || exit 2
-  fi
-  serve_resolve_shape
-  if [[ "$RUNTIME" == bwrap && ( -n "${OPENCODE_VERSION:-}" || -n "${CLI_TOOL_VERSION:-}" ) ]]; then
-    warn_msg "version pins are ignored under --runtime bwrap; the host opencode is used."
-  fi
-  case "$SERVER_PACKAGE" in
-    opencode-ai*)
-      [[ -n "${OPENCODE_SERVER_PASSWORD:-}" ]] ||
-        { launcher_error "OPENCODE_SERVER_PASSWORD is required for serve start (OpenCode v1)"; exit 2; }
-      ;;
-    @opencode/cli*)
-      [[ -n "${OPENCODE_SERVER_PASSWORD:-}" || -n "${OPENCODE_PASSWORD:-}" ]] ||
-        { launcher_error "OPENCODE_PASSWORD or OPENCODE_SERVER_PASSWORD is required for serve start (OpenCode v2)"; exit 2; }
-      ;;
-  esac
-  if [[ -f "$SERVE_STATE_DIR/serve.state" ]]; then
-    # A bwrap server record exists for this workspace.
-    SERVE_PACKAGE="$(serve_state_get package || true)"
-    SERVE_PORT="$(serve_state_get port || true)"
-    SERVE_HOSTNAME="$(serve_state_get hostname || true)"
-    SERVE_PGID="$(serve_state_get pgid || true)"
-    SERVE_ALIVE=false
-    if [[ -n "$SERVE_PGID" ]] && kill -0 -- "-$SERVE_PGID" 2>/dev/null; then
-      SERVE_ALIVE=true
-    fi
-    if [[ "$OPENCHAMBER_ACTION" == start ]]; then
-      if [[ "$SERVE_ALIVE" == true ]]; then
-        SERVE_REUSE=true
-        SERVE_STARTED=true
-      else
-        launcher_error "a stopped OpenCode server exists for $WORKSPACE_DIR; run 'asb serve stop' first"
-        exit 2
-      fi
-    else
-      launcher_error "server already exists for $WORKSPACE_DIR; use 'asb serve stop' first"
-      exit 2
-    fi
-  elif docker container inspect "$SERVE_NAME" >/dev/null 2>&1; then
-    if [[ "$OPENCHAMBER_ACTION" == start ]]; then
-      # Reuse a running server instead of refusing; a stopped one is an error so
-      # a wedged container is dealt with explicitly.
-      if [[ "$(docker inspect -f '{{.State.Running}}' "$SERVE_NAME" 2>/dev/null)" == true ]]; then
-        SERVE_REUSE=true
-        SERVE_STARTED=true
-        SERVE_PORT="$(docker inspect -f '{{ index .Config.Labels "ai-sandbox.serve.port" }}' "$SERVE_NAME")"
-        SERVE_HOSTNAME="$(docker inspect -f '{{ index .Config.Labels "ai-sandbox.serve.hostname" }}' "$SERVE_NAME")"
-        SERVE_PACKAGE="$(docker inspect -f '{{ index .Config.Labels "ai-sandbox.serve.package" }}' "$SERVE_NAME")"
-      else
-        launcher_error "a stopped OpenCode server exists for $WORKSPACE_DIR; run 'asb serve stop' first"
-        exit 2
-      fi
-    else
-      launcher_error "server already exists for $WORKSPACE_DIR; use 'asb serve stop' first"
-      exit 2
-    fi
-  fi
-  mkdir -p -m 700 "$SERVE_STATE_DIR"
-fi
-
-# Long-lived server generated files live under its state dir.
-[[ -n "$SERVE_ACTION" ]] && GENERATED_DIR="$SERVE_STATE_DIR"
-
 launcher_prepare_run
-
-if [[ "$SERVE_ACTION" == start ]]; then
-  if [[ "${SERVE_REUSE:-false}" != true ]]; then
-    if [[ "$RUNTIME" == bwrap ]]; then
-      serve_start_bwrap || exit 2
-    else
-  case "$SERVER_PACKAGE" in
-    opencode-ai*)
-      SERVER_ENV_ARGS=(-e OPENCODE_SERVER_PASSWORD)
-      [[ -n "${OPENCODE_SERVER_USERNAME:-}" ]] && SERVER_ENV_ARGS+=(-e OPENCODE_SERVER_USERNAME)
-      ;;
-    @opencode/cli*)
-      # v2: --headless has no API-only equivalent; serve always runs web+API.
-      if [[ -n "${OPENCODE_SERVER_PASSWORD:-}" ]]; then
-        SERVER_ENV_ARGS=(-e OPENCODE_SERVER_PASSWORD)
-      else
-        SERVER_ENV_ARGS=(-e OPENCODE_PASSWORD)
-      fi
-      ;;
-  esac
-  docker_compose_run \
-    -d -T --name "$SERVE_NAME" \
-    --label "ai-sandbox.serve.port=$SERVE_PORT" \
-    --label "ai-sandbox.serve.hostname=$SERVE_HOSTNAME" \
-    --label "ai-sandbox.serve.package=$TOOL_PACKAGE" \
-    -e HOME="${SANDBOX_HOME}" \
-    "${SERVER_ENV_ARGS[@]}" \
-    "${PROXY_ENV_ARGS[@]}" \
-    "${HOST_SETTINGS_ENV_ARGS[@]}" \
-    "${HOST_SETTINGS_VOLUME_ARGS[@]}" \
-    "${TOOL_ENV_ARGS[@]}" \
-    "${GIT_ENV_ARGS[@]}" \
-    "${GIT_MODE_ENV_ARGS[@]}" \
-    "${GIT_VOLUME_ARGS[@]}" \
-    "${TOOL_VOLUME_ARGS[@]}" \
-    "${GIT_POLICY_VOLUME_ARGS[@]}" \
-    "${BROWSER_ENV_ARGS[@]}" \
-    "${BROWSER_VOLUME_ARGS[@]}" \
-    "${EXTRA_MOUNT_VOLUME_ARGS[@]}" \
-    ai-agent npx --yes "$TOOL_PACKAGE" "$SERVER_COMMAND" \
-    --hostname "$SERVE_HOSTNAME" --port "$SERVE_PORT" >/dev/null
-  SERVE_STARTED=true
-  SERVER_READY=false
-  for ((attempt=0; attempt<20; attempt++)); do
-    # The password is read from the container environment by Node; it never
-    # appears in an exec argument or health-check URL.
-    if docker exec "$SERVE_NAME" node -e '
-      let host = process.argv[1]
-      if (host === "0.0.0.0") host = "127.0.0.1"
-      if (host === "::") host = "::1"
-      if (host.includes(":")) host = `[${host}]`
-      const url = `http://${host}:${process.argv[2]}${process.argv[3]}`
-      const username = process.env.OPENCODE_SERVER_USERNAME || "opencode"
-      const password = process.env.OPENCODE_SERVER_PASSWORD || process.env.OPENCODE_PASSWORD || ""
-      const auth = "Basic " + Buffer.from(`${username}:${password}`).toString("base64")
-      fetch(url, {headers: {Authorization: auth}, signal: AbortSignal.timeout(1000)})
-        .then(response => process.exit(response.ok ? 0 : 1))
-        .catch(() => process.exit(1))
-    ' "$SERVE_HOSTNAME" "$SERVE_PORT" "$SERVE_HEALTH_PATH" >/dev/null 2>&1; then
-      if [[ "$(docker inspect -f '{{.State.Running}}' "$SERVE_NAME" 2>/dev/null)" == true ]]; then
-        SERVER_READY=true
-        break
-      fi
-    fi
-    [[ "$(docker inspect -f '{{.State.Running}}' "$SERVE_NAME" 2>/dev/null)" == true ]] || break
-    sleep 1
-  done
-  if [[ "$SERVER_READY" != true ]]; then
-    launcher_error "OpenCode server did not become ready; inspect 'docker logs $SERVE_NAME', then use 'asb serve stop'"
-    exit 2
-  fi
-    fi
-  fi
-  if [[ "$SERVE_HOSTNAME" == "0.0.0.0" ]]; then
-    echo "ai-sandbox: OpenCode server started at http://127.0.0.1:$SERVE_PORT"
-    echo "ai-sandbox: also reachable on the host's LAN and ZeroTier IPv4 addresses"
-  else
-    echo "ai-sandbox: OpenCode server started at http://$SERVE_HOSTNAME:$SERVE_PORT"
-  fi
-  if [[ "$OPENCHAMBER_ACTION" == start ]]; then
-    openchamber_start_ui || exit 2
-    exit 0
-  fi
-  case "$SERVER_PACKAGE" in
-    opencode-ai*)
-      echo "ai-sandbox: username ${OPENCODE_SERVER_USERNAME:-opencode}; password from OPENCODE_SERVER_PASSWORD"
-      ;;
-    @opencode/cli*)
-      echo "ai-sandbox: connect a client with 'asb serve attach'; pair a browser or app with 'opencode pair'"
-      ;;
-  esac
-  exit 0
-fi
 
 # Run the selected coding agent.
 #   docker: a one-shot container; the named ai-agent-home volume persists across runs.
@@ -935,5 +256,4 @@ if [[ "$RUNTIME" == docker && "$SANDBOX_CLEANUP" == "true" && "$WORKSPACE_DIR" =
     --rm \
     cleanup
 fi
-
 fi
