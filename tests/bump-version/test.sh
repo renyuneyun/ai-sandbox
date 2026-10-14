@@ -3,8 +3,8 @@
 # Run: bash tests/bump-version/test.sh
 #
 # Each case builds a throwaway git repo containing the two version
-# placeholders (bin/ai-sandbox + packaging/PKGBUILD) and runs the real
-# script inside it, asserting the file/commit/tag effects.
+# placeholders (share/ai-sandbox/lib/common.sh + packaging/PKGBUILD) and runs
+# the real script inside it, asserting the file/commit/tag effects.
 #
 # Git identity comes from the environment so the tests never call
 # `git config` (blocked by the ai-sandbox git wrapper, and unnecessary).
@@ -46,8 +46,8 @@ check_eq() {  # NAME EXPECTED ACTUAL
 # Build a clean git repo with the two version placeholders.
 make_fixture() {  # DIR [CURRENT_VERSION] [PKGREL]
     local dir="$1" ver="${2:-0.7.1}" rel="${3:-1}"
-    mkdir -p "$dir/bin" "$dir/packaging"
-    printf '#!/usr/bin/env bash\n\nVERSION="%s"\n' "$ver" > "$dir/bin/ai-sandbox"
+    mkdir -p "$dir/share/ai-sandbox/lib" "$dir/packaging"
+    printf '#!/usr/bin/env bash\n\nVERSION="%s"\n' "$ver" > "$dir/share/ai-sandbox/lib/common.sh"
     printf 'pkgname=ai-sandbox\npkgver=%s\npkgrel=%s\n' "$ver" "$rel" > "$dir/packaging/PKGBUILD"
     git -c init.defaultBranch=main init -q "$dir"
     git -C "$dir" add -A
@@ -59,7 +59,7 @@ run_bump() {  # DIR ARGS...
     ( cd "$dir" && bash "$BUMP" "$@" )
 }
 
-bin_version()  { sed -n 's/^VERSION="\(.*\)"$/\1/p' "$1/bin/ai-sandbox"; }
+bin_version()  { sed -n 's/^VERSION="\(.*\)"$/\1/p' "$1/share/ai-sandbox/lib/common.sh"; }
 pkg_ver()      { sed -n 's/^pkgver=\(.*\)$/\1/p' "$1/packaging/PKGBUILD"; }
 pkg_rel()      { sed -n 's/^pkgrel=\(.*\)$/\1/p' "$1/packaging/PKGBUILD"; }
 head_subject() { git -C "$1" log -1 --format=%s; }
@@ -120,7 +120,7 @@ if tag_exists "$d" v0.8.0; then bad "dry-run: unexpected tag"; else ok "dry-run:
 # --- guards ---
 
 d="$TMPROOT/dirty"; make_fixture "$d"
-printf '# scratch\n' >> "$d/bin/ai-sandbox"
+printf '# scratch\n' >> "$d/share/ai-sandbox/lib/common.sh"
 if run_bump "$d" minor >/dev/null 2>&1; then bad "dirty: should refuse to commit"; else ok "dirty: refuses to commit"; fi
 check_eq "dirty: VERSION untouched" "0.7.1"   "$(bin_version "$d")"
 check_eq "dirty: HEAD untouched"    "initial" "$(head_subject "$d")"

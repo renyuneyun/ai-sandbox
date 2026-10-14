@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
 
-VERSION="0.8.0"
-
 PROG=ai-sandbox
 if [[ -n "${AI_SANDBOX_DIR:-}" ]]; then
   SANDBOX_COMPOSE_DIR="$AI_SANDBOX_DIR"
@@ -181,7 +179,7 @@ case "$(basename "$0")" in
 esac
 
 if [[ "${1:-}" == "--version" || "${1:-}" == "-V" ]]; then
-    echo "ai-sandbox $VERSION"
+    echo "$PROG $VERSION"
     exit 0
 fi
 

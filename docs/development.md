@@ -98,7 +98,8 @@ logical commits, not a transcript of the editing session.
 
 The project version is one value duplicated in exactly two places:
 
-- `bin/ai-sandbox` — the `VERSION="X.Y.Z"` constant (printed by `--version`).
+- `share/ai-sandbox/lib/common.sh` — the `VERSION="X.Y.Z"` constant (printed by
+  `--version` for both `ai-sandbox` and `oc-sandbox`).
 - `packaging/PKGBUILD` — `pkgver=X.Y.Z` (with `pkgrel` reset to `1`).
 
 Neither `README.md` nor `docs/` embeds the version, so a bump never needs a docs

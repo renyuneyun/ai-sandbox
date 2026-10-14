@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
 
-VERSION="0.8.0"
-
 PROG=oc-sandbox
 if [[ -n "${AI_SANDBOX_DIR:-}" ]]; then
   SANDBOX_COMPOSE_DIR="$AI_SANDBOX_DIR"
@@ -590,7 +588,7 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
 set -e
 
 if [[ "${1:-}" == "--version" || "${1:-}" == "-V" ]]; then
-    echo "oc-sandbox $VERSION"
+    echo "$PROG $VERSION"
     exit 0
 fi
 
