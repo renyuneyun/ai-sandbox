@@ -418,7 +418,7 @@ The endpoint is bound to `127.0.0.1` on the host. Because the container uses hos
 
 ## Startup progress
 
-The launcher shows a self-erasing progress line (a spinner with elapsed time on a terminal, a static `ai-sandbox: ...` line otherwise) during preparation: config resolution, host version detection, and mount detection. It then names the selected tool package and shows Docker and npm fetch diagnostics during the non-interactive warm-up run. The warm-up fetches the package into the npm cache inside the persistent `ai-agent-home` volume before the interactive session starts. If warm-up fails, the launcher reports the failure and the interactive run retries.
+The launcher shows a self-erasing progress line (a spinner with elapsed time on a terminal, a static `<command>: ...` line — `ai-sandbox` or `oc-sandbox` — otherwise) during preparation: config resolution, host version detection, and mount detection. It then names the selected tool package and shows Docker and npm fetch diagnostics during the non-interactive warm-up run. The warm-up fetches the package into the npm cache inside the persistent `ai-agent-home` volume before the interactive session starts. If warm-up fails, the launcher reports the failure and the interactive run retries.
 
 The warm-up container runs on **every** enabled launch — with a cached package it is quick, but it still costs one extra short-lived container start (roughly a second); the actual package download only happens on first launch or when the pinned version changes.
 

@@ -72,7 +72,7 @@ Claude is the default. Tool selection precedence is CLI `--tool` (or the invoked
 
 A tool version can be bundled into the `--tool` spec (`ai-sandbox --tool codex@1.2.3`, `opencode@v1.29.11`, `claude@2.1.152`). A bundled `@version` is the highest-precedence pin, beating the version env vars, config, and host-version fallback; the leading `v` is optional. `--tool opencode@2.5.0` therefore selects opencode v2 directly.
 
-Set `AI_SANDBOX_DIR` to override the directory containing `docker-compose.yml`.
+Set `AI_SANDBOX_DIR` to override the data directory (the directory holding `docker-compose.yml` and the `lib/` library). It must be a complete install/data directory; a missing `lib/common.sh` fails fast with an actionable error.
 
 Set `CLAUDE_VERSION`, `CODEX_VERSION`, or `OPENCODE_VERSION` to pin the selected tool version inside the container. Claude and Codex default to the corresponding host CLI version, or npm's latest when absent. OpenCode defaults to its host CLI version, or v1 when absent.
 
@@ -117,7 +117,7 @@ Under `--runtime bwrap` the same commands run the server from the **host's** Ope
 export OPENCODE_PASSWORD=...              # sandboxed server password (v2)
 export OPENCHAMBER_UI_PASSWORD=...        # OpenChamber UI password
 oc-sandbox openchamber start --tool opencode@2.0.18 ~/projects/my-app
-# -> ai-sandbox: OpenChamber UI started at http://127.0.0.1:3000
+# -> oc-sandbox: OpenChamber UI started at http://127.0.0.1:3000
 oc-sandbox openchamber stop --tool opencode@2.0.18 ~/projects/my-app   # stops the UI and the server
 ```
 

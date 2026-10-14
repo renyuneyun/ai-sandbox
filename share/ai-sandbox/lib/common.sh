@@ -553,7 +553,7 @@ SANDBOX_GIT_PRESET="$(resolve_git_preset "$CLI_GIT_PRESET")"
 GIT_POLICY_VOLUME_ARGS=()
 if [[ "${SERVE_REUSE:-false}" != true && ( -n "$SANDBOX_GIT_POLICY_ALLOW" || -n "$SANDBOX_GIT_POLICY_BLOCK" ) ]]; then
     if [[ -n "$GENERATED_DIR" ]]; then
-        POLICY_FILE="$(mktemp "$SERVE_STATE_DIR/policy.XXXXXX")"
+        POLICY_FILE="$(mktemp "$GENERATED_DIR/policy.XXXXXX")"
     else
         POLICY_FILE="$(mktemp)"
     fi
@@ -600,7 +600,7 @@ BROWSER_VOLUME_ARGS=()
 if [[ "$SANDBOX_BROWSER_ENABLED" == "true" ]]; then
     BROWSER_ENV_ARGS+=(-e PLAYWRIGHT_MCP_URL="$SANDBOX_BROWSER_MCP_URL")
     if [[ -n "$GENERATED_DIR" ]]; then
-        MCP_CONFIG_FILE="$(mktemp "$SERVE_STATE_DIR/mcp.XXXXXX")"
+        MCP_CONFIG_FILE="$(mktemp "$GENERATED_DIR/mcp.XXXXXX")"
     else
         MCP_CONFIG_FILE="$(mktemp)"
     fi

@@ -149,11 +149,13 @@ These bash functions in `bin/ai-sandbox` implement this:
 
 ## Compose file location resolution
 
-Priority order (first match wins), implemented in `bin/ai-sandbox`:
+Priority order (first match wins), resolved at load time in both `bin/ai-sandbox` and `bin/oc-sandbox`:
 
-1. `$AI_SANDBOX_DIR` — explicit override
+1. `$AI_SANDBOX_DIR` — explicit override (must be a full data dir: `docker-compose.yml` + `lib/`)
 2. `<script-dir>/../share/` — dev/repo checkout (`bin/` → `share/`)
 3. `<script-prefix>/share/ai-sandbox` — installed package
+
+The resolved directory also holds `lib/`, which the entry scripts source; a missing `lib/common.sh` fails fast with an actionable error instead of undefined functions.
 
 ## PKGBUILD notes
 

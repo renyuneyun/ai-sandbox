@@ -63,6 +63,17 @@ out="$(bash "$AI_LAUNCHER" openchamber bogus 2>&1)" && code=0 || code=$?
 declare -F serve_start_bwrap >/dev/null && declare -F resolve >/dev/null && declare -F launcher_init >/dev/null \
   && ok "sourcing oc-sandbox defines shared functions" || bad "sourcing oc-sandbox functions"
 
+# --- AI_SANDBOX_DIR must point at a full data dir (compose + lib/) ---
+BADDIR="$(mktemp -d)"
+cp "$ROOT/share/ai-sandbox/docker-compose.yml" "$BADDIR/" 2>/dev/null || true
+for _bin in ai-sandbox oc-sandbox; do
+  out="$(AI_SANDBOX_DIR="$BADDIR" bash "$ROOT/bin/$_bin" --version 2>&1)" && code=0 || code=$?
+  [[ $code -ne 0 && "$out" == *"shared library"* ]] \
+    && ok "AI_SANDBOX_DIR without lib fails clearly ($_bin)" \
+    || bad "AI_SANDBOX_DIR without lib ($_bin): code=$code out=$out"
+done
+rm -rf "$BADDIR"
+
 # --- bash completions ---
 OC_COMP="$ROOT/share/ai-sandbox/completions/oc-sandbox.bash"
 AI_COMP="$ROOT/share/ai-sandbox/completions/ai-sandbox.bash"
