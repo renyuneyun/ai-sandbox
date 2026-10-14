@@ -397,3 +397,265 @@ canonicalize() {
   dir="$(cd "$(dirname "$p")" 2>/dev/null && pwd -P)" || { echo "$p"; return 0; }
   printf '%s/%s' "$dir" "$(basename "$p")"
 }
+
+# Resolve the target workspace and the authoritative config file. Sets and
+# exports WORKSPACE_DIR; sets WORKSPACE_CONFIG/USER_CONFIG and their _VALID flags.
+resolve_workspace() {
+  export WORKSPACE_DIR="${WORKSPACE_ARG:-$(pwd)}"
+  if [[ ! -d "$WORKSPACE_DIR" ]]; then
+    launcher_error "workspace does not exist or is not a directory: $WORKSPACE_DIR"
+    return 2
+  fi
+  WORKSPACE_DIR="$(cd "$WORKSPACE_DIR" && pwd)" || {
+    launcher_error "cannot resolve workspace: $WORKSPACE_DIR"
+    return 2
+  }
+  export WORKSPACE_DIR
+  USER_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/ai-sandbox/config.yaml"
+  WORKSPACE_CONFIG="$WORKSPACE_DIR/.ai-sandbox.yaml"
+  WORKSPACE_CONFIG_VALID=false; check_config "$WORKSPACE_CONFIG" && WORKSPACE_CONFIG_VALID=true
+  USER_CONFIG_VALID=false;       check_config "$USER_CONFIG"     && USER_CONFIG_VALID=true
+  return 0
+}
+
+# One-time launcher setup shared by both commands. Consumes the CLI_*
+# globals set by the entry script's parser. Returns 2 on a bad runtime.
+launcher_init() {
+  # Startup progress display (env var > workspace config > user config > true).
+  # Resolved before the first progress_start so every later prepare-phase step —
+  # config resolution, host version detection, mount detection, tool package
+  # warm-up — is covered by one progress line instead of apparent silence.
+  SANDBOX_PROGRESS="$(resolve SANDBOX_PROGRESS .progress.enabled true)"
+
+  # Generated temp-file placeholders plus the shared exit trap, installed before
+  # the first progress_start so ANY exit path (a set -e failure or SIGINT during
+  # the prepare phase) stops the spinner and restores the terminal. The rm
+  # targets are filled in later; the if-guards keep the trap from changing the
+  # exit status when nothing needs cleaning.
+  POLICY_FILE=""
+  MCP_CONFIG_FILE=""
+  BWRAP_GITCONFIG=""
+  SERVE_STARTED=false
+  SERVE_STATE_DIR=""
+  GENERATED_DIR=""
+  trap 'progress_stop; if [[ "$SERVE_STARTED" != true ]]; then if [[ -n "$POLICY_FILE" ]]; then rm -f -- "$POLICY_FILE"; fi; if [[ -n "$MCP_CONFIG_FILE" ]]; then rm -f -- "$MCP_CONFIG_FILE"; fi; if [[ -n "${BWRAP_GITCONFIG:-}" ]]; then rm -f -- "$BWRAP_GITCONFIG"; fi; if [[ -n "$SERVE_STATE_DIR" ]]; then rmdir -- "$SERVE_STATE_DIR" 2>/dev/null || true; fi; fi' EXIT
+
+  progress_start "Preparing sandbox"
+
+  # User identity mirrored into the container.
+  # Precedence: env var > workspace config > user config > default.
+  export SANDBOX_UID="$(resolve SANDBOX_UID .sandbox.uid "$(id -u)")"
+  export SANDBOX_GID="$(resolve SANDBOX_GID .sandbox.gid "$(id -g)")"
+  export SANDBOX_USERNAME="$(resolve SANDBOX_USERNAME .sandbox.username "$(id -un)")"
+  export SANDBOX_HOME="$(resolve SANDBOX_HOME .sandbox.home "/home/$SANDBOX_USERNAME")"
+
+  # resolve_tool runs in the current shell (not a subshell) so the bundled @version
+  # it parses lands in CLI_TOOL_VERSION; the bare tool name (its stdout) is discarded.
+  resolve_tool "$CLI_TOOL" >/dev/null || return 2
+  SELECTED_TOOL="$CLI_RESOLVED_TOOL"
+  configure_tool "$SELECTED_TOOL"
+  # Runtime backend selection. CLI --runtime > env > config > default (docker).
+  RUNTIME="$(resolve_runtime "$CLI_RUNTIME")"
+  case "$RUNTIME" in
+    docker|bwrap) ;;
+    *) launcher_error "unsupported runtime '$RUNTIME'; supported runtimes: docker, bwrap"; return 2 ;;
+  esac
+  READ_HOME="$(resolve_read_home "$CLI_READ_HOME")"
+  if [[ "$RUNTIME" == docker && "$CLI_READ_HOME" == true ]]; then
+    warn_msg "--read-home has no effect with --runtime docker (it is ignored)."
+  fi
+  # Proxy environment passthrough applies to npx and every tool profile.
+  SANDBOX_PROXY_ENV_PASSTHROUGH="$(resolve SANDBOX_PROXY_ENV_PASSTHROUGH .proxy.env_passthrough true)"
+  configure_proxy_env
+  configure_host_settings
+
+  # Extra passthrough mounts: arbitrary host paths mounted into the sandbox on top
+  # of the well-known tool-config dirs (e.g. CC Switch's own settings directory),
+  # plus auto-detected mounts (git worktree / submodule common git dir, config
+  # symlinks that point outside the mounted roots). All launcher-side only; not
+  # interpolated by the compose file (built as -v flags).
+  # mounts.enabled / SANDBOX_EXTRA_MOUNTS_ENABLED is the master switch for the
+  # whole mounts feature (both the manual extra list and auto-detection).
+  SANDBOX_EXTRA_MOUNTS="$(resolve_list SANDBOX_EXTRA_MOUNTS .mounts.extra)"
+  SANDBOX_EXTRA_MOUNTS_ENABLED="$(resolve SANDBOX_EXTRA_MOUNTS_ENABLED .mounts.enabled true)"
+  SANDBOX_AUTO_GIT_WORKTREE="$(resolve SANDBOX_AUTO_GIT_WORKTREE .mounts.auto.git_worktree true)"
+  configure_extra_mounts
+  configure_cli_mounts
+  configure_auto_mounts
+
+  # Git identity and host-config passthrough.
+  # Not exported: these are consumed only by this launcher to build -e / -v flags
+  # for `docker compose run`. The compose file does not interpolate them, so they
+  # do NOT belong on the "must be exported" invariant list in docs/development.md.
+  SANDBOX_GIT_IDENTITY_NAME="$(resolve SANDBOX_GIT_IDENTITY_NAME .git.identity.name "")"
+  SANDBOX_GIT_IDENTITY_EMAIL="$(resolve SANDBOX_GIT_IDENTITY_EMAIL .git.identity.email "")"
+  SANDBOX_GIT_HOST_CONFIG_PASSTHROUGH="$(resolve SANDBOX_GIT_HOST_CONFIG_PASSTHROUGH .git.host_config_passthrough true)"
+
+  # Cleanup toggle. When false, the cleanup container does not run.
+  # Precedence: env var > workspace config > user config > default (true).
+  SANDBOX_CLEANUP="$(resolve SANDBOX_CLEANUP .sandbox.cleanup true)"
+
+  # Per-user project name keeps containers and volumes isolated on multi-user machines.
+  # Each user gets their own container and their own ai-agent-home volume.
+  COMPOSE_PROJECT="ai-sandbox-${SANDBOX_UID}"
+  return 0
+}
+
+# Per-run generated files and environment: git host-config mounts +
+# identity env, git policy/preset, browser MCP config, and the npx warm-up.
+# GENERATED_DIR (empty => mktemp, set => that dir) replaces the old serve
+# branching; SERVE_REUSE skips regenerating the policy when reusing a server.
+launcher_prepare_run() {
+# Git config inheritance: bind-mount host ~/.gitconfig and ~/.config/git/
+# read-only when they exist AND host_config_passthrough is true, so the selected agent
+# uses the host user's git identity. Conditional mounting avoids Docker
+# creating empty stub dirs on the host.
+GIT_VOLUME_ARGS=()
+if [[ "$SANDBOX_GIT_HOST_CONFIG_PASSTHROUGH" == "true" ]]; then
+    if [[ -f "$HOME/.gitconfig" ]]; then
+        GIT_VOLUME_ARGS+=(-v "$HOME/.gitconfig:${SANDBOX_HOME}/.gitconfig:ro")
+    fi
+    if [[ -d "$HOME/.config/git" ]]; then
+        GIT_VOLUME_ARGS+=(-v "$HOME/.config/git:${SANDBOX_HOME}/.config/git:ro")
+    fi
+fi
+
+# Git identity overrides: passed as -e flags so they only appear when set.
+# Listing them in docker-compose.yml environment: would leak host GIT_AUTHOR_*
+# into the container when config doesn't set them - the opposite of what we want.
+GIT_ENV_ARGS=()
+if [[ -n "$SANDBOX_GIT_IDENTITY_NAME" ]]; then
+    GIT_ENV_ARGS+=(-e GIT_AUTHOR_NAME="$SANDBOX_GIT_IDENTITY_NAME")
+    GIT_ENV_ARGS+=(-e GIT_COMMITTER_NAME="$SANDBOX_GIT_IDENTITY_NAME")
+fi
+if [[ -n "$SANDBOX_GIT_IDENTITY_EMAIL" ]]; then
+    GIT_ENV_ARGS+=(-e GIT_AUTHOR_EMAIL="$SANDBOX_GIT_IDENTITY_EMAIL")
+    GIT_ENV_ARGS+=(-e GIT_COMMITTER_EMAIL="$SANDBOX_GIT_IDENTITY_EMAIL")
+fi
+
+# Git operation policy: user-defined allow/block regex lists that patch the
+# default wrapper policy. Passed into the container as a generated file
+# mounted at /etc/ai-sandbox/git-policy.conf.
+SANDBOX_GIT_POLICY_ALLOW="$(resolve_list SANDBOX_GIT_POLICY_ALLOW .git.policy.allow)"
+SANDBOX_GIT_POLICY_BLOCK="$(resolve_list SANDBOX_GIT_POLICY_BLOCK .git.policy.block)"
+
+# Git local-override mode: when true, the wrapper blocks only git push
+# and ignores the user policy file. CLI flag > env > config > default.
+SANDBOX_GIT_ALLOW_LOCAL_OPERATIONS="$(resolve_allow_local "$CLI_ALLOW_LOCAL_GIT")"
+
+# Git policy preset: the named set of relaxations the wrapper applies on top
+# of its strict baseline. CLI flag > env > config > default (daily).
+SANDBOX_GIT_PRESET="$(resolve_git_preset "$CLI_GIT_PRESET")"
+
+GIT_POLICY_VOLUME_ARGS=()
+if [[ "${SERVE_REUSE:-false}" != true && ( -n "$SANDBOX_GIT_POLICY_ALLOW" || -n "$SANDBOX_GIT_POLICY_BLOCK" ) ]]; then
+    if [[ -n "$GENERATED_DIR" ]]; then
+        POLICY_FILE="$(mktemp "$SERVE_STATE_DIR/policy.XXXXXX")"
+    else
+        POLICY_FILE="$(mktemp)"
+    fi
+    {
+        echo "[allow]"
+        printf '%s\n' "$SANDBOX_GIT_POLICY_ALLOW"
+        echo "[block]"
+        printf '%s\n' "$SANDBOX_GIT_POLICY_BLOCK"
+    } > "$POLICY_FILE"
+    GIT_POLICY_VOLUME_ARGS+=(-v "$POLICY_FILE:/etc/ai-sandbox/git-policy.conf:ro")
+fi
+
+# Git local-override env var: passed into the container only when true.
+# The preset is always passed (the wrapper defaults to daily otherwise, but
+# being explicit keeps the launcher's config the single source of truth).
+GIT_MODE_ENV_ARGS=()
+if [[ "$SANDBOX_GIT_ALLOW_LOCAL_OPERATIONS" == "true" ]]; then
+    GIT_MODE_ENV_ARGS+=(-e SANDBOX_GIT_ALLOW_LOCAL_OPERATIONS=true)
+fi
+GIT_MODE_ENV_ARGS+=(-e SANDBOX_GIT_PRESET="$SANDBOX_GIT_PRESET")
+
+# Warn when local-override is on but user policy lists are also set (they'll be ignored).
+if [[ "$SANDBOX_GIT_ALLOW_LOCAL_OPERATIONS" == "true" && \
+      ( -n "$SANDBOX_GIT_POLICY_ALLOW" || -n "$SANDBOX_GIT_POLICY_BLOCK" ) ]]; then
+    warn_msg "git.allow_local_operations is enabled; git.policy.allow/block rules will be ignored."
+fi
+
+# --- Host-side browser service (Playwright MCP) ---
+# When enabled, the sandboxed agent can drive a browser that runs ON THE HOST
+# (visible to the user) by connecting to a remote HTTP MCP server started by a
+# systemd user service). Host networking makes
+# the host-bound endpoint reachable from inside. The URL must use the
+# `localhost` hostname: the playwright-mcp HTTP transport validates the Host
+# header against the bound address normalized to localhost, and rejects
+# `127.0.0.1` requests with 403. The launcher hands
+# the agent the URL via PLAYWRIGHT_MCP_URL and, for Claude, registers the server
+# through a generated read-only --mcp-config file.
+# Launcher-side only: not exported, not interpolated by the compose file.
+SANDBOX_BROWSER_ENABLED="$(resolve SANDBOX_BROWSER_ENABLED .browser.enabled false)"
+SANDBOX_BROWSER_MCP_URL="$(resolve SANDBOX_BROWSER_MCP_URL .browser.mcp_url "http://localhost:8931/mcp")"
+
+BROWSER_ENV_ARGS=()
+BROWSER_VOLUME_ARGS=()
+if [[ "$SANDBOX_BROWSER_ENABLED" == "true" ]]; then
+    BROWSER_ENV_ARGS+=(-e PLAYWRIGHT_MCP_URL="$SANDBOX_BROWSER_MCP_URL")
+    if [[ -n "$GENERATED_DIR" ]]; then
+        MCP_CONFIG_FILE="$(mktemp "$SERVE_STATE_DIR/mcp.XXXXXX")"
+    else
+        MCP_CONFIG_FILE="$(mktemp)"
+    fi
+    cat > "$MCP_CONFIG_FILE" <<EOF
+{
+  "mcpServers": {
+    "playwright": {
+      "type": "http",
+      "url": "$SANDBOX_BROWSER_MCP_URL",
+      "headers": {}
+    }
+  }
+}
+EOF
+    # Mounted read-only at a fixed path inside the container (the contract
+    # between the launcher and the agent config).
+    BROWSER_VOLUME_ARGS+=(-v "$MCP_CONFIG_FILE:/etc/ai-sandbox/mcp-config.json:ro")
+    if [[ "$SELECTED_TOOL" == claude ]]; then
+        TOOL_DEFAULT_ARGS+=(--mcp-config /etc/ai-sandbox/mcp-config.json)
+    fi
+    # Hint how to start the on-host browser service when it is not reachable.
+    if ! browser_endpoint_reachable "$SANDBOX_BROWSER_MCP_URL"; then
+        warn_msg "browser MCP endpoint $SANDBOX_BROWSER_MCP_URL is not reachable."
+        warn_msg "to use the on-host browser, start the service with:"
+        warn_msg "  systemctl --user enable --now ai-sandbox-playwright"
+    fi
+fi
+
+# Cache warm-up: fetch the selected tool package non-interactively so the
+# (potentially slow) npx download happens before the interactive run. The npx
+# cache lives in the persistent ai-agent-home volume, so the interactive run
+# starts from cache.
+# Best-effort: a failed warm-up (e.g. offline) is ignored; the error surfaces
+# again in the interactive run exactly as it would have before. Skipped when
+# progress is disabled (SANDBOX_PROGRESS=false restores the legacy behavior).
+if [[ "$RUNTIME" == docker && "$SANDBOX_PROGRESS" == "true" ]]; then
+  progress_stop
+  echo "$PROG: Fetching tool package $TOOL_PACKAGE (first launch may download it)..." >&2
+  warm_rc=0
+  docker_compose_run \
+    --rm \
+    -T \
+    -e HOME="${SANDBOX_HOME}" \
+    -e NPM_CONFIG_LOGLEVEL=info \
+    "${PROXY_ENV_ARGS[@]}" \
+    "${HOST_SETTINGS_ENV_ARGS[@]}" \
+    "${HOST_SETTINGS_VOLUME_ARGS[@]}" \
+    ai-agent \
+    npx --yes "$TOOL_PACKAGE" --version >/dev/null || warm_rc=$?
+  # An interrupted warm-up (SIGINT, docker reports 130) must abort the launch
+  # instead of falling through to the interactive session.
+  if (( warm_rc == 130 )); then
+    return 130
+  fi
+  if (( warm_rc != 0 )); then
+    echo "$PROG: Tool package warm-up failed (exit $warm_rc); the interactive launch will retry." >&2
+  fi
+  echo "$PROG: launching $SELECTED_TOOL..." >&2
+fi
+  return 0
+}
