@@ -8,14 +8,23 @@
 4. The profile chooses its npm package, host-derived or pinned version, autonomy flag, optional API key, and read/write config binds.
 5. The launcher assembles conditional read-only git-config binds, identity overrides, and an optional generated read-only policy bind.
 6. When startup progress is enabled (the default), it first runs a non-interactive warm-up container (`npx <package> --version`) that fetches the tool package into the npm cache inside the `ai-agent-home` volume. A self-erasing progress line covers preparation; the warm-up then names the package and shows Docker and npm diagnostics. A failed warm-up is reported and the interactive run retries as before.
-7. In normal mode it runs `docker compose run --rm`, starting a fresh `ai-agent` container in the per-UID Compose project; with the cache warm, `npx` starts the selected agent from cache. `serve start` instead runs an OpenCode (v1 or v2) server in a named detached container, while `serve attach` and `serve stop` target that container.
+7. In normal mode it runs `docker compose run --rm`, starting a fresh `ai-agent` container in the per-UID Compose project; with the cache warm, `npx` starts the selected agent from cache. `oc-sandbox serve start` instead runs an OpenCode (v1 or v2) server in a named detached container, while `oc-sandbox serve attach` and `oc-sandbox serve stop` target that container.
 8. The root entrypoint creates the mirrored user/group when needed, configures push protection, drops privileges, and execs the selected coding agent.
-9. The selected coding agent works in the bind-mounted workspace under the git wrapper policy. Normal interactive containers are removed on exit; a detached server container is removed by `serve stop`. Named volumes persist.
+9. The selected coding agent works in the bind-mounted workspace under the git wrapper policy. Normal interactive containers are removed on exit; a detached server container is removed by `oc-sandbox serve stop`. Named volumes persist.
 10. When enabled and applicable, a one-shot `cleanup` container removes empty mount-point parent stubs; the generated policy file is removed by the launcher exit trap.
 
 Claude receives `--dangerously-skip-permissions`; Codex receives `--dangerously-bypass-approvals-and-sandbox`. The container limits the blast radius while the selected coding agent operates autonomously.
 
-Multiple sessions can run in parallel. Per-user project naming (`ai-sandbox-${SANDBOX_UID}`) isolates different host UIDs; Claude and Codex sessions for one UID share the same `ai-agent-home` named volume. An OpenCode server is named by UID and workspace path. Generated policy and MCP mount files for a detached server remain in the user's state directory until `serve stop` removes them.
+Multiple sessions can run in parallel. Per-user project naming (`ai-sandbox-${SANDBOX_UID}`) isolates different host UIDs; Claude and Codex sessions for one UID share the same `ai-agent-home` named volume. An OpenCode server is named by UID and workspace path. Generated policy and MCP mount files for a detached server remain in the user's state directory until `oc-sandbox serve stop` removes them.
+
+## Commands and shared engine
+
+Two commands share one engine:
+
+- **`ai-sandbox`** (aliases `asb`, `asb-claude`, `asb-codex`, `asb-opencode`) — the interactive sandbox described above.
+- **`oc-sandbox`** (alias `ocs`) — the OpenCode server (`serve start|stop|attach`) and OpenChamber UI (`openchamber start|stop`) lifecycle. It is OpenCode-only and owns the server/UI options (`--hostname`, `--port`, `--headless`, `--ui-port`, `--ui-host`, `--keep-server`).
+
+`bin/ai-sandbox` and `bin/oc-sandbox` are thin entry scripts: each resolves the data directory and sources `share/ai-sandbox/lib/{common,mounts,docker,bwrap}.sh`, which hold config resolution and the tool profiles, mount detection, the `docker_compose_run` wrapper, and the bwrap assembler. `lib/common.sh` also holds the shared prepare seam (`resolve_workspace` → `launcher_init` → `launcher_prepare_run`) that both commands call, so the config/env/mount behavior cannot drift. For backward compatibility, `ai-sandbox serve`/`openchamber` and `ai-sandbox oc …` forward to `oc-sandbox` (with a deprecation notice).
 
 ## Runtime backends
 
@@ -24,7 +33,7 @@ The launcher builds one set of mount (`-v HOST:CONT[:FLAGS]`) and environment (`
 - **docker** (default): the arrays become the `docker compose run` invocation described above. Unchanged.
 - **bwrap**: a host-integrated backend. The specification arrays are translated into `bwrap` bind/setenv flags, and additional bwrap-only mounts are prepared: `--unshare-all --share-net` namespaces, a read-only system allowlist (`/usr`, `/bin`, `/etc`, ...), `--proc`, `--dev`, a tmpfs `/tmp`, the workspace read-write, and a persistent per-workspace `$HOME` layer. The selected agent runs from the host's own installation (no image, no `npx` download). Generated files that must not be written into the read-only system binds (the git wrapper at `/run/ai-sandbox/bin/git`, a system gitconfig at `/run/ai-sandbox/gitconfig`, the git policy file, and the browser MCP config) live under the writable `/run/ai-sandbox`, with `PATH`, `GIT_CONFIG_SYSTEM`, and `GIT_POLICY_FILE` pointing at them. The host `/etc/localtime` and `/etc/timezone` need no dedicated mount (the `/etc` bind is already read-only). `IS_SANDBOX=1` is set.
 
-The cache warm-up, the cleanup container, the per-UID `ai-agent-home` volume, and root-user mode are docker-only. Version pins do not apply under bwrap. `serve` and `openchamber` work under both backends — see "Serve and OpenChamber under bwrap".
+The cache warm-up, the cleanup container, the per-UID `ai-agent-home` volume, and root-user mode are docker-only. Version pins do not apply under bwrap. `oc-sandbox serve` and `oc-sandbox openchamber` work under both backends — see "Serve and OpenChamber under bwrap".
 
 ### bwrap filesystem model
 
@@ -45,7 +54,7 @@ With `--read-home`, step 2 is an overlayfs whose lower layer is the real home an
 `serve start|stop|attach` and `openchamber start|stop` work under both backends; the Docker path is unchanged. Under bwrap the server runs the **host's** OpenCode inside a detached sandbox:
 
 - The server is launched with `setsid bwrap …` and `--die-with-parent` omitted (it must outlive the launcher); its process-group id is recorded. `serve stop` signals that group (SIGTERM, then SIGKILL), which reaches the sandboxed server even under `--unshare-all` PID isolation.
-- A bwrap-only record, `serve.state`, is written under the per-user state dir (`…/ai-sandbox/serve/<name>/serve.state`) with `runtime`, `package`, `port`, `hostname`, `pgid`, and `pw_var`. Its **presence marks a bwrap server**; when it is absent, `stop`/`attach` use the Docker container labels exactly as before, so `asb serve stop` (with the default `--runtime docker`) still stops a bwrap server.
+- A bwrap-only record, `serve.state`, is written under the per-user state dir (`…/ai-sandbox/serve/<name>/serve.state`) with `runtime`, `package`, `port`, `hostname`, `pgid`, and `pw_var`. Its **presence marks a bwrap server**; when it is absent, `stop`/`attach` use the Docker container labels exactly as before, so `oc-sandbox serve stop` (with the default `--runtime docker`) still stops a bwrap server.
 - The server password is written to a `0600` file in the state dir, bound read-only, and read into the environment by an inner `sh -c` immediately before `exec` — `bwrap --setenv` would otherwise expose the value in the monitor's argv. The Docker path keeps forwarding by name (`-e NAME`); in both, the value never appears in argv.
 - The readiness probe runs on the host against loopback (the server shares the host network), using Node with the password from the environment, or `curl --netrc-file` as a fallback.
 - `serve attach` opens a TUI in a second sandbox sharing the same workspace and home layer. Generated files for a detached server (`gitconfig`, credential file, `server.log`, `server.pgid`) live in the state dir so `serve stop` removes them.
@@ -65,7 +74,7 @@ A selected agent does not get a browser inside the container. Instead, browser a
 
 ### OpenChamber UI (optional)
 
-`asb openchamber start` starts the detached OpenCode server (as `serve start` does) and then the OpenChamber web UI **on the host**, attached to that server through `OPENCODE_HOST` + `OPENCODE_SKIP_START=true` + `OPENCODE_PASSWORD`. It adds no container mount or environment variable: the UI is an ordinary host process, reachable by the browser over the host network, and it shares the host network namespace the server already uses. The launcher records the UI port next to the server's state and `stop` targets that one port (`openchamber stop --port`), so a shared OpenChamber data directory with another instance is not disturbed. Because the UI runs on the host, its own terminal and Project Actions (git/GitHub, worktrees, previews) execute on the host — the sandbox bounds the agent's operations, not the UI's host-side tooling.
+`oc-sandbox openchamber start` starts the detached OpenCode server (as `serve start` does) and then the OpenChamber web UI **on the host**, attached to that server through `OPENCODE_HOST` + `OPENCODE_SKIP_START=true` + `OPENCODE_PASSWORD`. It adds no container mount or environment variable: the UI is an ordinary host process, reachable by the browser over the host network, and it shares the host network namespace the server already uses. The launcher records the UI port next to the server's state and `stop` targets that one port (`openchamber stop --port`), so a shared OpenChamber data directory with another instance is not disturbed. Because the UI runs on the host, its own terminal and Project Actions (git/GitHub, worktrees, previews) execute on the host — the sandbox bounds the agent's operations, not the UI's host-side tooling.
 
 ## Volume layout and lifecycle
 

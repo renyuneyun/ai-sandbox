@@ -6,7 +6,9 @@ This is a Docker-sandboxed coding-agent launcher with first-class Claude Code an
 
 | File | Purpose |
 |---|---|
-| `bin/ai-sandbox` | Bash launcher script |
+| `bin/ai-sandbox` | Interactive agent launcher (bash) |
+| `bin/oc-sandbox` | OpenCode server + OpenChamber UI manager (bash) |
+| `share/ai-sandbox/lib/` | Shared launcher engine sourced by both entry scripts |
 | `share/ai-sandbox/docker-compose.yml` | Container definition and other runtime data files |
 | `packaging/PKGBUILD` | Arch Linux package recipe |
 | `install.sh` | Cross-platform install script (macOS, WSL, Linux) |

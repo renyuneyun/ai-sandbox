@@ -220,7 +220,7 @@ opencode:
 
 ### OpenCode v2 concurrency
 
-The launcher passes `--standalone` to v2, so each TUI starts a private server instead of connecting to the managed background service on a fixed loopback port. It preserves the existing OpenCode config and data mounts, including the host's `~/.local/share/opencode`. Concurrent v2 launches can therefore be tried, but they still share the data store; this version of the launcher does not provide per-workspace OpenCode state isolation. `serve start|stop|attach` supports both v1 and v2: v2 runs `@opencode/cli serve` (web UI and API always on; `--headless` is accepted as a no-op), takes its password from `OPENCODE_PASSWORD` or `OPENCODE_SERVER_PASSWORD`, is health-checked at `/api/info`, attaches a TUI with `opencode --server <url>`, and links browsers/apps via `opencode pair`.
+The launcher passes `--standalone` to v2, so each TUI starts a private server instead of connecting to the managed background service on a fixed loopback port. It preserves the existing OpenCode config and data mounts, including the host's `~/.local/share/opencode`. Concurrent v2 launches can therefore be tried, but they still share the data store; this version of the launcher does not provide per-workspace OpenCode state isolation. `oc-sandbox serve start|stop|attach` supports both v1 and v2: v2 runs `@opencode/cli serve` (web UI and API always on; `--headless` is accepted as a no-op), takes its password from `OPENCODE_PASSWORD` or `OPENCODE_SERVER_PASSWORD`, is health-checked at `/api/info`, attaches a TUI with `opencode --server <url>`, and links browsers/apps via `opencode pair`.
 
 ## Claude config passthrough
 
@@ -261,21 +261,21 @@ Because the data directory contains session history, mounting it means sessions 
 
 ## OpenChamber UI
 
-`asb openchamber start|stop` starts the sandboxed OpenCode server (exactly as `serve start` does) together with the host-side OpenChamber web UI attached to it; `stop` stops both. The agent runs in the sandbox; only the UI runs on the host.
+`oc-sandbox openchamber start|stop` starts the sandboxed OpenCode server (exactly as `serve start` does) together with the host-side OpenChamber web UI attached to it; `stop` stops both. The agent runs in the sandbox; only the UI runs on the host.
 
 ```sh
 # Optional: set your own passwords (otherwise an insecure default is printed)
 export OPENCODE_PASSWORD=...          # the sandboxed server password (v2)
 export OPENCHAMBER_UI_PASSWORD=...    # the OpenChamber UI password
-asb openchamber start --tool opencode@2.0.18 ~/project
-asb openchamber stop --tool opencode@2.0.18 ~/project
+oc-sandbox openchamber start --tool opencode@2.0.18 ~/project
+oc-sandbox openchamber stop --tool opencode@2.0.18 ~/project
 ```
 
 - `openchamber.bin` / `SANDBOX_OPENCHAMBER_BIN` (default: `openchamber`) - the UI binary, resolved on `PATH` (an absolute path is accepted).
 - `openchamber.ui_port` / `SANDBOX_OPENCHAMBER_UI_PORT` (default: unset) - the UI port; also `--ui-port`. Unset, OpenChamber uses 3000 or the next free port and the launcher reports the actual port. Set explicitly, an occupied port is an error.
 - `openchamber.ui_host` / `SANDBOX_OPENCHAMBER_UI_HOST` (default: `all`, i.e. `0.0.0.0`) - the UI bind address; also `--ui-host <all|lo|ADDRESS>`. The UI uses the password below; `--ui-host lo` keeps it loopback-only.
 - `openchamber.data_dir` / `SANDBOX_OPENCHAMBER_DATA_DIR` (default: OpenChamber's own default, `~/.config/openchamber`) - the UI's data directory. Sharing the default means the sandboxed UI shares projects, model settings (including TypeSafe/classification and protection settings), and the session list with any other OpenChamber instance on the host; a separate directory gives per-instance isolation at the cost of re-configuring each.
-- **Passwords** - the server password is `OPENCODE_PASSWORD` (or `OPENCODE_SERVER_PASSWORD`) and the UI password is `OPENCHAMBER_UI_PASSWORD` (OpenChamber's own env var); there is no config key. When unset, `openchamber start` falls back to an insecure default (`opencode` for the server, `openchamber` for the UI), **prints it, and warns** - enough to try it out, but set your own for anything exposed. (`serve start` still requires a server password.)
+- **Passwords** - the server password is `OPENCODE_PASSWORD` (or `OPENCODE_SERVER_PASSWORD`) and the UI password is `OPENCHAMBER_UI_PASSWORD` (OpenChamber's own env var); there is no config key. When unset, `oc-sandbox openchamber start` falls back to an insecure default (`opencode` for the server, `openchamber` for the UI), **prints it, and warns** - enough to try it out, but set your own for anything exposed. (`oc-sandbox serve start` still requires a server password.)
 - The sandboxed server's bind uses `--port` / `--hostname` (and `serve`'s config), not the openchamber knobs.
 - `--keep-server` (openchamber stop only) stops the UI but leaves the sandboxed server running.
 
