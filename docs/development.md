@@ -11,7 +11,7 @@ These must not be broken without updating all affected documentation:
 - The `git-wrapper` bind mount (`./git-wrapper:/usr/local/bin/git:ro` in `ai-agent.volumes`) must remain. Removing it disables the git operation policy.
 - `share/ai-sandbox/git-wrapper` must be executable (mode 755). `install.sh` and `packaging/PKGBUILD` must install it with mode 755.
 - `/usr/local/bin` must precede `/usr/bin` in the container's `PATH` (true for `node:22-bookworm` by default). If the base image changes, verify this.
-- The conditional `~/.gitconfig` and `~/.config/git/` mounts in `bin/ai-sandbox` must check existence before mounting (avoids Docker creating empty stub dirs on the host).
+- The conditional `~/.gitconfig` and `~/.config/git/` mounts built by `launcher_prepare_run` (in `share/ai-sandbox/lib/common.sh`) must check existence before mounting (avoids Docker creating empty stub dirs on the host).
 - The entrypoint's `git config --system` calls must use `/usr/bin/git` (not `git`). The wrapper at `/usr/local/bin/git` blocks `config`, which would break the `&&` chain and skip `runuser`, leaving Claude Code running as root.
 - The workspace bind, per-UID home named volume, and selected-tool config bind must remain.
 - `WORKSPACE_DIR` must be exported before `docker compose up` — the compose file interpolates it.
@@ -121,7 +121,7 @@ scripts/bump-version.sh minor --no-commit # edit the files only
 scripts/bump-version.sh minor --dry-run  # preview, change nothing
 ```
 
-It reads the current version from `bin/ai-sandbox` and refuses to run when a
+It reads the current version from `share/ai-sandbox/lib/common.sh` and refuses to run when a
 `vX.Y.Z` tag already exists, when the target equals the current version, or
 (unless `--no-commit`/`--dry-run`) when the working tree is dirty. Keep the two
 placeholders in sync (the script only reads and writes them; it does not
@@ -137,7 +137,7 @@ Identity, git, proxy, cleanup, policy, browser, mounts, and tool-profile knobs (
 3. **User config** (`${XDG_CONFIG_HOME:-$HOME/.config}/ai-sandbox/config.yaml`) - if the key is present and non-null.
 4. **Default** - identity knobs: `$(id -u)`, `$(id -g)`, `$(id -un)`, `/home/$SANDBOX_USERNAME`. Git identity knobs: `""`, `""`. `SANDBOX_GIT_HOST_CONFIG_PASSTHROUGH`: `true`. `SANDBOX_TOOL`: `claude`. Claude and Codex versions use the host CLI version or npm's latest if absent. OpenCode uses the host version or v1 if absent, maps `1.x` → `opencode-ai` and `2.x` → `@opencode/cli`, and launches v2 with `--auto --standalone` (v1 with `--auto` only). All config/data/cache passthrough toggles: `true`. Claude paths: `$HOME/.claude` and `$HOME/.claude.json`; Codex path: `$HOME/.codex`; OpenCode paths: `$HOME/.config/opencode`, `$HOME/.local/share/opencode`, and `$HOME/.cache/opencode`. `SANDBOX_PROXY_ENV_PASSTHROUGH`: `true`. `SANDBOX_CLEANUP`: `true`. `SANDBOX_GIT_POLICY_ALLOW` / `SANDBOX_GIT_POLICY_BLOCK`: empty. `SANDBOX_GIT_PRESET`: `daily` (`strict`/`daily`/`relaxed`; unknown names fall back to `strict`). `SANDBOX_BROWSER_ENABLED`: `false`. `SANDBOX_BROWSER_MCP_URL`: `http://localhost:8931/mcp` (must use the `localhost` hostname — playwright-mcp rejects `127.0.0.1` Host headers with 403). `SANDBOX_EXTRA_MOUNTS`: empty. `SANDBOX_EXTRA_MOUNTS_ENABLED`: `true`. `SANDBOX_AUTO_GIT_WORKTREE`: `true`. `mounts.auto.symlinks` resolves via the polymorphic `resolve_symlinks` (not the scalar `resolve`) into two knobs: `SYMLINKS_CONFIG_ENABLED: true` (config-dir symlink scan on) and `SYMLINKS_WORKSPACE_DEPTH: 3` (workspace symlink scan at depth 3; `0` = off). `SANDBOX_PROGRESS`: `true`. OpenChamber UI knobs: `SANDBOX_OPENCHAMBER_BIN`: `openchamber`; `SANDBOX_OPENCHAMBER_UI_PORT`: unset (OpenChamber then uses 3000 or the next free port); `SANDBOX_OPENCHAMBER_UI_HOST`: `all` (`0.0.0.0`); `SANDBOX_OPENCHAMBER_DATA_DIR`: unset (OpenChamber's own default, `~/.config/openchamber`). The UI password is read from `OPENCHAMBER_UI_PASSWORD` (no config knob); the server password forwarded to the UI is `OPENCODE_PASSWORD` or, failing that, `OPENCODE_SERVER_PASSWORD`. When unset, `openchamber start` falls back to the insecure defaults `opencode` (server) and `openchamber` (UI), printing them with a warning; `serve start` still requires a server password.
 
-These bash functions in `bin/ai-sandbox` implement this:
+These bash functions implement this (config/UI/utils in `share/ai-sandbox/lib/common.sh`, mounts in `lib/mounts.sh`, and the OpenChamber helpers in `bin/oc-sandbox`):
 
 - `check_config FILE` - returns 0 if the file exists, `yq` is on `PATH`, and the YAML parses; returns 1 (with a stderr warning) otherwise. Missing files return 1 silently.
 - `resolve ENV_NAME YQ_PATH DEFAULT` - checks the env var, then the validated workspace config, then the validated user config, then the default. Consults `WORKSPACE_CONFIG_VALID` / `USER_CONFIG_VALID` flags set by up-front `check_config` calls.

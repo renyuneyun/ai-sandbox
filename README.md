@@ -15,7 +15,7 @@ The main rationale of this project is to run Claude Code in autonomous mode (wit
 
 ## Installation
 
-You may directly run `bin/ai-sandbox`, but it may change. Proper installation is always preferred.
+You may directly run `bin/ai-sandbox` or `bin/oc-sandbox`, but they may change. Proper installation is always preferred.
 
 ### Arch Linux
 
