@@ -57,8 +57,13 @@ _oc_sandbox() {
         return 0
     fi
 
+    if [[ "${COMP_WORDS[1]:-}" == list || "${COMP_WORDS[1]:-}" == ls ]]; then
+        [[ "$cur" == -* ]] && COMPREPLY=($(compgen -W "-h --help" -- "$cur"))
+        return 0
+    fi
+
     # The subcommand, then the optional workspace directory.
-    COMPREPLY=($(compgen -W "serve openchamber" -- "$cur") $(compgen -d -- "$cur"))
+    COMPREPLY=($(compgen -W "serve openchamber list ls" -- "$cur") $(compgen -d -- "$cur"))
     return 0
 }
 

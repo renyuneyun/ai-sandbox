@@ -117,6 +117,7 @@ if run_bwrap serve start --runtime bwrap --tool opencode --hostname 0.0.0.0 --po
   tr '\0' ' ' < "$TMP/bwcalls" | grep -q -- 'serve --hostname 0.0.0.0 --port 4096' || ok=0
   grep -qx 'runtime=bwrap' "$sf" 2>/dev/null || ok=0
   grep -q '^pgid=' "$sf" 2>/dev/null || ok=0
+  grep -qF "workspace=$TMP/project" "$sf" 2>/dev/null || ok=0
   if [[ "$ok" == 1 ]]; then echo 'PASS: bwrap serve start is detached with state'
   else echo "FAIL: bwrap serve argv/state: $(tr '\0' ' ' < "$TMP/bwcalls") | $(cat "$sf" 2>/dev/null)"; fail=1; fi
 else
@@ -187,6 +188,11 @@ if run_launcher serve start --tool opencode --hostname 10.44.55.66 --port 4096 "
     echo 'PASS: server bind address is recorded for attach'
   else
     echo 'FAIL: server bind address metadata'; fail=1
+  fi
+  if tr '\0' ' ' < "$TMP/calls" | grep -qF -- "--label ai-sandbox.serve.workspace=$TMP/project"; then
+    echo 'PASS: server workspace is recorded (docker)'
+  else
+    echo 'FAIL: docker workspace label'; fail=1
   fi
   if tr '\0' ' ' < "$TMP/calls" | grep -q -- '--auto web'; then
     echo 'FAIL: TUI-only flag reached web server'; fail=1

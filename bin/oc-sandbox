@@ -24,6 +24,7 @@ oc-sandbox - manage an OpenCode server and the host-side OpenChamber UI
 USAGE:
   oc-sandbox serve <start|stop|attach> [OPTIONS] [WORKSPACE]
   oc-sandbox openchamber <start|stop> [OPTIONS] [WORKSPACE]
+  oc-sandbox list                  List this user's servers (alias: ls)
 
 OPTIONS:
   --tool <opencode[@version]>      OpenCode only (optional; other tools are
@@ -72,6 +73,7 @@ parse_oc_args() {
   OPENCHAMBER_UI_PORT=""
   OPENCHAMBER_UI_HOST=""
   OPENCHAMBER_KEEP_SERVER=false
+  LIST_ACTION=false
   WORKSPACE_ARG=""
 
   # Accept the "--opt=value" single-token form alongside "--opt value".
@@ -113,10 +115,21 @@ parse_oc_args() {
       *) launcher_error "openchamber requires start or stop"; return ;;
     esac
     shift
+  elif [[ "${1:-}" == list || "${1:-}" == ls ]]; then
+    shift
+    while (($#)); do
+      case "$1" in
+        -h|--help) CLI_HELP=true; return 0 ;;
+        *) launcher_error "list takes no arguments"; return ;;
+      esac
+      shift
+    done
+    LIST_ACTION=true
+    return 0
   elif [[ -z "${1:-}" ]]; then
-    launcher_error "oc-sandbox requires a subcommand: serve or openchamber"; return
+    launcher_error "oc-sandbox requires a subcommand: serve, openchamber or list"; return
   else
-    launcher_error "unsupported subcommand '$1'; use serve or openchamber"; return
+    launcher_error "unsupported subcommand '$1'; use serve, openchamber or list"; return
   fi
 
   while (($#)); do
@@ -379,16 +392,22 @@ serve_state_write() {  # KEY=VALUE...
   mv -f -- "$tmp" "$SERVE_STATE_DIR/serve.state"
 }
 
-# Print the value of KEY from the record. Returns 1 when it is absent.
-serve_state_get() {  # KEY
+# Print the value of KEY from a KEY=VALUE record file. Returns 1 when absent.
+_state_get() {  # FILE KEY
   local line
-  [[ -f "$SERVE_STATE_DIR/serve.state" ]] || return 1
+  [[ -f "$1" ]] || return 1
   while IFS= read -r line; do
     case "$line" in
-      "$1="*) printf '%s' "${line#*=}"; return 0 ;;
+      "$2="*) printf '%s' "${line#*=}"; return 0 ;;
     esac
-  done < "$SERVE_STATE_DIR/serve.state"
+  done < "$1"
   return 1
+}
+
+# Print the value of KEY from the current server's record. Returns 1 when absent.
+serve_state_get() {  # KEY
+  [[ -n "$SERVE_STATE_DIR" ]] || return 1
+  _state_get "$SERVE_STATE_DIR/serve.state" "$1"
 }
 
 # Populate SERVER_PACKAGE, SERVER_COMMAND, and SERVE_HEALTH_PATH for the
@@ -523,6 +542,7 @@ serve_start_bwrap() {
     "package=$SERVER_PACKAGE" \
     "port=$SERVE_PORT" \
     "hostname=$SERVE_HOSTNAME" \
+    "workspace=$WORKSPACE_DIR" \
     "pgid=$SERVE_PGID" \
     "pw_var=$pw_var"; then
     launcher_error "failed to record server state under $SERVE_STATE_DIR"
@@ -588,6 +608,80 @@ serve_attach_bwrap() {
   exec bwrap "${BWRAP_ALL_ARGS[@]}"
 }
 
+# List the OpenCode servers oc-sandbox can find for this user: Docker containers
+# in the per-user project plus bwrap records under the state dir. Read-only.
+oc_sandbox_list() {
+  progress_stop
+  local state_root="${XDG_STATE_HOME:-$HOME/.local/state}/ai-sandbox/serve"
+  local name_prefix="ai-sandbox-serve-${SANDBOX_UID}-"
+  local -a rows=()
+  local d st ws pkg bind port oc st_status pgid n r a b c e f g
+
+  if [[ -d "$state_root" ]]; then
+    for d in "$state_root"/*/; do
+      [[ -f "$d/serve.state" ]] || continue
+      st="$d/serve.state"
+      ws="$(_state_get "$st" workspace 2>/dev/null || true)"
+      pkg="$(_state_get "$st" package 2>/dev/null || true)"
+      port="$(_state_get "$st" port 2>/dev/null || true)"
+      bind="$(_state_get "$st" hostname 2>/dev/null || true)"
+      pgid="$(_state_get "$st" pgid 2>/dev/null || true)"
+      if [[ -n "$pgid" ]] && kill -0 -- "-$pgid" 2>/dev/null; then
+        st_status=running
+      else
+        st_status=stale
+      fi
+      oc="$(cat "$d/openchamber.port" 2>/dev/null || true)"
+      [[ -n "$oc" ]] || oc="-"
+      [[ -n "$ws" ]] || ws="unknown"
+      rows+=("${ws}|bwrap|${pkg:--}|${bind:--}|${port:--}|${oc}|${st_status}")
+    done
+  fi
+
+  if command -v docker >/dev/null 2>&1; then
+    while IFS= read -r n; do
+      [[ -n "$n" ]] || continue
+      ws="$(docker inspect -f '{{ index .Config.Labels "ai-sandbox.serve.workspace" }}' "$n" 2>/dev/null || true)"
+      [[ "$ws" == "<no value>" ]] && ws=""
+      pkg="$(docker inspect -f '{{ index .Config.Labels "ai-sandbox.serve.package" }}' "$n" 2>/dev/null || true)"
+      port="$(docker inspect -f '{{ index .Config.Labels "ai-sandbox.serve.port" }}' "$n" 2>/dev/null || true)"
+      bind="$(docker inspect -f '{{ index .Config.Labels "ai-sandbox.serve.hostname" }}' "$n" 2>/dev/null || true)"
+      st_status="$(docker inspect -f '{{.State.Status}}' "$n" 2>/dev/null || true)"
+      oc="$(cat "$state_root/$n/openchamber.port" 2>/dev/null || true)"
+      [[ -n "$oc" ]] || oc="-"
+      [[ -n "$ws" ]] || ws="unknown"
+      rows+=("${ws}|docker|${pkg:--}|${bind:--}|${port:--}|${oc}|${st_status:--}")
+    done < <(docker container ls -a --format '{{.Names}}' 2>/dev/null | grep -E "^${name_prefix}" || true)
+  fi
+
+  if ((${#rows[@]} == 0)); then
+    echo "$PROG: no servers"
+    return 0
+  fi
+
+  mapfile -t rows < <(printf '%s\n' "${rows[@]}" | sort)
+
+  local w_ws=9 w_be=7 w_pkg=7 w_bind=4 w_port=4 w_oc=11 w_st=6
+  for r in "${rows[@]}"; do
+    IFS='|' read -r a b c d e f g <<< "$r"
+    (( ${#a} > w_ws )) && w_ws=${#a}
+    (( ${#b} > w_be )) && w_be=${#b}
+    (( ${#c} > w_pkg )) && w_pkg=${#c}
+    (( ${#d} > w_bind )) && w_bind=${#d}
+    (( ${#e} > w_port )) && w_port=${#e}
+    (( ${#f} > w_oc )) && w_oc=${#f}
+    (( ${#g} > w_st )) && w_st=${#g}
+  done
+
+  printf '%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s\n' \
+    "$w_ws" WORKSPACE "$w_be" BACKEND "$w_pkg" PACKAGE "$w_bind" BIND "$w_port" PORT "$w_oc" OPENCHAMBER "$w_st" STATUS
+  for r in "${rows[@]}"; do
+    IFS='|' read -r a b c d e f g <<< "$r"
+    printf '%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s\n' \
+      "$w_ws" "$a" "$w_be" "$b" "$w_pkg" "$c" "$w_bind" "$d" "$w_port" "$e" "$w_oc" "$f" "$w_st" "$g"
+  done
+}
+
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
 set -e
 
@@ -615,6 +709,11 @@ esac
 [[ -n "$CLI_TOOL" ]] || CLI_TOOL=opencode
 
 resolve_workspace
+if [[ "$LIST_ACTION" == true ]]; then
+  export SANDBOX_UID="$(resolve SANDBOX_UID .sandbox.uid "$(id -u)")"
+  oc_sandbox_list
+  exit $?
+fi
 launcher_init
 [[ "$SELECTED_TOOL" == opencode ]] || { launcher_error "oc-sandbox manages OpenCode only"; exit 2; }
 
@@ -772,6 +871,7 @@ if [[ "$SERVE_ACTION" == start ]]; then
     --label "ai-sandbox.serve.port=$SERVE_PORT" \
     --label "ai-sandbox.serve.hostname=$SERVE_HOSTNAME" \
     --label "ai-sandbox.serve.package=$TOOL_PACKAGE" \
+    --label "ai-sandbox.serve.workspace=$WORKSPACE_DIR" \
     -e HOME="${SANDBOX_HOME}" \
     "${SERVER_ENV_ARGS[@]}" \
     "${PROXY_ENV_ARGS[@]}" \

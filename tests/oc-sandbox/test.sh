@@ -74,6 +74,67 @@ for _bin in ai-sandbox oc-sandbox; do
 done
 rm -rf "$BADDIR"
 
+# --- list ---
+GRID="$(mktemp -d)"
+mkdir -p "$GRID/home/.config"
+LSTATE="$GRID/state"
+mkdir -p "$LSTATE/ai-sandbox/serve/ai-sandbox-serve-1234-bwraprec"
+cat > "$LSTATE/ai-sandbox/serve/ai-sandbox-serve-1234-bwraprec/serve.state" <<'EOF'
+runtime=bwrap
+package=@opencode/cli@2.0.26
+port=4613
+hostname=127.0.0.1
+pgid=99999999
+pw_var=OPENCODE_PASSWORD
+workspace=/tmp/ws-bwrap
+EOF
+mkdir -p "$GRID/bin"
+cat > "$GRID/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1" == "container" && "$2" == "ls" ]]; then
+  echo "ai-sandbox-serve-1234-dockerrec"
+  exit 0
+fi
+if [[ "$1" == "inspect" ]]; then
+  case "$3" in
+    *ai-sandbox.serve.workspace*) echo "/tmp/ws-docker" ;;
+    *ai-sandbox.serve.port*) echo "4096" ;;
+    *ai-sandbox.serve.hostname*) echo "0.0.0.0" ;;
+    *ai-sandbox.serve.package*) echo "@opencode/cli@2.0.26" ;;
+    *State.Status*) echo "running" ;;
+    *) echo "" ;;
+  esac
+  exit 0
+fi
+exit 0
+EOF
+chmod +x "$GRID/bin/docker"
+lout="$( cd "$GRID" && PATH="$GRID/bin:$PATH" XDG_STATE_HOME="$LSTATE" \
+  HOME="$GRID/home" XDG_CONFIG_HOME="$GRID/home/.config" \
+  SANDBOX_UID=1234 SANDBOX_GID=1234 SANDBOX_USERNAME=tester SANDBOX_HOME=/home/tester \
+  SANDBOX_PROGRESS=false bash "$LAUNCHER" list 2>&1 )"
+[[ "$lout" == *WORKSPACE* && "$lout" == *"/tmp/ws-bwrap"* && "$lout" == *"/tmp/ws-docker"* ]] \
+  && ok "list: shows the workspace for both backends" || bad "list: workspaces ($lout)"
+[[ "$lout" == *bwrap* && "$lout" == *docker* ]] \
+  && ok "list: shows both backends" || bad "list: backends ($lout)"
+[[ "$lout" == *4613* && "$lout" == *4096* ]] \
+  && ok "list: shows both ports" || bad "list: ports ($lout)"
+[[ "$lout" == *stale* && "$lout" == *running* ]] \
+  && ok "list: shows running and stale statuses" || bad "list: statuses ($lout)"
+
+# Empty listing.
+cat > "$GRID/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+chmod +x "$GRID/bin/docker"
+lout="$( cd "$GRID" && PATH="$GRID/bin:$PATH" XDG_STATE_HOME="$GRID/empty" \
+  HOME="$GRID/home" XDG_CONFIG_HOME="$GRID/home/.config" \
+  SANDBOX_UID=1234 SANDBOX_PROGRESS=false bash "$LAUNCHER" list 2>&1 )" && dcode=0 || dcode=$?
+[[ $dcode -eq 0 && "$lout" == *"no servers"* ]] \
+  && ok "list: empty prints no servers and exits 0" || bad "list: empty (code=$dcode out=$lout)"
+rm -rf "$GRID"
+
 # --- bash completions ---
 OC_COMP="$ROOT/share/ai-sandbox/completions/oc-sandbox.bash"
 AI_COMP="$ROOT/share/ai-sandbox/completions/ai-sandbox.bash"
@@ -95,7 +156,7 @@ if [[ -s "$OC_COMP" ]]; then
 
     COMP_WORDS=("oc-sandbox" ""); COMP_CWORD=1; _oc_sandbox
     j="$(printf '%s' "${COMPREPLY[@]}")"
-    [[ "$j" == *serve* && "$j" == *openchamber* ]] && ok "completion: subcommands offered" || bad "completion: subcommands ($j)"
+    [[ "$j" == *serve* && "$j" == *openchamber* && "$j" == *list* ]] && ok "completion: subcommands offered" || bad "completion: subcommands ($j)"
   else bad "completion: _oc_sandbox defined"; fi
 else bad "completion: oc-sandbox.bash exists"; fi
 

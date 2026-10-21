@@ -63,6 +63,7 @@ ai-sandbox --version
 
 oc-sandbox serve start ~/projects/my-app     # OpenCode server (alias: ocs)
 oc-sandbox openchamber start ~/projects/my-app
+oc-sandbox list                              # list this user's servers
 oc-sandbox serve --help
 ```
 
@@ -132,6 +133,10 @@ OpenChamber requires OpenCode 2.0.20+, so use a v2 tool (`--tool opencode@2.x`).
 - **`--keep-server`** — stop the UI but leave the sandboxed server running (e.g. to later use `oc-sandbox serve attach`).
 
 Because OpenChamber runs on the host, its own features (the integrated terminal, Project Actions git/GitHub, worktrees, preview servers) execute on the host, not in the sandbox. The sandbox bounds what the **agent** can do; it does not bound OpenChamber's own host-side tooling.
+
+### Listing servers (`oc-sandbox list`)
+
+`oc-sandbox list` (alias `ls`) prints the OpenCode servers started for the current user, across both backends: the workspace, backend, package, bind address, port, whether an OpenChamber UI is attached, and the status (`running`, or `stale`/`exited` for leftovers). It only reads recorded metadata, so a server started before the workspace path was recorded shows `unknown`. It is read-only — remove a server with `oc-sandbox serve stop` / `oc-sandbox openchamber stop`.
 
 ## Runtimes
 
