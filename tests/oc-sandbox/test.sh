@@ -88,6 +88,12 @@ pgid=99999999
 pw_var=OPENCODE_PASSWORD
 workspace=/tmp/ws-bwrap
 EOF
+cat > "$LSTATE/ai-sandbox/serve/ai-sandbox-serve-1234-bwraprec/openchamber.state" <<'EOF'
+port=3000
+host=all
+workspace=/tmp/ws-bwrap
+server=ai-sandbox-serve-1234-bwraprec
+EOF
 mkdir -p "$GRID/bin"
 cat > "$GRID/bin/docker" <<'EOF'
 #!/usr/bin/env bash
@@ -121,6 +127,14 @@ lout="$( cd "$GRID" && PATH="$GRID/bin:$PATH" XDG_STATE_HOME="$LSTATE" \
   && ok "list: shows both ports" || bad "list: ports ($lout)"
 [[ "$lout" == *stale* && "$lout" == *running* ]] \
   && ok "list: shows running and stale statuses" || bad "list: statuses ($lout)"
+[[ "$lout" == *TYPE* && "$lout" == *LINKED* ]] \
+  && ok "list: has TYPE and LINKED columns" || bad "list: columns ($lout)"
+ui_line="$(printf '%s\n' "$lout" | grep -m1 '^openchamber' || true)"
+[[ "$ui_line" == *3000* && "$ui_line" == */tmp/ws-bwrap* && "$ui_line" == *server* ]] \
+  && ok "list: OpenChamber row linked to its server" || bad "list: openchamber row ($ui_line)"
+srv_line="$(printf '%s\n' "$lout" | grep -m1 '^server' || true)"
+[[ "$srv_line" == */tmp/ws-bwrap* && "$srv_line" == *openchamber* ]] \
+  && ok "list: server row links to its OpenChamber UI" || bad "list: server link row ($srv_line)"
 
 # Empty listing.
 cat > "$GRID/bin/docker" <<'EOF'

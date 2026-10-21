@@ -345,6 +345,13 @@ openchamber_start_ui() {
 
   if [[ -n "$SERVE_STATE_DIR" ]]; then
     printf '%s\n' "$ui_port" > "$SERVE_STATE_DIR/openchamber.port"
+    {
+      printf 'port=%s\n' "$ui_port"
+      printf 'host=%s\n' "$OC_UI_HOST"
+      printf 'workspace=%s\n' "$WORKSPACE_DIR"
+      printf 'server=%s\n' "$SERVE_NAME"
+      [[ -n "$OC_DATA_DIR" ]] && printf 'data_dir=%s\n' "$OC_DATA_DIR"
+    } > "$SERVE_STATE_DIR/openchamber.state"
   fi
 
   local shown_host="$OC_UI_HOST"
@@ -375,7 +382,7 @@ openchamber_stop_ui() {
       "$OC_BIN" stop --port "$ui_port" >/dev/null 2>&1 || true
     fi
   fi
-  [[ -n "$SERVE_STATE_DIR" ]] && rm -f "$SERVE_STATE_DIR/openchamber.port"
+  [[ -n "$SERVE_STATE_DIR" ]] && rm -f "$SERVE_STATE_DIR/openchamber.port" "$SERVE_STATE_DIR/openchamber.state"
   echo "$PROG: stopped OpenChamber UI (port $ui_port)"
 }
 
@@ -608,18 +615,21 @@ serve_attach_bwrap() {
   exec bwrap "${BWRAP_ALL_ARGS[@]}"
 }
 
-# List the OpenCode servers oc-sandbox can find for this user: Docker containers
-# in the per-user project plus bwrap records under the state dir. Read-only.
+# List the OpenCode servers and OpenChamber UIs oc-sandbox can find for this
+# user, across both backends. Read-only.
 oc_sandbox_list() {
   progress_stop
   local state_root="${XDG_STATE_HOME:-$HOME/.local/state}/ai-sandbox/serve"
   local name_prefix="ai-sandbox-serve-${SANDBOX_UID}-"
-  local -a rows=()
-  local d st ws pkg bind port oc st_status pgid n r a b c e f g
+  local -a srv_rows=() ui_rows=() out_rows=()
+  local -A server_names=() ui_names=()
+  local d st ust ws pkg bind port st_status pgid n r name a b c e f g h
 
+  # Servers: bwrap records.
   if [[ -d "$state_root" ]]; then
     for d in "$state_root"/*/; do
       [[ -f "$d/serve.state" ]] || continue
+      name="$(basename "$d")"
       st="$d/serve.state"
       ws="$(_state_get "$st" workspace 2>/dev/null || true)"
       pkg="$(_state_get "$st" package 2>/dev/null || true)"
@@ -631,13 +641,13 @@ oc_sandbox_list() {
       else
         st_status=stale
       fi
-      oc="$(cat "$d/openchamber.port" 2>/dev/null || true)"
-      [[ -n "$oc" ]] || oc="-"
       [[ -n "$ws" ]] || ws="unknown"
-      rows+=("${ws}|bwrap|${pkg:--}|${bind:--}|${port:--}|${oc}|${st_status}")
+      srv_rows+=("${name}|server|${ws}|bwrap|${pkg:--}|${bind:--}|${port:--}|${st_status}")
+      server_names[$name]=1
     done
   fi
 
+  # Servers: Docker containers.
   if command -v docker >/dev/null 2>&1; then
     while IFS= read -r n; do
       [[ -n "$n" ]] || continue
@@ -647,40 +657,84 @@ oc_sandbox_list() {
       port="$(docker inspect -f '{{ index .Config.Labels "ai-sandbox.serve.port" }}' "$n" 2>/dev/null || true)"
       bind="$(docker inspect -f '{{ index .Config.Labels "ai-sandbox.serve.hostname" }}' "$n" 2>/dev/null || true)"
       st_status="$(docker inspect -f '{{.State.Status}}' "$n" 2>/dev/null || true)"
-      oc="$(cat "$state_root/$n/openchamber.port" 2>/dev/null || true)"
-      [[ -n "$oc" ]] || oc="-"
       [[ -n "$ws" ]] || ws="unknown"
-      rows+=("${ws}|docker|${pkg:--}|${bind:--}|${port:--}|${oc}|${st_status:--}")
+      srv_rows+=("${n}|server|${ws}|docker|${pkg:--}|${bind:--}|${port:--}|${st_status:--}")
+      server_names[$n]=1
     done < <(docker container ls -a --format '{{.Names}}' 2>/dev/null | grep -E "^${name_prefix}" || true)
   fi
 
-  if ((${#rows[@]} == 0)); then
+  # OpenChamber UIs (started by the tool; recorded next to their server).
+  if [[ -d "$state_root" ]]; then
+    for d in "$state_root"/*/; do
+      [[ -f "$d/openchamber.state" ]] || continue
+      ust="$d/openchamber.state"
+      ws="$(_state_get "$ust" workspace 2>/dev/null || true)"
+      name="$(_state_get "$ust" server 2>/dev/null || true)"
+      [[ -n "$name" ]] || name="$(basename "$d")"
+      port="$(_state_get "$ust" port 2>/dev/null || true)"
+      bind="$(_state_get "$ust" host 2>/dev/null || true)"
+      if _port_reachable "$bind" "$port"; then st_status=running; else st_status=stale; fi
+      [[ -n "$ws" ]] || ws="unknown"
+      ui_rows+=("${name}|openchamber|${ws}|host|-|${bind:--}|${port:--}|${st_status}")
+      ui_names[$name]=1
+    done
+  fi
+
+  for r in "${srv_rows[@]}"; do
+    IFS='|' read -r name _ ws be pkg bind port st <<< "$r"
+    if [[ -n "${ui_names[$name]:-}" ]]; then link=openchamber; else link="-"; fi
+    out_rows+=("server|${ws}|${be}|${pkg}|${bind}|${port}|${link}|${st}")
+  done
+  for r in "${ui_rows[@]}"; do
+    IFS='|' read -r name _ ws be pkg bind port st <<< "$r"
+    if [[ -n "${server_names[$name]:-}" ]]; then link=server; else link="-"; fi
+    out_rows+=("openchamber|${ws}|${be}|${pkg}|${bind}|${port}|${link}|${st}")
+  done
+
+  if ((${#out_rows[@]} == 0)); then
     echo "$PROG: no servers"
     return 0
   fi
 
-  mapfile -t rows < <(printf '%s\n' "${rows[@]}" | sort)
+  mapfile -t out_rows < <(printf '%s\n' "${out_rows[@]}" | sort)
 
-  local w_ws=9 w_be=7 w_pkg=7 w_bind=4 w_port=4 w_oc=11 w_st=6
-  for r in "${rows[@]}"; do
-    IFS='|' read -r a b c d e f g <<< "$r"
-    (( ${#a} > w_ws )) && w_ws=${#a}
-    (( ${#b} > w_be )) && w_be=${#b}
-    (( ${#c} > w_pkg )) && w_pkg=${#c}
-    (( ${#d} > w_bind )) && w_bind=${#d}
-    (( ${#e} > w_port )) && w_port=${#e}
-    (( ${#f} > w_oc )) && w_oc=${#f}
-    (( ${#g} > w_st )) && w_st=${#g}
+  local w_type=6 w_ws=9 w_be=7 w_pkg=7 w_bind=4 w_port=4 w_link=6 w_st=6
+  for r in "${out_rows[@]}"; do
+    IFS='|' read -r a b c d e f g h <<< "$r"
+    (( ${#a} > w_type )) && w_type=${#a}
+    (( ${#b} > w_ws )) && w_ws=${#b}
+    (( ${#c} > w_be )) && w_be=${#c}
+    (( ${#d} > w_pkg )) && w_pkg=${#d}
+    (( ${#e} > w_bind )) && w_bind=${#e}
+    (( ${#f} > w_port )) && w_port=${#f}
+    (( ${#g} > w_link )) && w_link=${#g}
+    (( ${#h} > w_st )) && w_st=${#h}
   done
 
-  printf '%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s\n' \
-    "$w_ws" WORKSPACE "$w_be" BACKEND "$w_pkg" PACKAGE "$w_bind" BIND "$w_port" PORT "$w_oc" OPENCHAMBER "$w_st" STATUS
-  for r in "${rows[@]}"; do
-    IFS='|' read -r a b c d e f g <<< "$r"
-    printf '%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s\n' \
-      "$w_ws" "$a" "$w_be" "$b" "$w_pkg" "$c" "$w_bind" "$d" "$w_port" "$e" "$w_oc" "$f" "$w_st" "$g"
+  printf '%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s\n' \
+    "$w_type" TYPE "$w_ws" WORKSPACE "$w_be" BACKEND "$w_pkg" PACKAGE "$w_bind" BIND "$w_port" PORT "$w_link" LINKED "$w_st" STATUS
+  for r in "${out_rows[@]}"; do
+    IFS='|' read -r a b c d e f g h <<< "$r"
+    printf '%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s\n' \
+      "$w_type" "$a" "$w_ws" "$b" "$w_be" "$c" "$w_pkg" "$d" "$w_bind" "$e" "$w_port" "$f" "$w_link" "$g" "$w_st" "$h"
   done
 }
+
+# Best-effort TCP reachability with a short deadline; 0 when HOST:PORT connects.
+_port_reachable() {  # HOST PORT
+  local host="$1" port="$2" pid i
+  case "$host" in ""|all|"0.0.0.0"|lo|"127.0.0.1") host=127.0.0.1 ;; esac
+  [[ "$port" =~ ^[0-9]+$ ]] || return 1
+  ( exec 3<>"/dev/tcp/$host/$port" ) 2>/dev/null &
+  pid=$!
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    if ! kill -0 "$pid" 2>/dev/null; then wait "$pid" 2>/dev/null; return $?; fi
+    sleep 0.1
+  done
+  kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+  return 1
+}
+
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
 set -e

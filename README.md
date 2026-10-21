@@ -136,7 +136,7 @@ Because OpenChamber runs on the host, its own features (the integrated terminal,
 
 ### Listing servers (`oc-sandbox list`)
 
-`oc-sandbox list` (alias `ls`) prints the OpenCode servers started for the current user, across both backends: the workspace, backend, package, bind address, port, whether an OpenChamber UI is attached, and the status (`running`, or `stale`/`exited` for leftovers). It only reads recorded metadata, so a server started before the workspace path was recorded shows `unknown`. It is read-only — remove a server with `oc-sandbox serve stop` / `oc-sandbox openchamber stop`.
+`oc-sandbox list` (alias `ls`) prints one row per recorded server and OpenChamber UI for the current user. Columns: `TYPE` (`server`/`openchamber`), `WORKSPACE`, `BACKEND`, `PACKAGE`, `BIND`, `PORT`, `LINKED`, `STATUS`. Rows are linked where possible: a server with an attached UI shows `LINKED=openchamber`, and the UI row shows `LINKED=server`. Status is `running`, or `stale`/`exited` for leftovers (a recorded OpenChamber UI that no longer answers on its port is `stale`). It only reads recorded metadata, so entries started before this feature show `unknown` for the workspace. Read-only — remove entries with `oc-sandbox serve stop` / `oc-sandbox openchamber stop`.
 
 ## Runtimes
 
