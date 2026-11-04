@@ -1404,6 +1404,12 @@ INTERACTIVE_JOINED="$(printf '<%s>' "${CAPTURED_DOCKER_ARGS[@]}")"
 [[ "$INTERACTIVE_JOINED" == *"<--dangerously-bypass-approvals-and-sandbox>"* ]] &&
     ok "warm-up: interactive args preserved" ||
     bad "warm-up: interactive args preserved ($INTERACTIVE_JOINED)"
+[[ "$WARMUP_JOINED" == *"<--remove-orphans>"* ]] &&
+    ok "orphans: warm-up run reclaims stopped one-off containers" ||
+    bad "orphans: warm-up run missing --remove-orphans ($WARMUP_JOINED)"
+[[ "$INTERACTIVE_JOINED" == *"<--remove-orphans>"* ]] &&
+    ok "orphans: interactive run reclaims stopped one-off containers" ||
+    bad "orphans: interactive run missing --remove-orphans ($INTERACTIVE_JOINED)"
 
 # Warm-up diagnostics must reach the user, and a failing warm-up must not
 # abort the launcher.

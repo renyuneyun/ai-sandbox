@@ -2,9 +2,11 @@
 # Docker backend rendering. Sourced by both entry scripts.
 
 # Every `docker compose ... run` goes through here so the per-user project name
-# (-p "$COMPOSE_PROJECT") is always passed (see docs/development.md invariants).
+# (-p "$COMPOSE_PROJECT") and orphan reclamation are always passed (see
+# docs/development.md invariants).
 docker_compose_run() {
-  docker compose -p "$COMPOSE_PROJECT" -f "$SANDBOX_COMPOSE_DIR/docker-compose.yml" run "$@"
+  docker compose -p "$COMPOSE_PROJECT" -f "$SANDBOX_COMPOSE_DIR/docker-compose.yml" run \
+    --remove-orphans "$@"
 }
 
 # Render and run the selected agent in a one-shot Docker container.
