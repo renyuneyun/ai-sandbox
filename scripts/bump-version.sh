@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Bump the ai-sandbox version. The version lives in exactly two
-# placeholders -- bin/ai-sandbox (VERSION=) and packaging/PKGBUILD
-# (pkgver=) -- so this rewrites both, then commits and tags the result.
+# placeholders -- share/ai-sandbox/lib/common.sh (VERSION=) and
+# packaging/PKGBUILD (pkgver=) -- so this rewrites both, then commits and
+# tags the result.
 # Dev-only helper; not installed by install.sh / packaging.
 # See "Version bumps" in docs/development.md.
 set -euo pipefail
 
-BIN_REL="bin/ai-sandbox"
+LIB_REL="share/ai-sandbox/lib/common.sh"
 PKG_REL="packaging/PKGBUILD"
 
 usage() {
@@ -14,7 +15,7 @@ usage() {
 Usage: scripts/bump-version.sh <patch|minor|major|X.Y.Z> [options]
 
 Bump the ai-sandbox version. By default it rewrites both version
-placeholders (VERSION= in bin/ai-sandbox, pkgver=/pkgrel= in
+placeholders (VERSION= in share/ai-sandbox/lib/common.sh, pkgver=/pkgrel= in
 packaging/PKGBUILD), commits "chore: bump version to vX.Y.Z", and creates
 the lightweight tag vX.Y.Z.
 
@@ -49,14 +50,14 @@ done
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || die "not inside a git repository"
 cd "$ROOT"
-BIN_FILE="$ROOT/$BIN_REL"
+LIB_FILE="$ROOT/$LIB_REL"
 PKG_FILE="$ROOT/$PKG_REL"
 
-[[ -f "$BIN_FILE" ]] || die "missing $BIN_REL"
+[[ -f "$LIB_FILE" ]] || die "missing $LIB_REL"
 [[ -f "$PKG_FILE" ]] || die "missing $PKG_REL"
 
-current="$(sed -n 's/^VERSION="\([0-9][0-9.]*\)"$/\1/p' "$BIN_FILE" | head -n1)"
-[[ -n "$current" ]] || die "could not read VERSION from $BIN_REL"
+current="$(sed -n 's/^VERSION="\([0-9][0-9.]*\)"$/\1/p' "$LIB_FILE" | head -n1)"
+[[ -n "$current" ]] || die "could not read VERSION from $LIB_REL"
 [[ "$current" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "current version '$current' is not X.Y.Z"
 
 IFS=. read -r cur_major cur_minor cur_patch _ <<<"$current"
@@ -84,7 +85,7 @@ fi
 
 if [[ "$dry_run" == true ]]; then
   echo "bump-version: would set $current -> $new"
-  echo "  - $BIN_REL"
+  echo "  - $LIB_REL"
   echo "  - $PKG_REL"
   if [[ "$do_commit" == true ]]; then
     echo "  - commit: chore: bump version to v$new"
@@ -96,7 +97,7 @@ if [[ "$dry_run" == true ]]; then
   exit 0
 fi
 
-grep -q '^VERSION="' "$BIN_FILE" || die "no VERSION= line in $BIN_REL"
+grep -q '^VERSION="' "$LIB_FILE" || die "no VERSION= line in $LIB_REL"
 grep -q '^pkgver=' "$PKG_FILE" || die "no pkgver= line in $PKG_REL"
 
 # Rewrite via a temp file + cat back (portable; preserves the file's mode).
@@ -108,11 +109,11 @@ subst() {  # FILE SED_ARGS...
   rm -f "$tmp"
 }
 
-subst "$BIN_FILE" "s#^VERSION=.*#VERSION=\"$new\"#"
+subst "$LIB_FILE" "s#^VERSION=.*#VERSION=\"$new\"#"
 subst "$PKG_FILE" -e "s#^pkgver=.*#pkgver=$new#" -e "s#^pkgrel=.*#pkgrel=1#"
 
 if [[ "$do_commit" == true ]]; then
-  git add -- "$BIN_FILE" "$PKG_FILE"
+  git add -- "$LIB_FILE" "$PKG_FILE"
   git commit -q -m "chore: bump version to v$new"
   echo "bump-version: committed v$new"
   if [[ "$do_tag" == true ]]; then

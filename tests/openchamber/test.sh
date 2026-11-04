@@ -8,7 +8,7 @@ set -u
 # port captured for `stop`, and the security/validation guardrails.
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-LAUNCHER="$ROOT/bin/ai-sandbox"
+LAUNCHER="$ROOT/bin/oc-sandbox"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/dockerbin" "$TMP/ocbin" "$TMP/home" "$TMP/project"
@@ -180,6 +180,12 @@ if run_launcher openchamber start --tool opencode@2.0.0 --hostname 10.44.55.66 -
     echo 'PASS: resolved UI port is recorded for stop'
   else
     echo "FAIL: recorded UI port: $(state_port)"; fail=1
+  fi
+  oc_state="$(find "$TMP/home/.local/state/ai-sandbox/serve" -name openchamber.state 2>/dev/null | head -1)"
+  if grep -qF "workspace=$TMP/project" "$oc_state" 2>/dev/null && grep -q '^server=' "$oc_state" 2>/dev/null; then
+    echo 'PASS: OpenChamber record stores its workspace and server'
+  else
+    echo "FAIL: OpenChamber record: $(cat "$oc_state" 2>/dev/null)"; fail=1
   fi
 else
   echo "FAIL: openchamber start rejected: $(cat "$TMP/err")"; fail=1

@@ -1,6 +1,6 @@
 # ai-sandbox
 
-Runs Claude Code, Codex CLI, or OpenCode inside a Docker sandbox with a shared workspace mount and git push protection. The command is `ai-sandbox` (short alias `asb`).
+Runs Claude Code, Codex CLI, or OpenCode inside a Docker sandbox with a shared workspace mount and git push protection. The interactive command is `ai-sandbox` (short alias `asb`); the OpenCode server + host OpenChamber UI are managed by `oc-sandbox` (short alias `ocs`).
 
 The main rationale of this project is to run Claude Code in autonomous mode (with `--dangerously-skip-permissions`) more safely, reducing harms to the user's machine / files. Whitebox protection is the main design, to provide deterministic guarantees (contrary to Anthrophic's probabilistic classifier).
 
@@ -15,7 +15,7 @@ The main rationale of this project is to run Claude Code in autonomous mode (wit
 
 ## Installation
 
-You may directly run `bin/ai-sandbox`, but it may change. Proper installation is always preferred.
+You may directly run `bin/ai-sandbox` or `bin/oc-sandbox`, but they may change. Proper installation is always preferred.
 
 ### Arch Linux
 
@@ -43,6 +43,12 @@ Any standard `<prefix>/bin` + `<prefix>/share` layout works (Homebrew `/opt/home
 
 ## Usage
 
+`ai-sandbox` launches an interactive agent sandbox; `oc-sandbox` manages the
+OpenCode server and the host-side OpenChamber UI. (`oc-sandbox` is the OpenCode
+server/UI half split out of `ai-sandbox`; the old `ai-sandbox serve` /
+`ai-sandbox openchamber` forms still work and forward, with a deprecation
+notice.)
+
 ```sh
 ai-sandbox
 asb                      # short alias
@@ -54,15 +60,20 @@ ai-sandbox --tool opencode@v2.0.18           # pin a specific tool version
 ai-sandbox ~/projects/my-app -- --resume
 ai-sandbox --help         # full usage reference (options, aliases, examples)
 ai-sandbox --version
+
+oc-sandbox serve start ~/projects/my-app     # OpenCode server (alias: ocs)
+oc-sandbox openchamber start ~/projects/my-app
+oc-sandbox list                              # list this user's servers
+oc-sandbox serve --help
 ```
 
-Run `ai-sandbox --help` for the full option reference. In short: `--tool <claude|codex|opencode>` selects the tool (with an optional `@version` pin), `--allow-local-git` enables the git local-override mode, `--git-preset <strict|daily|relaxed>` selects the git policy preset (default `daily`), `--mount <HOST[:CONTAINER[:FLAGS]]>` adds extra host paths to the sandbox (repeatable; `:rw` to allow writes), `serve start|stop|attach` manages an OpenCode server (v1 or v2), `openchamber start|stop` runs that server together with the host-side OpenChamber web UI, `-h/--help` and `-V/--version` print the help/version (also accepted after `serve`/`openchamber` and their action, e.g. `asb openchamber start --help`), one optional `WORKSPACE` directory may be given, and everything after `--` is passed unchanged to the selected tool in normal interactive mode.
+Run `ai-sandbox --help` and `oc-sandbox --help` for the full references. In short, `ai-sandbox` takes `--tool <claude|codex|opencode>` (with an optional `@version` pin), `--allow-local-git`, `--git-preset <strict|daily|relaxed>`, `--runtime <docker|bwrap>`, `--read-home`, `--mount <HOST[:CONTAINER[:FLAGS]]>`, one optional `WORKSPACE`, and everything after `--` (passed unchanged to the selected tool). `oc-sandbox` takes `serve start|stop|attach` / `openchamber start|stop` plus `--tool opencode`, `--hostname`, `--port`, `--headless`, `--ui-port`, `--ui-host`, `--keep-server`, and the same `--runtime`/`--mount`/git options. Both accept `-h/--help` and `-V/--version` (also after their subcommand/action, e.g. `oc-sandbox openchamber start --help`).
 
 Claude is the default. Tool selection precedence is CLI `--tool` (or the invoked `asb-claude`/`asb-codex`/`asb-opencode` name) > `SANDBOX_TOOL` > workspace `tool` > user `tool` > Claude. Supported tools: `claude`, `codex`, `opencode`. Arguments after `--` are passed unchanged to the selected tool.
 
 A tool version can be bundled into the `--tool` spec (`ai-sandbox --tool codex@1.2.3`, `opencode@v1.29.11`, `claude@2.1.152`). A bundled `@version` is the highest-precedence pin, beating the version env vars, config, and host-version fallback; the leading `v` is optional. `--tool opencode@2.5.0` therefore selects opencode v2 directly.
 
-Set `AI_SANDBOX_DIR` to override the directory containing `docker-compose.yml`.
+Set `AI_SANDBOX_DIR` to override the data directory (the directory holding `docker-compose.yml` and the `lib/` library). It must be a complete install/data directory; a missing `lib/common.sh` fails fast with an actionable error.
 
 Set `CLAUDE_VERSION`, `CODEX_VERSION`, or `OPENCODE_VERSION` to pin the selected tool version inside the container. Claude and Codex default to the corresponding host CLI version, or npm's latest when absent. OpenCode defaults to its host CLI version, or v1 when absent.
 
@@ -72,7 +83,7 @@ OpenCode v2 launches with `--standalone`, giving each TUI a private server and a
 
 ### OpenCode server for mobile access (v1 and v2)
 
-`asb serve` keeps an OpenCode server running in a detached sandbox container, reachable from a phone or browser on the host's network. It supports both OpenCode v1 (`opencode-ai`) and v2 (`@opencode/cli`); the server shape differs between the two.
+`oc-sandbox serve` keeps an OpenCode server running in a detached sandbox container, reachable from a phone or browser on the host's network. It supports both OpenCode v1 (`opencode-ai`) and v2 (`@opencode/cli`); the server shape differs between the two.
 
 - **v1** runs `opencode web` by default (browser UI + API); `--headless` selects `opencode serve` for an API-only server. Clients log in with username `opencode` (or `OPENCODE_SERVER_USERNAME`) and the password from `OPENCODE_SERVER_PASSWORD`.
 - **v2** runs a single `@opencode/cli serve`, which always serves both the web UI and the API; `--headless` is accepted but has no effect. The password comes from `OPENCODE_PASSWORD` or `OPENCODE_SERVER_PASSWORD`, and browser/app access uses one-time pairing links rather than a password login.
@@ -80,35 +91,35 @@ OpenCode v2 launches with `--standalone`, giving each TUI a private server and a
 ```sh
 # Export a server password first. v1 reads OPENCODE_SERVER_PASSWORD; v2 reads
 # OPENCODE_PASSWORD (or OPENCODE_SERVER_PASSWORD, which v2 also honors).
-asb serve start --tool opencode ~/projects/my-app         # v1 (the default)
-asb serve start --tool opencode@2.0.18 ~/projects/my-app  # v2
+oc-sandbox serve start --tool opencode ~/projects/my-app         # v1 (the default)
+oc-sandbox serve start --tool opencode@2.0.18 ~/projects/my-app  # v2
 # v1: open http://<host-zerotier-ip>:4096 on your phone; username opencode + password.
 # v2: pair a browser or app once via `opencode pair` (see below).
-asb serve attach --tool opencode ~/projects/my-app
-asb serve stop --tool opencode ~/projects/my-app
+oc-sandbox serve attach --tool opencode ~/projects/my-app
+oc-sandbox serve stop --tool opencode ~/projects/my-app
 ```
 
 The server runs inside the same workspace and mount policy as the interactive sandbox. `attach` opens a TUI in that container; for v2 it connects with `opencode --server <url>`. Leaving the TUI keeps the server running. `stop` removes the server container. The command identifies a server by host user and canonical workspace path; `attach` also uses that path as its working directory. Specify the same workspace for all three actions, or run them from that workspace when omitting the path. `--tool opencode` can be omitted for `serve`.
 
 Both network options are optional. `--port` defaults to `4096`, a stable port for phone bookmarks; OpenCode's bare `web`/`serve` command normally chooses a random port. `--hostname` defaults to `all`, meaning `0.0.0.0` (all host IPv4 interfaces). Because the container uses host networking, this includes host and sandbox loopback, ZeroTier, and Wi-Fi/LAN addresses. No Docker port mapping is needed. `--hostname lo` binds only `127.0.0.1`; `--hostname <specific-ip>` limits the listener to that address, so other addresses, including localhost, cannot reach it. `all` and `lo` are launcher shorthands; OpenCode itself accepts addresses. A single server does not bind to two selected IPs separately. Use a different port for each concurrent workspace server.
 
-`start` waits for an authenticated health response (`GET /global/health` for v1, `GET /api/info` for v2) before reporting success. If the container exits or never becomes ready, it stays available for `docker logs <container-name>` inspection; run `asb serve stop` before trying again.
+`start` waits for an authenticated health response (`GET /global/health` for v1, `GET /api/info` for v2) before reporting success. If the container exits or never becomes ready, it stays available for `docker logs <container-name>` inspection; run `oc-sandbox serve stop` before trying again.
 
 The server password is read from the environment, never from stdin, and is forwarded to Docker by name so its value never appears in command arguments (Docker administrators can still inspect a container's environment). OpenCode v1 requires `OPENCODE_SERVER_PASSWORD` and takes an optional `OPENCODE_SERVER_USERNAME`; OpenCode v2 accepts either `OPENCODE_PASSWORD` or `OPENCODE_SERVER_PASSWORD` with the fixed username `opencode`. To connect a phone or browser to a v2 server, pair it: run `opencode pair` (pointed at the server with `--server <url>`) and open the printed one-time link. The all-interface default also listens on any other host IPv4 interface; restrict the port to trusted networks with a host firewall if needed. ZeroTier encrypts traffic between its peers.
 
-Under `--runtime bwrap` the same commands run the server from the **host's** OpenCode inside a detached bwrap sandbox instead of a container: `asb serve start --runtime bwrap …` backgrounds the server, `asb serve attach --runtime bwrap …` opens a TUI in a second sandbox sharing the same workspace and home layer, and `asb serve stop …` (no `--runtime` needed — a bwrap server is detected from its recorded state) signals it. Host networking and the `--port` / `--hostname` semantics are identical. Because it uses the host tool, a `--tool opencode@x` version pin is ignored (with a warning), the v1/v2 shape follows the installed version, and the server's own logs go to `<data-dir>/log/opencode.log`.
+Under `--runtime bwrap` the same commands run the server from the **host's** OpenCode inside a detached bwrap sandbox instead of a container: `oc-sandbox serve start --runtime bwrap …` backgrounds the server, `oc-sandbox serve attach --runtime bwrap …` opens a TUI in a second sandbox sharing the same workspace and home layer, and `oc-sandbox serve stop …` (no `--runtime` needed — a bwrap server is detected from its recorded state) signals it. Host networking and the `--port` / `--hostname` semantics are identical. Because it uses the host tool, a `--tool opencode@x` version pin is ignored (with a warning), the v1/v2 shape follows the installed version, and the server's own logs go to `<data-dir>/log/opencode.log`.
 
-### OpenChamber UI on the host (`asb openchamber`)
+### OpenChamber UI on the host (`oc-sandbox openchamber`)
 
-`asb openchamber start` starts the sandboxed OpenCode server (exactly as `asb serve start` does) and then starts the [OpenChamber](https://opencode.ai) web UI **on the host**, attached to that server. One command brings both up: the agent still runs in the sandbox, only the UI runs on the host. It is a convenient way to drive a sandboxed session from a desktop browser or a phone on the same network.
+`oc-sandbox openchamber start` starts the sandboxed OpenCode server (exactly as `oc-sandbox serve start` does) and then starts the [OpenChamber](https://opencode.ai) web UI **on the host**, attached to that server. One command brings both up: the agent still runs in the sandbox, only the UI runs on the host. It is a convenient way to drive a sandboxed session from a desktop browser or a phone on the same network.
 
 ```sh
 # Optional: set your own passwords (otherwise an insecure default is printed)
 export OPENCODE_PASSWORD=...              # sandboxed server password (v2)
 export OPENCHAMBER_UI_PASSWORD=...        # OpenChamber UI password
-asb openchamber start --tool opencode@2.0.18 ~/projects/my-app
-# -> ai-sandbox: OpenChamber UI started at http://127.0.0.1:3000
-asb openchamber stop --tool opencode@2.0.18 ~/projects/my-app   # stops the UI and the server
+oc-sandbox openchamber start --tool opencode@2.0.18 ~/projects/my-app
+# -> oc-sandbox: OpenChamber UI started at http://127.0.0.1:3000
+oc-sandbox openchamber stop --tool opencode@2.0.18 ~/projects/my-app   # stops the UI and the server
 ```
 
 OpenChamber requires OpenCode 2.0.20+, so use a v2 tool (`--tool opencode@2.x`). Optional knobs:
@@ -119,9 +130,13 @@ OpenChamber requires OpenCode 2.0.20+, so use a v2 tool (`--tool opencode@2.x`).
 - **Passwords** — the server password comes from `OPENCODE_PASSWORD` / `OPENCODE_SERVER_PASSWORD` and the UI password from `OPENCHAMBER_UI_PASSWORD`. If you don't set one, the launcher uses an insecure default (`opencode` for the server, `openchamber` for the UI), **prints it, and warns** — convenient for a quick try, but set your own for anything exposed.
 - **Server** — `--port` / `--hostname` select the sandboxed server's bind, exactly as for `serve start`.
 - **State** — uses the default `~/.config/openchamber` (override `openchamber.data_dir` / `SANDBOX_OPENCHAMBER_DATA_DIR`), so it shares projects, model settings, and the session list with any other OpenChamber instance on the host. `stop` targets only the instance this launcher started (by port), so it never touches another OpenChamber.
-- **`--keep-server`** — stop the UI but leave the sandboxed server running (e.g. to later use `asb serve attach`).
+- **`--keep-server`** — stop the UI but leave the sandboxed server running (e.g. to later use `oc-sandbox serve attach`).
 
 Because OpenChamber runs on the host, its own features (the integrated terminal, Project Actions git/GitHub, worktrees, preview servers) execute on the host, not in the sandbox. The sandbox bounds what the **agent** can do; it does not bound OpenChamber's own host-side tooling.
+
+### Listing servers (`oc-sandbox list`)
+
+`oc-sandbox list` (alias `ls`) prints one row per recorded server and OpenChamber UI for the current user. Columns: `TYPE` (`server`/`openchamber`), `WORKSPACE`, `BACKEND`, `PACKAGE`, `BIND`, `PORT`, `LINKED`, `STATUS`. Rows are linked where possible: a server with an attached UI shows `LINKED=openchamber`, and the UI row shows `LINKED=server`. Status is `running`, or `stale`/`exited` for leftovers (a recorded OpenChamber UI that no longer answers on its port is `stale`). It only reads recorded metadata, so entries started before this feature show `unknown` for the workspace. Read-only — remove entries with `oc-sandbox serve stop` / `oc-sandbox openchamber stop`.
 
 ## Runtimes
 
@@ -179,20 +194,21 @@ See [docs/configuration.md](docs/configuration.md) for the full schema and per-k
 
 ## Shell completion
 
-The package ships bash and zsh tab-completion for `ai-sandbox` and its aliases (`asb`, `asb-claude`, `asb-codex`, `asb-opencode`).
+The package ships bash and zsh tab-completion for `ai-sandbox` and its aliases (`asb`, `asb-claude`, `asb-codex`, `asb-opencode`), and for `oc-sandbox` / `ocs`.
 
-How it works: when you press Tab, your shell runs a completion function that offers the launcher's options (`--tool`, `--help`, `--version`, `--allow-local-git`, `--git-preset`, `--`), the tool names after `--tool` (`claude`, `codex`, `opencode`), the preset names after `--git-preset` (`strict`, `daily`, `relaxed`), and directory names for the workspace argument. After a bare `--`, completion defers to the selected tool's own arguments (i.e. the shell's default).
+How it works: when you press Tab, your shell runs a completion function that offers the launcher's options, the tool names after `--tool`, the preset/runtime names, and directory names for the workspace argument. For `ai-sandbox`, the offered options are `--tool`, `--help`, `--version`, `--allow-local-git`, `--git-preset`, `--runtime`, `--read-home`, `--mount`, and `--` (after a bare `--`, completion defers to the selected tool's own arguments); the subcommand list offers only the temporary `oc` alias. For `oc-sandbox`, it completes `serve start|stop|attach` / `openchamber start|stop` and the server/UI options (`--hostname`, `--port`, `--headless`, `--ui-port`, `--ui-host`, `--keep-server`).
 
 Install places the files where the shells look automatically:
 
-- **bash** — `<prefix>/share/bash-completion/completions/ai-sandbox` (plus symlinks for the aliases), loaded lazily by `bash-completion`.
-- **zsh** — `<prefix>/share/zsh/site-functions/_ai-sandbox`, loaded by `compinit`.
+- **bash** — `<prefix>/share/bash-completion/completions/ai-sandbox` and `.../oc-sandbox` (plus symlinks for the aliases), loaded lazily by `bash-completion`.
+- **zsh** — `<prefix>/share/zsh/site-functions/_ai-sandbox` and `_oc-sandbox`, loaded by `compinit`.
 
 If your prefix is not on your shell's completion search path (or you don't use those frameworks), source them manually:
 
 ```sh
 # bash
 source <prefix>/share/ai-sandbox/completions/ai-sandbox.bash
+source <prefix>/share/ai-sandbox/completions/oc-sandbox.bash
 # zsh (before compinit, or re-run compinit afterwards)
 fpath+=(<prefix>/share/ai-sandbox/completions)
 ```
@@ -244,9 +260,10 @@ fpath+=(<prefix>/share/ai-sandbox/completions)
 - [x] **More tools** - first-class Claude Code, Codex CLI, and OpenCode profiles
     - [x] **Codex version** - pin Codex CLI via `CODEX_VERSION` or `codex.version`
     - [x] **OpenCode version** - pin OpenCode via `OPENCODE_VERSION` or `opencode.version`
-    - [x] **OpenChamber UI** - `asb openchamber start|stop` starts the sandboxed OpenCode server plus the host-side OpenChamber web UI attached to it in one command; shares the host's `~/.config/openchamber`, and takes the UI password from `OPENCHAMBER_UI_PASSWORD` (an insecure default is printed and warned about when unset)
+    - [x] **OpenChamber UI** - `oc-sandbox openchamber start|stop` starts the sandboxed OpenCode server plus the host-side OpenChamber web UI attached to it in one command; shares the host's `~/.config/openchamber`, and takes the UI password from `OPENCHAMBER_UI_PASSWORD` (an insecure default is printed and warned about when unset)
     - [ ] Additional built-in coding agents
 - [x] **Rename** - named `ai-sandbox`, with the short alias `asb` and per-tool entrypoints `asb-claude` / `asb-codex` / `asb-opencode` (symlinks; the launcher auto-detects the tool from the invoked name. An explicit `--tool` still wins)
+- [x] **Split server/UI into `oc-sandbox`** - the OpenCode server and OpenChamber UI live in a separate `oc-sandbox` command (short alias `ocs`) built on a shared `share/ai-sandbox/lib/` engine; `ai-sandbox` stays interactive-only and forwards the old `serve`/`openchamber`/`oc` subcommands
 - [x] **More runtimes** - Docker (default) plus a host-integrated `bwrap` backend
     - [x] **bwrap backend** - runs the host's own installed toolchain (no image re-download) inside an unprivileged user-namespace sandbox: a read-only system allowlist, the workspace read-write, and a persistent per-workspace home layer so the real `$HOME` is never modified
     - [x] **Layered home** - writes under `$HOME` go to a per-workspace layer under the XDG state dir; the whole real home is readable only with `--read-home`

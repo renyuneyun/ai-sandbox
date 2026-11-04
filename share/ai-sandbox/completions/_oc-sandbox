@@ -1,0 +1,52 @@
+#compdef oc-sandbox ocs
+# zsh completion for oc-sandbox and its alias (ocs). Keep in sync with the
+# oc-sandbox --help text (see docs/development.md).
+
+_oc-sandbox() {
+    if [[ "${words[2]:-}" == serve ]]; then
+        _arguments -s -S \
+            '2:action:(start stop attach)' \
+            '(-h --help)'{-h,--help}'[Show help]' \
+            '--tool=[Select the tool]:tool:(opencode)' \
+            '--git-preset=[Git policy preset]:preset:(strict daily relaxed)' \
+            '--runtime=[Sandbox backend]:backend:(docker bwrap)' \
+            '--read-home[Make the whole real home readable (bwrap only)]' \
+            '--hostname=[Server listen address]:address:(all lo)' \
+            '--port=[Server port]:port:' \
+            '--headless[API-only server (v1 only; no-op for v2)]' \
+            '--mount=[Extra host path mount (HOST[:CONTAINER[:FLAGS]])]:spec:' \
+            '--allow-local-git[Block only git push]' \
+            '*:workspace:_files -/'
+        return
+    fi
+    if [[ "${words[2]:-}" == openchamber ]]; then
+        _arguments -s -S \
+            '2:action:(start stop)' \
+            '(-h --help)'{-h,--help}'[Show help]' \
+            '--tool=[Select the tool]:tool:(opencode)' \
+            '--git-preset=[Git policy preset]:preset:(strict daily relaxed)' \
+            '--runtime=[Sandbox backend]:backend:(docker bwrap)' \
+            '--read-home[Make the whole real home readable (bwrap only)]' \
+            '--hostname=[Server listen address]:address:(all lo)' \
+            '--port=[Server port]:port:' \
+            '--ui-port=[OpenChamber UI port]:port:' \
+            '--ui-host=[OpenChamber UI listen address]:address:(all lo)' \
+            '--keep-server[Stop the UI but leave the server running (openchamber stop)]' \
+            '--mount=[Extra host path mount (HOST[:CONTAINER[:FLAGS]])]:spec:' \
+            '--allow-local-git[Block only git push]' \
+            '*:workspace:_files -/'
+        return
+    fi
+    if [[ "${words[2]:-}" == list || "${words[2]:-}" == ls ]]; then
+        _arguments -s -S '(-h --help)'{-h,--help}'[Show help]'
+        return
+    fi
+    local -a subs
+    subs=( '1:subcommand:(serve openchamber list ls)' )
+    _arguments -s -S $subs '*::arg:->args'
+    if (( CURRENT == 2 )); then
+        compadd serve openchamber list ls
+    fi
+}
+
+_oc-sandbox "$@"

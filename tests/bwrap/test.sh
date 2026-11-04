@@ -4,6 +4,7 @@
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 LAUNCHER="$SCRIPT_DIR/../../bin/ai-sandbox"
+OC_LAUNCHER="$SCRIPT_DIR/../../bin/oc-sandbox"
 pass=0; fail=0; skip=0
 ok() { echo "PASS: $1"; pass=$((pass+1)); }
 bad() { echo "FAIL: $1"; fail=$((fail+1)); }
@@ -152,7 +153,7 @@ EOF
         SANDBOX_BWRAP_PASSTHROUGH="$FAKE" \
         OPENCODE_SERVER_PASSWORD= OPENCODE_PASSWORD="test password" \
         AI_SANDBOX_DIR="$SCRIPT_DIR/../../share/ai-sandbox" \
-        bash "$LAUNCHER" serve start --runtime bwrap --tool opencode --hostname 0.0.0.0 --port 4613 "$SWS" \
+        bash "$OC_LAUNCHER" serve start --runtime bwrap --tool opencode --hostname 0.0.0.0 --port 4613 "$SWS" \
         >/dev/null 2>"$TMP/serve.err"
 
     if curl -sf -u "opencode:test password" "http://127.0.0.1:4613/api/info" >/dev/null 2>&1; then
@@ -164,7 +165,7 @@ EOF
     env HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" \
         SANDBOX_UID=1234 SANDBOX_GID=1234 SANDBOX_USERNAME=tester SANDBOX_HOME=/home/tester \
         AI_SANDBOX_DIR="$SCRIPT_DIR/../../share/ai-sandbox" \
-        bash "$LAUNCHER" serve stop --tool opencode "$SWS" >/dev/null 2>&1
+        bash "$OC_LAUNCHER" serve stop --tool opencode "$SWS" >/dev/null 2>&1
     sleep 0.5
     if curl -sf --max-time 2 "http://127.0.0.1:4613/api/info" >/dev/null 2>&1; then
         bad "bwrap serve stop: server still answering"

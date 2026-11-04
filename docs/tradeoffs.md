@@ -142,7 +142,7 @@ A `node:22-bookworm` image runs the agent with the workspace bind-mounted and th
 - **Read isolation is a policy, not a shell.** Docker hides everything unmounted; bwrap shows a constructed allowlist. The default (`bwrap.read_home: false`) keeps the real home out of the view; `--read-home` deliberately widens reads to the whole home while writes remain in the layer.
 - **User-namespace fragility.** Distributions that restrict unprivileged user namespaces (Ubuntu 24.04+ AppArmor) block `bwrap`. The launcher fails with remediation and never silently falls back to an unsandboxed run.
 - **Shared kernel.** bwrap shares the host kernel; kernel-level escape is out of scope, as it is for Docker without a VM. This matches the existing non-adversarial threat model.
-- **Docker-only features.** `serve`, the warm-up, the cleanup container, the `ai-agent-home` volume, and root mode have no bwrap equivalent in this release.
+- **Docker-only features.** `oc-sandbox serve`, the warm-up, the cleanup container, the `ai-agent-home` volume, and root mode have no bwrap equivalent in this release.
 
 ### macOS (future)
 

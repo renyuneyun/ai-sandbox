@@ -1,6 +1,8 @@
 # bash completion for ai-sandbox and its aliases (asb / asb-claude / asb-codex /
-# asb-opencode). Keep in sync with the launcher's --help text when options,
-# tools, or aliases change (see docs/development.md).
+# asb-opencode). The OpenCode server/UI subcommands moved to oc-sandbox; this
+# file completes the interactive surface (plus the temporary `oc` alias). Keep
+# in sync with the launcher's --help text when options, tools, or aliases change
+# (see docs/development.md).
 _ai_sandbox() {
     local cur prev i
     cur="${COMP_WORDS[COMP_CWORD]}"
@@ -14,11 +16,7 @@ _ai_sandbox() {
 
     case "$prev" in
         --tool)
-            if [[ "${COMP_WORDS[1]:-}" == serve || "${COMP_WORDS[1]:-}" == openchamber ]]; then
-                COMPREPLY=($(compgen -W "opencode" -- "$cur"))
-            else
-                COMPREPLY=($(compgen -W "claude codex opencode" -- "$cur"))
-            fi
+            COMPREPLY=($(compgen -W "claude codex opencode" -- "$cur"))
             return 0
             ;;
         --git-preset)
@@ -29,52 +27,19 @@ _ai_sandbox() {
             COMPREPLY=($(compgen -W "docker bwrap" -- "$cur"))
             return 0
             ;;
-        serve)
-            COMPREPLY=($(compgen -W "start stop attach" -- "$cur"))
-            return 0
-            ;;
-        openchamber)
-            COMPREPLY=($(compgen -W "start stop" -- "$cur"))
-            return 0
-            ;;
-        --hostname|--ui-host)
-            COMPREPLY=($(compgen -W "all lo" -- "$cur"))
-            return 0
-            ;;
         --mount)
             COMPREPLY=($(compgen -d -- "$cur"))
             return 0
             ;;
-        --port|--ui-port)
-            return 0
-            ;;
     esac
-
-    if [[ "${COMP_WORDS[1]:-}" == serve ]]; then
-        if [[ "$cur" == -* ]]; then
-            COMPREPLY=($(compgen -W "-h --help --tool --git-preset --hostname --port --headless --allow-local-git --mount" -- "$cur"))
-        else
-            COMPREPLY=($(compgen -d -- "$cur"))
-        fi
-        return 0
-    fi
-
-    if [[ "${COMP_WORDS[1]:-}" == openchamber ]]; then
-        if [[ "$cur" == -* ]]; then
-            COMPREPLY=($(compgen -W "-h --help --tool --git-preset --hostname --port --ui-port --ui-host --keep-server --allow-local-git --mount" -- "$cur"))
-        else
-            COMPREPLY=($(compgen -d -- "$cur"))
-        fi
-        return 0
-    fi
 
     if [[ "$cur" == -* ]]; then
         COMPREPLY=($(compgen -W "--help -h --version -V --tool --git-preset --allow-local-git --runtime --read-home --mount --" -- "$cur"))
         return 0
     fi
 
-    # The optional workspace argument: complete directories.
-    COMPREPLY=($(compgen -W "serve openchamber" -- "$cur") $(compgen -d -- "$cur"))
+    # The optional workspace argument and the temporary `oc` alias.
+    COMPREPLY=($(compgen -W "oc" -- "$cur") $(compgen -d -- "$cur"))
     return 0
 }
 

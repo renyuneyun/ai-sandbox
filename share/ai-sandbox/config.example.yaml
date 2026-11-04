@@ -103,7 +103,7 @@ opencode:
   # cache_dir: /path/to/custom/.cache/opencode
 
 openchamber:
-  # Settings for 'asb openchamber start|stop', which starts the sandboxed
+  # Settings for 'oc-sandbox openchamber start|stop', which starts the sandboxed
   # OpenCode server together with the host-side OpenChamber web UI attached
   # to it. The agent runs in the sandbox; only the UI runs on the host.
   # OpenChamber requires OpenCode 2.0.20+, so use --tool opencode@2.x.

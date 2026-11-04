@@ -172,13 +172,6 @@ assert_eq "parse: tool equals form keeps @version" "opencode@v2.0.18" "$CLI_TOOL
 parse_launcher_args --git-preset=relaxed
 assert_eq "parse: git-preset equals form" "relaxed" "${CLI_GIT_PRESET:-}"
 
-parse_launcher_args serve start --tool=opencode --hostname=lo --port=5080 /ws
-assert_eq "parse: serve equals form tool" "opencode" "$CLI_TOOL"
-assert_eq "parse: serve equals form action" "start" "$SERVE_ACTION"
-assert_eq "parse: serve equals form hostname" "127.0.0.1" "$SERVE_HOSTNAME"
-assert_eq "parse: serve equals form port" "5080" "$SERVE_PORT"
-assert_eq "parse: serve equals form workspace" "/ws" "$WORKSPACE_ARG"
-
 if parse_launcher_args --allow-local-git=true >/dev/null 2>&1; then bad "parse: flag with equals value rejected"; else ok "parse: flag with equals value rejected"; fi
 
 # Reset state
@@ -1733,13 +1726,6 @@ if [[ -s "$COMPLETION_FILE" ]]; then
           ok "completion: --tool completes tool names" ||
           bad "completion: --tool completes tool names ($COMPLETION_JOINED)"
 
-        COMP_WORDS=("ai-sandbox" "serve" "start" "--tool" ""); COMP_CWORD=4
-        _ai_sandbox
-        COMPLETION_JOINED="$(printf '%s' "${COMPREPLY[@]}")"
-        [[ "$COMPLETION_JOINED" == *opencode* && "$COMPLETION_JOINED" != *claude* && "$COMPLETION_JOINED" != *codex* ]] &&
-          ok "completion: serve --tool completes only opencode" ||
-          bad "completion: serve --tool completes only opencode ($COMPLETION_JOINED)"
-
         COMP_WORDS=("ai-sandbox" "--"); COMP_CWORD=1
         _ai_sandbox
         COMPLETION_JOINED="$(printf '%s' "${COMPREPLY[@]}")"
@@ -1753,40 +1739,12 @@ if [[ -s "$COMPLETION_FILE" ]]; then
           ok "completion: --mount included in flag completion" ||
           bad "completion: --mount included in flag completion ($COMPLETION_JOINED)"
 
-        COMP_WORDS=("ai-sandbox" "openchamber" ""); COMP_CWORD=2
-        _ai_sandbox
-        COMPLETION_JOINED="$(printf '%s' "${COMPREPLY[@]}")"
-        [[ "$COMPLETION_JOINED" == *start* && "$COMPLETION_JOINED" == *stop* ]] &&
-          ok "completion: openchamber completes start/stop" ||
-          bad "completion: openchamber completes start/stop ($COMPLETION_JOINED)"
-
-        COMP_WORDS=("ai-sandbox" "openchamber" "start" "--ui-"); COMP_CWORD=3
-        _ai_sandbox
-        COMPLETION_JOINED="$(printf '%s' "${COMPREPLY[@]}")"
-        [[ "$COMPLETION_JOINED" == *"--ui-port"* && "$COMPLETION_JOINED" == *"--ui-host"* ]] &&
-          ok "completion: openchamber UI options included" ||
-          bad "completion: openchamber UI options included ($COMPLETION_JOINED)"
-
-        COMP_WORDS=("ai-sandbox" "serve" "start" "--"); COMP_CWORD=3
-        _ai_sandbox
-        COMPLETION_JOINED="$(printf '%s' "${COMPREPLY[@]}")"
-        [[ "$COMPLETION_JOINED" == *"--help"* ]] &&
-          ok "completion: serve offers --help" ||
-          bad "completion: serve offers --help ($COMPLETION_JOINED)"
-
-        COMP_WORDS=("ai-sandbox" "openchamber" "start" "--"); COMP_CWORD=3
-        _ai_sandbox
-        COMPLETION_JOINED="$(printf '%s' "${COMPREPLY[@]}")"
-        [[ "$COMPLETION_JOINED" == *"--help"* ]] &&
-          ok "completion: openchamber offers --help" ||
-          bad "completion: openchamber offers --help ($COMPLETION_JOINED)"
-
         COMP_WORDS=("ai-sandbox" ""); COMP_CWORD=1
         _ai_sandbox
-        COMPLETION_JOINED="$(printf '%s' "${COMPREPLY[@]}")"
-        [[ "$COMPLETION_JOINED" == *openchamber* ]] &&
-          ok "completion: openchamber is offered as a subcommand" ||
-          bad "completion: openchamber is offered as a subcommand ($COMPLETION_JOINED)"
+        COMPLETION_JOINED="$(printf '<%s>' "${COMPREPLY[@]}")"
+        [[ "$COMPLETION_JOINED" == *"<oc>"* && "$COMPLETION_JOINED" != *"<serve>"* && "$COMPLETION_JOINED" != *"<openchamber>"* ]] &&
+          ok "completion: oc alias offered, serve/openchamber are not" ||
+          bad "completion: oc alias offered ($COMPLETION_JOINED)"
     else
         bad "completion: _ai_sandbox function exists"
     fi

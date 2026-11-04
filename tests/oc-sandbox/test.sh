@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+set -u
+
+# Tests for the oc-sandbox command: argument parsing, OpenCode-only gating,
+# the ai-sandbox forwarders, and the shell completions. No Docker required
+# (the gated paths fail before any container).
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+LAUNCHER="$ROOT/bin/oc-sandbox"
+AI_LAUNCHER="$ROOT/bin/ai-sandbox"
+
+pass=0
+fail=0
+ok()  { echo "PASS: $1"; pass=$((pass+1)); }
+bad() { echo "FAIL: $1"; fail=$((fail+1)); }
+
+# shellcheck source=/dev/null
+source "$LAUNCHER"
+
+# --- help / version ---
+out="$(bash "$LAUNCHER" --help 2>&1)" && code=0 || code=$?
+if [[ $code -eq 0 && "$out" == *"oc-sandbox serve"* && "$out" == *"oc-sandbox openchamber"* && "$out" == *"USAGE:"* ]]; then
+  ok "help: lists serve and openchamber"
+else bad "help (code=$code): $out"; fi
+
+out="$(bash "$LAUNCHER" --version 2>&1)"
+[[ "$out" == oc-sandbox\ * ]] && ok "version: oc-sandbox prefix" || bad "version: '$out'"
+
+# --- subcommand required / unknown ---
+if bash "$LAUNCHER" >/dev/null 2>&1; then bad "no subcommand should fail"; else ok "no subcommand errors"; fi
+if bash "$LAUNCHER" bogus >/dev/null 2>&1; then bad "unknown subcommand should fail"; else ok "unknown subcommand errors"; fi
+
+# --- OpenCode-only tool gating ---
+if bash "$LAUNCHER" serve start --tool codex "$ROOT" >/dev/null 2>&1; then
+  bad "--tool codex should be refused"
+else ok "--tool codex refused"; fi
+
+# --- argument parsing (source-level) ---
+parse_oc_args serve start --tool=opencode --hostname=lo --port=5080 /ws
+[[ "$CLI_TOOL" == opencode && "$SERVE_ACTION" == start && "$SERVE_HOSTNAME" == 127.0.0.1 && "$SERVE_PORT" == 5080 && "$WORKSPACE_ARG" == /ws ]] \
+  && ok "parse: serve equals form" || bad "parse: serve equals form (tool=$CLI_TOOL action=$SERVE_ACTION host=$SERVE_HOSTNAME port=$SERVE_PORT ws=$WORKSPACE_ARG)"
+
+parse_oc_args openchamber start --ui-port 3001 --ui-host lo /ws
+[[ "$OPENCHAMBER_ACTION" == start && "$SERVE_ACTION" == start && "$OPENCHAMBER_UI_PORT" == 3001 && "$OPENCHAMBER_UI_HOST" == lo && "$WORKSPACE_ARG" == /ws ]] \
+  && ok "parse: openchamber options" || bad "parse: openchamber options (action=$OPENCHAMBER_ACTION port=$OPENCHAMBER_UI_PORT host=$OPENCHAMBER_UI_HOST)"
+
+parse_oc_args serve start --headless /ws
+[[ "$SERVE_HEADLESS" == true ]] && ok "parse: serve --headless" || bad "parse: serve --headless"
+
+if parse_oc_args openchamber start --keep-server >/dev/null 2>&1; then bad "--keep-server gated to stop"; else ok "--keep-server gated to stop"; fi
+if parse_oc_args serve start -- >/dev/null 2>&1; then bad "serve rejects --"; else ok "serve rejects --"; fi
+if parse_oc_args openchamber bogus >/dev/null 2>&1; then bad "bogus openchamber action errors"; else ok "bogus openchamber action errors"; fi
+
+# --- forwarders from ai-sandbox ---
+out="$(bash "$AI_LAUNCHER" oc --version 2>&1)"
+[[ "$out" == oc-sandbox\ * ]] && ok "ai-sandbox oc forwards" || bad "ai-sandbox oc -> '$out'"
+out="$(bash "$AI_LAUNCHER" serve --help 2>&1)"
+[[ "$out" == *"now lives in oc-sandbox"* && "$out" == *"USAGE:"* ]] && ok "ai-sandbox serve forwards with a deprecation line" || bad "ai-sandbox serve --help -> '$out'"
+out="$(bash "$AI_LAUNCHER" openchamber bogus 2>&1)" && code=0 || code=$?
+[[ $code -ne 0 && "$out" == *"openchamber requires start or stop"* ]] && ok "ai-sandbox openchamber forwards errors" || bad "ai-sandbox openchamber bogus (code=$code) -> '$out'"
+
+# --- sourcing oc-sandbox defines the shared engine ---
+declare -F serve_start_bwrap >/dev/null && declare -F resolve >/dev/null && declare -F launcher_init >/dev/null \
+  && ok "sourcing oc-sandbox defines shared functions" || bad "sourcing oc-sandbox functions"
+
+# --- AI_SANDBOX_DIR must point at a full data dir (compose + lib/) ---
+BADDIR="$(mktemp -d)"
+cp "$ROOT/share/ai-sandbox/docker-compose.yml" "$BADDIR/" 2>/dev/null || true
+for _bin in ai-sandbox oc-sandbox; do
+  out="$(AI_SANDBOX_DIR="$BADDIR" bash "$ROOT/bin/$_bin" --version 2>&1)" && code=0 || code=$?
+  [[ $code -ne 0 && "$out" == *"shared library"* ]] \
+    && ok "AI_SANDBOX_DIR without lib fails clearly ($_bin)" \
+    || bad "AI_SANDBOX_DIR without lib ($_bin): code=$code out=$out"
+done
+rm -rf "$BADDIR"
+
+# --- list ---
+GRID="$(mktemp -d)"
+mkdir -p "$GRID/home/.config"
+LSTATE="$GRID/state"
+mkdir -p "$LSTATE/ai-sandbox/serve/ai-sandbox-serve-1234-bwraprec"
+cat > "$LSTATE/ai-sandbox/serve/ai-sandbox-serve-1234-bwraprec/serve.state" <<'EOF'
+runtime=bwrap
+package=@opencode/cli@2.0.26
+port=4613
+hostname=127.0.0.1
+pgid=99999999
+pw_var=OPENCODE_PASSWORD
+workspace=/tmp/ws-bwrap
+EOF
+cat > "$LSTATE/ai-sandbox/serve/ai-sandbox-serve-1234-bwraprec/openchamber.state" <<'EOF'
+port=3000
+host=all
+workspace=/tmp/ws-bwrap
+server=ai-sandbox-serve-1234-bwraprec
+EOF
+mkdir -p "$GRID/bin"
+cat > "$GRID/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1" == "container" && "$2" == "ls" ]]; then
+  echo "ai-sandbox-serve-1234-dockerrec"
+  exit 0
+fi
+if [[ "$1" == "inspect" ]]; then
+  case "$3" in
+    *ai-sandbox.serve.workspace*) echo "/tmp/ws-docker" ;;
+    *ai-sandbox.serve.port*) echo "4096" ;;
+    *ai-sandbox.serve.hostname*) echo "0.0.0.0" ;;
+    *ai-sandbox.serve.package*) echo "@opencode/cli@2.0.26" ;;
+    *State.Status*) echo "running" ;;
+    *) echo "" ;;
+  esac
+  exit 0
+fi
+exit 0
+EOF
+chmod +x "$GRID/bin/docker"
+lout="$( cd "$GRID" && PATH="$GRID/bin:$PATH" XDG_STATE_HOME="$LSTATE" \
+  HOME="$GRID/home" XDG_CONFIG_HOME="$GRID/home/.config" \
+  SANDBOX_UID=1234 SANDBOX_GID=1234 SANDBOX_USERNAME=tester SANDBOX_HOME=/home/tester \
+  SANDBOX_PROGRESS=false bash "$LAUNCHER" list 2>&1 )"
+[[ "$lout" == *WORKSPACE* && "$lout" == *"/tmp/ws-bwrap"* && "$lout" == *"/tmp/ws-docker"* ]] \
+  && ok "list: shows the workspace for both backends" || bad "list: workspaces ($lout)"
+[[ "$lout" == *bwrap* && "$lout" == *docker* ]] \
+  && ok "list: shows both backends" || bad "list: backends ($lout)"
+[[ "$lout" == *4613* && "$lout" == *4096* ]] \
+  && ok "list: shows both ports" || bad "list: ports ($lout)"
+[[ "$lout" == *stale* && "$lout" == *running* ]] \
+  && ok "list: shows running and stale statuses" || bad "list: statuses ($lout)"
+[[ "$lout" == *TYPE* && "$lout" == *LINKED* ]] \
+  && ok "list: has TYPE and LINKED columns" || bad "list: columns ($lout)"
+ui_line="$(printf '%s\n' "$lout" | grep -m1 '^openchamber' || true)"
+[[ "$ui_line" == *3000* && "$ui_line" == */tmp/ws-bwrap* && "$ui_line" == *server* ]] \
+  && ok "list: OpenChamber row linked to its server" || bad "list: openchamber row ($ui_line)"
+srv_line="$(printf '%s\n' "$lout" | grep -m1 '^server' || true)"
+[[ "$srv_line" == */tmp/ws-bwrap* && "$srv_line" == *openchamber* ]] \
+  && ok "list: server row links to its OpenChamber UI" || bad "list: server link row ($srv_line)"
+
+# Empty listing.
+cat > "$GRID/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+chmod +x "$GRID/bin/docker"
+lout="$( cd "$GRID" && PATH="$GRID/bin:$PATH" XDG_STATE_HOME="$GRID/empty" \
+  HOME="$GRID/home" XDG_CONFIG_HOME="$GRID/home/.config" \
+  SANDBOX_UID=1234 SANDBOX_PROGRESS=false bash "$LAUNCHER" list 2>&1 )" && dcode=0 || dcode=$?
+[[ $dcode -eq 0 && "$lout" == *"no servers"* ]] \
+  && ok "list: empty prints no servers and exits 0" || bad "list: empty (code=$dcode out=$lout)"
+rm -rf "$GRID"
+
+# --- bash completions ---
+OC_COMP="$ROOT/share/ai-sandbox/completions/oc-sandbox.bash"
+AI_COMP="$ROOT/share/ai-sandbox/completions/ai-sandbox.bash"
+if [[ -s "$OC_COMP" ]]; then
+  # shellcheck source=/dev/null
+  source "$OC_COMP" 2>/dev/null
+  if declare -F _oc_sandbox >/dev/null; then
+    COMP_WORDS=("oc-sandbox" "serve" ""); COMP_CWORD=2; _oc_sandbox
+    j="$(printf '%s' "${COMPREPLY[@]}")"
+    [[ "$j" == *start* && "$j" == *stop* && "$j" == *attach* ]] && ok "completion: serve actions" || bad "completion: serve actions ($j)"
+
+    COMP_WORDS=("oc-sandbox" "serve" "start" "--tool" ""); COMP_CWORD=4; _oc_sandbox
+    j="$(printf '%s' "${COMPREPLY[@]}")"
+    [[ "$j" == *opencode* && "$j" != *claude* ]] && ok "completion: oc --tool only opencode" || bad "completion: oc --tool ($j)"
+
+    COMP_WORDS=("oc-sandbox" "openchamber" "start" "--ui-"); COMP_CWORD=3; _oc_sandbox
+    j="$(printf '%s' "${COMPREPLY[@]}")"
+    [[ "$j" == *--ui-port* && "$j" == *--ui-host* ]] && ok "completion: openchamber UI options" || bad "completion: openchamber UI ($j)"
+
+    COMP_WORDS=("oc-sandbox" ""); COMP_CWORD=1; _oc_sandbox
+    j="$(printf '%s' "${COMPREPLY[@]}")"
+    [[ "$j" == *serve* && "$j" == *openchamber* && "$j" == *list* ]] && ok "completion: subcommands offered" || bad "completion: subcommands ($j)"
+  else bad "completion: _oc_sandbox defined"; fi
+else bad "completion: oc-sandbox.bash exists"; fi
+
+if [[ -s "$AI_COMP" ]]; then
+  COMPREPLY=()
+  # shellcheck source=/dev/null
+  source "$AI_COMP" 2>/dev/null
+  COMP_WORDS=("ai-sandbox" ""); COMP_CWORD=1; _ai_sandbox
+  j="$(printf '<%s>' "${COMPREPLY[@]}")"
+  [[ "$j" == *"<oc>"* && "$j" != *"<serve>"* && "$j" != *"<openchamber>"* ]] \
+    && ok "completion: ai-sandbox offers oc, not serve/openchamber" || bad "completion: ai-sandbox subcommands ($j)"
+else bad "completion: ai-sandbox.bash exists"; fi
+
+echo ""
+echo "$pass passed, $fail failed"
+[[ $fail -eq 0 ]]

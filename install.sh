@@ -11,12 +11,15 @@ echo "Installing ai-sandbox (asb) to $PREFIX"
 
 mkdir -p "$BIN_DIR"
 install -m755 "$SCRIPT_DIR/bin/ai-sandbox" "$BIN_DIR/ai-sandbox"
+install -m755 "$SCRIPT_DIR/bin/oc-sandbox" "$BIN_DIR/oc-sandbox"
 # Short alias and per-tool entrypoints: thin symlinks; the launcher auto-detects
 # the chosen tool from the invoked name (asb-claude / asb-codex / asb-opencode).
 ln -sf ai-sandbox "$BIN_DIR/asb"
 ln -sf ai-sandbox "$BIN_DIR/asb-claude"
 ln -sf ai-sandbox "$BIN_DIR/asb-codex"
 ln -sf ai-sandbox "$BIN_DIR/asb-opencode"
+# oc-sandbox's short alias.
+ln -sf oc-sandbox "$BIN_DIR/ocs"
 
 mkdir -p "$DATA_DIR"
 install -m644 "$SCRIPT_DIR/share/ai-sandbox/docker-compose.yml" "$DATA_DIR/docker-compose.yml"
@@ -27,12 +30,20 @@ install -m644 "$SCRIPT_DIR/share/ai-sandbox/config.example.yaml" "$DATA_DIR/conf
 # data dir (like git-wrapper) and is referenced by absolute path there.
 install -m755 "$SCRIPT_DIR/share/ai-sandbox/playwright-mcp" "$DATA_DIR/playwright-mcp"
 
+# Shared shell library sourced by bin/ai-sandbox and bin/oc-sandbox.
+mkdir -p "$DATA_DIR/lib"
+for _lib in common mounts docker bwrap; do
+    install -m644 "$SCRIPT_DIR/share/ai-sandbox/lib/$_lib.sh" "$DATA_DIR/lib/$_lib.sh"
+done
+
 # Shell completions (bash + zsh). Authoritative copies live in the data dir;
 # the shell-specific dirs place them where bash-completion / zsh compinit look
 # automatically (for standard prefixes). No user rc files are modified.
 mkdir -p "$DATA_DIR/completions"
 install -m644 "$SCRIPT_DIR/share/ai-sandbox/completions/ai-sandbox.bash" "$DATA_DIR/completions/ai-sandbox.bash"
 install -m644 "$SCRIPT_DIR/share/ai-sandbox/completions/_ai-sandbox" "$DATA_DIR/completions/_ai-sandbox"
+install -m644 "$SCRIPT_DIR/share/ai-sandbox/completions/oc-sandbox.bash" "$DATA_DIR/completions/oc-sandbox.bash"
+install -m644 "$SCRIPT_DIR/share/ai-sandbox/completions/_oc-sandbox" "$DATA_DIR/completions/_oc-sandbox"
 
 # bash-completion: one file per command name (the loader matches by name), so
 # the aliases are symlinks, mirroring the $BIN_DIR layout.
@@ -41,16 +52,20 @@ install -m644 "$SCRIPT_DIR/share/ai-sandbox/completions/ai-sandbox.bash" "$PREFI
 for _c in asb asb-claude asb-codex asb-opencode; do
     ln -sf ai-sandbox "$PREFIX/share/bash-completion/completions/$_c"
 done
+install -m644 "$SCRIPT_DIR/share/ai-sandbox/completions/oc-sandbox.bash" "$PREFIX/share/bash-completion/completions/oc-sandbox"
+ln -sf oc-sandbox "$PREFIX/share/bash-completion/completions/ocs"
 
-# zsh: a single _ai-sandbox function with a #compdef line covers every name.
+# zsh: a single _<cmd> function with a #compdef line covers every name.
 mkdir -p "$PREFIX/share/zsh/site-functions"
 install -m644 "$SCRIPT_DIR/share/ai-sandbox/completions/_ai-sandbox" "$PREFIX/share/zsh/site-functions/_ai-sandbox"
+install -m644 "$SCRIPT_DIR/share/ai-sandbox/completions/_oc-sandbox" "$PREFIX/share/zsh/site-functions/_oc-sandbox"
 
 # Install the systemd user unit for the host-side Playwright MCP browser service
 # into the standard per-user unit directory (already on the systemd user search
-# path), so enabling is just `systemctl --user enable --now`. Fill in the
-# launcher's absolute path (the unit's @PLAYWRIGHT_MCP_BIN@ marker) at install
-# time, since the data dir differs per PREFIX.
+# path), so enabling is `systemctl --user reenable --now` (which also migrates
+# the old `default.target` enablement). Fill in the launcher's absolute path
+# (the unit's @PLAYWRIGHT_MCP_BIN@ marker) at install time, since the data dir
+# differs per PREFIX.
 USER_UNIT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/systemd/user"
 mkdir -p "$USER_UNIT_DIR"
 sed "s|@PLAYWRIGHT_MCP_BIN@|$DATA_DIR/playwright-mcp|g" \

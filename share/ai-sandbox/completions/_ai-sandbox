@@ -1,39 +1,10 @@
 #compdef ai-sandbox asb asb-claude asb-codex asb-opencode
-# zsh completion for ai-sandbox and its aliases. Keep in sync with the
-# launcher's --help text when options, tools, or aliases change (see
-# docs/development.md).
+# zsh completion for ai-sandbox and its aliases (interactive surface). The
+# OpenCode server/UI subcommands moved to oc-sandbox; `oc` is a temporary
+# alias. Keep in sync with the launcher's --help text when options or aliases
+# change (see docs/development.md).
 
 _ai-sandbox() {
-    if [[ "${words[2]:-}" == serve ]]; then
-        _arguments -s -S \
-            '2:action:(start stop attach)' \
-            '(-h --help)'{-h,--help}'[Show help]' \
-            '--tool=[Select the tool]:tool:(opencode)' \
-            '--git-preset=[Git policy preset]:preset:(strict daily relaxed)' \
-            '--hostname=[Server listen address]:address:(all lo)' \
-            '--port=[Server port]:port:' \
-            '--headless[API-only server (v1 only; no-op for v2)]' \
-            '--mount=[Extra host path mount (HOST[:CONTAINER[:FLAGS]])]:spec:' \
-            '--allow-local-git[Block only git push]' \
-            '*:workspace:_files -/'
-        return
-    fi
-    if [[ "${words[2]:-}" == openchamber ]]; then
-        _arguments -s -S \
-            '2:action:(start stop)' \
-            '(-h --help)'{-h,--help}'[Show help]' \
-            '--tool=[Select the tool]:tool:(opencode)' \
-            '--git-preset=[Git policy preset]:preset:(strict daily relaxed)' \
-            '--hostname=[Server listen address]:address:(all lo)' \
-            '--port=[Server port]:port:' \
-            '--ui-port=[OpenChamber UI port]:port:' \
-            '--ui-host=[OpenChamber UI listen address]:address:(all lo)' \
-            '--keep-server[Stop the UI but leave the server running (openchamber stop)]' \
-            '--mount=[Extra host path mount (HOST[:CONTAINER[:FLAGS]])]:spec:' \
-            '--allow-local-git[Block only git push]' \
-            '*:workspace:_files -/'
-        return
-    fi
     local -a opts
     opts=(
         '(-h --help)'{-h,--help}'[Show help]'
@@ -46,10 +17,9 @@ _ai-sandbox() {
         '--allow-local-git[Block only git push; allow other local git operations]'
     )
     _arguments -s -S $opts \
-        '1:workspace:_files -/' \
-        '*::tool arg:'
+        '1:workspace or subcommand:_files -/'
     if (( CURRENT == 2 )); then
-        compadd serve openchamber
+        compadd oc
     fi
 }
 

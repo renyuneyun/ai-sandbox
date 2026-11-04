@@ -1,0 +1,336 @@
+#!/usr/bin/env bash
+# Mount detection and assembly (manual --mount/mounts.extra plus auto-detected
+# git-worktree and symlink mounts). Sourced by both entry scripts.
+
+
+# Parse one extra-mount spec (HOST[:CONTAINER[:FLAGS]]) and append the matching
+# "-v ARG" pair to EXTRA_MOUNT_VOLUME_ARGS. Shared by configure_extra_mounts
+# (config/env) and configure_cli_mounts (--mount), so a CLI flag and a config
+# entry accept identical syntax:
+#   - CONTAINER defaults to the expanded HOST path (handy when the sandbox home
+#     mirrors the host home, e.g. CC Switch's own directory).
+#   - FLAGS defaults to "ro" (read-only safety default); use ":rw" to opt in.
+#   - A leading "~" / "~/" in either path expands to the host $HOME.
+# A spec whose path is empty after expansion is skipped with a warning.
+_add_extra_mount_spec() {  # SPEC
+  local spec="$1" host cont flags rest
+  spec="${spec#"${spec%%[![:space:]]*}"}"
+  spec="${spec%"${spec##*[![:space:]]}"}"
+  [[ -n "$spec" ]] || return 0
+
+  if [[ "$spec" != *:* ]]; then
+    host="$spec"; cont="$spec"; flags="ro"
+  else
+    host="${spec%%:*}"
+    rest="${spec#*:}"
+    if [[ "$rest" != *:* ]]; then
+      # Single token after host: "ro"/"rw" is a flag (container == host);
+      # anything else is an explicit container path.
+      if [[ "$rest" == "ro" || "$rest" == "rw" ]]; then
+        cont="$host"; flags="$rest"
+      else
+        cont="$rest"; flags="ro"
+      fi
+    else
+      cont="${rest%%:*}"; flags="${rest#*:}"
+    fi
+  fi
+
+  host="$(expand_home "$host")"
+  cont="$(expand_home "$cont")"
+  if [[ -z "$host" || -z "$cont" ]]; then
+    warn_msg "skipping invalid extra mount spec '$spec'"
+    return 0
+  fi
+
+  flags="$(echo "$flags" | tr -d '[:space:]')"
+  local vol_arg="$host:$cont"
+  [[ -n "$flags" ]] && vol_arg="$vol_arg:$flags"
+  EXTRA_MOUNT_VOLUME_ARGS+=(-v "$vol_arg")
+  return 0
+}
+
+# Build Docker volume arguments for user-defined extra passthrough mounts.
+# Each line of $SANDBOX_EXTRA_MOUNTS is a spec: HOST[:CONTAINER[:FLAGS]]
+# (parsed by _add_extra_mount_spec).
+configure_extra_mounts() {
+  EXTRA_MOUNT_VOLUME_ARGS=()
+  [[ "$SANDBOX_EXTRA_MOUNTS_ENABLED" == "true" ]] || return 0
+
+  local spec
+  while IFS= read -r spec; do
+    _add_extra_mount_spec "$spec"
+  done <<< "$SANDBOX_EXTRA_MOUNTS"
+  return 0
+}
+
+# Append CLI --mount specs to the extra-mount pool. Called after
+# configure_extra_mounts so a CLI spec wins on same-path overlap. The mounts
+# master switch gates --mount too (mounts.enabled / SANDBOX_EXTRA_MOUNTS_ENABLED);
+# when it is off, warn rather than silently dropping the flag.
+configure_cli_mounts() {
+  [[ -n "${CLI_MOUNTS[*]:-}" ]] || return 0
+  if [[ "$SANDBOX_EXTRA_MOUNTS_ENABLED" != "true" ]]; then
+    warn_msg "ignoring --mount: mounts are disabled (mounts.enabled: false)"
+    return 0
+  fi
+  local spec
+  for spec in "${CLI_MOUNTS[@]}"; do
+    _add_extra_mount_spec "$spec"
+  done
+  return 0
+}
+
+# Add a host:container[:flags] mount to the auto-detect pool unless the
+# container path was already mounted by an earlier auto detector (dedup).
+# Extra mounts are appended before auto mounts, so they win on overlap.
+_auto_add_mount() {
+  local host="$1" cont="$2" flags="$3" m
+  for m in "${AUTO_MOUNTED_CONTS[@]:-}"; do
+    if [[ "$m" == "$cont" ]]; then
+      return 0
+    fi
+  done
+  AUTO_MOUNTED_CONTS+=("$cont")
+  local spec="$host:$cont"
+  if [[ -n "$flags" ]]; then
+    spec="$spec:$flags"
+  fi
+  EXTRA_MOUNT_VOLUME_ARGS+=(-v "$spec")
+}
+
+# Git worktree / submodule auto-detect. A linked worktree (or submodule) has
+# `.git` as a FILE containing a "gitdir: <path>" line. That path is the
+# git-dir for the worktree and lives OUTSIDE the workspace mount, in the main
+# repository (or superproject). Mount the git-dir and the COMMON git dir (where
+# objects/refs actually live) read-write so git behaves exactly as on the host.
+#
+# gitdir layout (gitrepository-layout):
+#   - Linked worktree: gitdir = <commondir>/worktrees/<name>, e.g.
+#     /repo/.git/worktrees/feat. The COMMON dir is /repo/.git (the parent of
+#     the worktrees/ directory); it holds objects, refs, config.
+#   - Submodule:       gitdir = <superproject>/.git/modules/<name>. The module
+#     dir is BOTH the git-dir and the common dir (no worktrees/ layer).
+# A plain main-worktree checkout keeps `.git` as a real directory -> no-op.
+detect_git_worktree_mount() {
+  local gitfile="$WORKSPACE_DIR/.git"
+  [[ -f "$gitfile" ]] || return 0
+  local line target=""
+  while IFS= read -r line; do
+    case "$line" in
+      gitdir:*) target="${line#gitdir:}" ;;
+    esac
+  done < "$gitfile"
+  [[ -n "$target" ]] || return 0
+  target="${target#"${target%%[![:space:]]*}"}"
+  [[ "$target" == /* ]] || target="$WORKSPACE_DIR/$target"
+  target="$(canonicalize "$target")"
+  [[ -d "$target" ]] || return 0
+
+  # The gitdir target is the worktree git-dir. Derive the common dir: for a
+  # linked worktree the target sits under <commondir>/worktrees/<name>, so the
+  # common dir is its grandparent; otherwise (submodule / relocated repo) the
+  # target is already the common dir.
+  local common="$target"
+  if [[ "$(basename "$(dirname "$target")")" == "worktrees" ]]; then
+    common="$(dirname "$(dirname "$target")")"
+  fi
+  common="$(canonicalize "$common")"
+  [[ -d "$common" ]] || return 0
+
+  _auto_add_mount "$common" "$common" ""
+  if [[ "$target" != "$common" ]]; then
+    _auto_add_mount "$target" "$target" ""
+  fi
+  return 0
+}
+
+# Skill/config symlink auto-detect. A bind mount of a config dir keeps any
+# symlink it contains as an unresolved symlink inside the container, so a skill
+# shared from elsewhere (~/code/myskill ∉ ~/.claude) would be a dangling link.
+# Mount the canonical real target read-only (at its own path) when it lies
+# outside every mounted config root, so the symlink resolves as on the host.
+detect_symlink_mounts() {
+  local root link target t
+  for root in "${AUTO_SYMLINK_ROOTS[@]:-}"; do
+    [[ -d "$root" ]] || continue
+    while IFS= read -r -d '' link; do
+      target="$(readlink "$link")" || continue
+      if [[ "$target" == /* ]]; then
+        t="$target"
+      else
+        t="$(dirname "$link")/$target"
+      fi
+      t="$(canonicalize "$t")"
+      [[ -e "$t" ]] || continue
+      local inside=0 other
+      for other in "${AUTO_SYMLINK_ROOTS[@]:-}"; do
+        case "$t" in
+          "$other"|"$other"/*) inside=1; break ;;
+        esac
+      done
+      if [[ "$inside" -eq 1 ]]; then
+        continue
+      fi
+      _auto_add_mount "$t" "$t" "ro"
+    done < <(find "$root" -type l -print0 2>/dev/null)
+  done
+  return 0
+}
+
+# Workspace symlink auto-detect. The workspace is bind-mounted whole, so a
+# symlink inside it that points WITHIN the workspace already resolves; but one
+# pointing OUTSIDE it (a sibling repo, /mnt/...) dangles inside the sandbox.
+# Mount such targets read-only at their own path, mirroring detect_symlink_mounts.
+# Scans only to -maxdepth <depth>; depth 0 => off.
+detect_workspace_symlink_mounts() {  # DEPTH
+  local depth="$1" link target t
+  [[ "$depth" =~ ^[0-9]+$ && "$depth" -gt 0 ]] || return 0
+  while IFS= read -r -d '' link; do
+    target="$(readlink "$link")" || continue
+    if [[ "$target" == /* ]]; then
+      t="$target"
+    else
+      t="$(dirname "$link")/$target"
+    fi
+    t="$(canonicalize "$t")"
+    [[ -e "$t" ]] || continue
+    # Skip targets already inside the workspace (resolved by the workspace mount).
+    case "$t" in
+      "$WORKSPACE_DIR"|"$WORKSPACE_DIR"/*) continue ;;
+    esac
+    # Skip targets inside a mounted config root (mounted rw by the tool profile).
+    local inside=0 other
+    for other in "${AUTO_SYMLINK_ROOTS[@]:-}"; do
+      [[ -n "$other" ]] || continue
+      case "$t" in
+        "$other"|"$other"/*) inside=1; break ;;
+      esac
+    done
+    [[ "$inside" -eq 1 ]] && continue
+    _auto_add_mount "$t" "$t" "ro"
+  done < <(find "$WORKSPACE_DIR" -maxdepth "$depth" -type l -print0 2>/dev/null)
+  return 0
+}
+
+# Populate AUTO_SYMLINK_ROOTS from the selected tool's mounted config dirs.
+# Only roots whose passthrough is enabled are scanned (a disabled, unmounted
+# config dir is irrelevant).
+_init_symlink_roots() {
+  AUTO_SYMLINK_ROOTS=()
+  case "${SELECTED_TOOL:-}" in
+    claude)
+      if [[ "$CLAUDE_CONFIG_PASSTHROUGH" == "true" && -d "$CLAUDE_CONFIG_DIR" ]]; then
+        AUTO_SYMLINK_ROOTS+=("$CLAUDE_CONFIG_DIR")
+      fi
+      ;;
+    codex)
+      if [[ "$CODEX_CONFIG_PASSTHROUGH" == "true" && -d "$CODEX_CONFIG_DIR" ]]; then
+        AUTO_SYMLINK_ROOTS+=("$CODEX_CONFIG_DIR")
+      fi
+      ;;
+    opencode)
+      if [[ "$OPENCODE_CONFIG_PASSTHROUGH" == "true" && -d "$OPENCODE_CONFIG_DIR" ]]; then
+        AUTO_SYMLINK_ROOTS+=("$OPENCODE_CONFIG_DIR")
+      fi
+      if [[ "$OPENCODE_DATA_PASSTHROUGH" == "true" && -d "$OPENCODE_DATA_DIR" ]]; then
+        AUTO_SYMLINK_ROOTS+=("$OPENCODE_DATA_DIR")
+      fi
+      ;;
+  esac
+}
+
+# Resolve the polymorphic mounts.auto.symlinks knob into two normalized globals:
+#   SYMLINKS_CONFIG_ENABLED   (true|false) — config-dir / skills symlink detection
+#   SYMLINKS_WORKSPACE_DEPTH  (integer)    — find -maxdepth for workspace symlinks; 0 = off
+# The YAML node may be a bool (shorthand for both knobs), an int (workspace depth,
+# config stays on), or a {config, workspace} map. Env overrides, most-specific-wins:
+#   SANDBOX_AUTO_SYMLINKS          bool|int shorthand (keeps the old bool's meaning)
+#   SANDBOX_AUTO_SYMLINKS_CONFIG   bool
+#   SANDBOX_AUTO_SYMLINKS_DEPTH    int
+resolve_symlinks() {
+    local file="" raw
+    SYMLINKS_CONFIG_ENABLED=true
+    SYMLINKS_WORKSPACE_DEPTH=3
+
+    # YAML: whole-node precedence — workspace config beats user config.
+    if [[ "${WORKSPACE_CONFIG_VALID:-}" == "true" ]]; then
+        raw=$(yq -r '.mounts.auto.symlinks' "${WORKSPACE_CONFIG:-}" 2>/dev/null) || raw=""
+        [[ -n "$raw" && "$raw" != "null" ]] && file="${WORKSPACE_CONFIG}"
+    fi
+    if [[ -z "$file" && "${USER_CONFIG_VALID:-}" == "true" ]]; then
+        raw=$(yq -r '.mounts.auto.symlinks' "${USER_CONFIG:-}" 2>/dev/null) || raw=""
+        [[ -n "$raw" && "$raw" != "null" ]] && file="${USER_CONFIG}"
+    fi
+    [[ -n "$file" ]] && _normalize_symlinks_node "$file"
+
+    # Env shorthand (bool or int).
+    if [[ -n "${SANDBOX_AUTO_SYMLINKS:-}" ]]; then
+        case "${SANDBOX_AUTO_SYMLINKS}" in
+            true)  SYMLINKS_CONFIG_ENABLED=true;  SYMLINKS_WORKSPACE_DEPTH=3 ;;
+            false) SYMLINKS_CONFIG_ENABLED=false; SYMLINKS_WORKSPACE_DEPTH=0 ;;
+            *[!0-9]*)
+                warn_msg "invalid SANDBOX_AUTO_SYMLINKS '${SANDBOX_AUTO_SYMLINKS}'"
+                SYMLINKS_CONFIG_ENABLED=false
+                SYMLINKS_WORKSPACE_DEPTH=0 ;;
+            *)     SYMLINKS_CONFIG_ENABLED=true;  SYMLINKS_WORKSPACE_DEPTH="${SANDBOX_AUTO_SYMLINKS}" ;;
+        esac
+    fi
+    # Specific env overrides win over the shorthand / YAML.
+    [[ -n "${SANDBOX_AUTO_SYMLINKS_CONFIG:-}" ]] && SYMLINKS_CONFIG_ENABLED="${SANDBOX_AUTO_SYMLINKS_CONFIG}"
+    [[ -n "${SANDBOX_AUTO_SYMLINKS_DEPTH:-}" ]] && SYMLINKS_WORKSPACE_DEPTH="${SANDBOX_AUTO_SYMLINKS_DEPTH}"
+    return 0
+}
+
+# Normalize a resolved symlinks node (from FILE) into the two globals.
+_normalize_symlinks_node() {  # FILE
+    local file="$1" raw cfg ws
+    raw=$(yq -r '.mounts.auto.symlinks' "$file" 2>/dev/null) || raw=""
+    case "$raw" in
+        ""|"null") ;;
+        true)  SYMLINKS_CONFIG_ENABLED=true;  SYMLINKS_WORKSPACE_DEPTH=3 ;;
+        false) SYMLINKS_CONFIG_ENABLED=false; SYMLINKS_WORKSPACE_DEPTH=0 ;;
+        *[!0-9]*)
+            # map form: read per-knob sub-keys; null/empty keep the defaults
+            cfg=$(yq -r '.mounts.auto.symlinks.config' "$file" 2>/dev/null || true)
+            ws=$(yq -r '.mounts.auto.symlinks.workspace' "$file" 2>/dev/null || true)
+            [[ -n "$cfg" && "$cfg" != "null" ]] && SYMLINKS_CONFIG_ENABLED="$cfg"
+            [[ -n "$ws" && "$ws" != "null" ]] && _normalize_symlinks_workspace "$ws"
+            ;;
+        *)     SYMLINKS_WORKSPACE_DEPTH="$raw" ;;   # pure-integer shorthand
+    esac
+    return 0
+}
+
+# Normalize the workspace sub-knob: true (default depth), false/0 (off), or int.
+_normalize_symlinks_workspace() {  # VALUE
+    case "$1" in
+        true)  SYMLINKS_WORKSPACE_DEPTH=3 ;;
+        false) SYMLINKS_WORKSPACE_DEPTH=0 ;;
+        *[!0-9]*) warn_msg "invalid mounts.auto.symlinks.workspace '$1'" ;;
+        *)     SYMLINKS_WORKSPACE_DEPTH="$1" ;;
+    esac
+    return 0
+}
+
+# Run every enabled auto-detector, each appending any discovered mounts to
+# EXTRA_MOUNT_VOLUME_ARGS. Only triggers when the situation actually exists
+# (a linked worktree / an out-of-tree symlink), so results mirror the host.
+configure_auto_mounts() {
+  AUTO_MOUNTED_CONTS=()
+  AUTO_SYMLINK_ROOTS=()
+  [[ "$SANDBOX_EXTRA_MOUNTS_ENABLED" == "true" ]] || return 0  # global mounts.enabled
+
+  if [[ "$SANDBOX_AUTO_GIT_WORKTREE" == "true" ]]; then
+    detect_git_worktree_mount
+  fi
+  resolve_symlinks
+  _init_symlink_roots
+  if [[ "$SYMLINKS_CONFIG_ENABLED" == "true" ]]; then
+    detect_symlink_mounts
+  fi
+  if [[ "${SYMLINKS_WORKSPACE_DEPTH:-0}" != "0" ]]; then
+    detect_workspace_symlink_mounts "$SYMLINKS_WORKSPACE_DEPTH"
+  fi
+  return 0
+}
