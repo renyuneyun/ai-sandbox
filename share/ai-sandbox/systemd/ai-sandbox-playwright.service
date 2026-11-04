@@ -6,8 +6,10 @@
 # Install + enable (one time) after installation:
 #   # installed by the package manager to /usr/lib/systemd/user, or by install.sh
 #   # to ~/.local/share/systemd/user (already on the systemd user search path).
+#   # Use `reenable` when upgrading: it also removes the old default.target
+#   # enablement (plain `enable` would leave it behind).
 #   systemctl --user daemon-reload
-#   systemctl --user enable --now ai-sandbox-playwright
+#   systemctl --user reenable --now ai-sandbox-playwright
 #
 # ExecStart invokes `@PLAYWRIGHT_MCP_BIN@`: the launcher for the host-side
 # Playwright MCP browser service, installed with the package (as an absolute
@@ -25,6 +27,16 @@
 # operation, set PLAYWRIGHT_MCP_HEADLESS=true below (the launcher then adds
 # --headless and skips display setup), and/or add --host 0.0.0.0 if you want to
 # accept connections beyond this machine.
+#
+# Non-graphical hosts: this unit starts only once graphical-session.target is
+# reached. If that never happens (headless server, bare console, an unusual WM),
+# keep the old boot-time enablement with a drop-in, e.g.
+# ~/.config/systemd/user/ai-sandbox-playwright.service.d/no-desktop.conf:
+#   [Install]
+#   WantedBy=default.target
+#   [Service]
+#   Environment=PLAYWRIGHT_MCP_HEADLESS=true
+# then: systemctl --user daemon-reload && systemctl --user reenable --now ai-sandbox-playwright
 
 [Unit]
 Description=Playwright MCP browser server for ai-sandbox agent sandbox

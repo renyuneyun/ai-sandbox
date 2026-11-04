@@ -59,7 +59,10 @@ sed "s|@PLAYWRIGHT_MCP_BIN@|$DATA_DIR/playwright-mcp|g" \
 chmod 644 "$USER_UNIT_DIR/ai-sandbox-playwright.service"
 echo "Installed systemd user unit to $USER_UNIT_DIR"
 echo "Enable the browser service (optional, once):"
-echo "  systemctl --user daemon-reload && systemctl --user enable --now ai-sandbox-playwright"
+echo "  systemctl --user daemon-reload && systemctl --user reenable --now ai-sandbox-playwright"
+echo "  (reenable also migrates an older default.target enablement)"
+echo "  This copy shadows a package-installed unit; remove $USER_UNIT_DIR/ai-sandbox-playwright.service"
+echo "  if you switch to the package-managed one."
 
 echo "Done. Make sure $BIN_DIR is in your PATH."
 echo "Shell completion: bash-completion/zsh pick up the files in"

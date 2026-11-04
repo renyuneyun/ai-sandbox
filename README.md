@@ -146,9 +146,12 @@ The sandbox can drive a browser that runs on the host, so the user sees and can 
 # 1. One-time: enable the host-side Playwright MCP service (installed with the
 #    package, into /usr/lib/systemd/user or ~/.local/share/systemd/user).
 #    It is tied to the graphical session: starts at login (display is up),
-#    stops at logout.
+#    stops at logout. `reenable` also migrates an older `default.target`
+#    enablement; if an old install.sh copy exists under
+#    ~/.local/share/systemd/user/, re-run ./install.sh or delete it first
+#    (it shadows the packaged unit).
 systemctl --user daemon-reload
-systemctl --user enable --now ai-sandbox-playwright
+systemctl --user reenable --now ai-sandbox-playwright
 ```
 
 ```yaml
@@ -157,7 +160,7 @@ browser:
   enabled: true
 ```
 
-When enabled, the launcher passes `PLAYWRIGHT_MCP_URL` into the sandbox and (for Claude) registers the MCP server automatically, so the agent can call `browser_navigate`, `browser_click`, `browser_snapshot`, etc. The browser window appears on the host and is only launched when the agent first drives it. The service is bound to the graphical session (`graphical-session.target`): it starts once the desktop session is up — so display detection (Wayland or X11) sees a real display — and stops at logout. If it ever starts before a display exists, the launcher exits and systemd retries until the session appears. See [docs/configuration.md](docs/configuration.md#browser-automation-of-a-visible-host-browser) for details.
+When enabled, the launcher passes `PLAYWRIGHT_MCP_URL` into the sandbox and (for Claude) registers the MCP server automatically, so the agent can call `browser_navigate`, `browser_click`, `browser_snapshot`, etc. The browser window appears on the host and is only launched when the agent first drives it. The service is bound to the graphical session (`graphical-session.target`): it starts once the desktop session is up — so display detection (Wayland or X11) sees a real display — and stops at logout. If it ever starts before a display exists, the launcher exits and systemd retries until the session appears. On a host that never reaches `graphical-session.target` (headless server, bare console), the unit does not auto-start; docs/configuration.md documents the `default.target` drop-in escape hatch. See [docs/configuration.md](docs/configuration.md#browser-automation-of-a-visible-host-browser) for details.
 
 ## Configuration
 

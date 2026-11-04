@@ -390,10 +390,12 @@ The unit is installed by the package manager (into `/usr/lib/systemd/user`) or b
 
 ```sh
 systemctl --user daemon-reload
-systemctl --user enable --now ai-sandbox-playwright
+systemctl --user reenable --now ai-sandbox-playwright
 ```
 
 This auto-starts it with the graphical session (enabled via `graphical-session.target`: it starts at login once the display is up, and stops at logout). It only launches the browser when an agent drives it — the browser appears on the host display (headed by default).
+
+`reenable` also migrates an existing install from the old `default.target` enablement: plain `enable` would leave a stale `default.target.wants` symlink that starts the service before the session. If an older `install.sh` left a copy of the unit under `~/.local/share/systemd/user/`, it shadows the packaged `/usr/lib/systemd/user/` file — re-run `./install.sh` (or delete that copy) before reenabling.
 
 ### What the launcher injects
 
@@ -412,6 +414,7 @@ The endpoint is bound to `127.0.0.1` on the host. Because the container uses hos
 - **Display auto-detection (Wayland/X11):** the launcher detects the session instead of hardcoding a display. It prefers Wayland when a `WAYLAND_DISPLAY` (or `$XDG_RUNTIME_DIR/wayland-0`) socket exists, passing the relevant env and `--ozone-platform=wayland` to chromium-family browsers; otherwise an inherited `$DISPLAY` is used as-is. If no display can be found at all (the graphical session has not come up yet), the launcher exits non-zero so the unit's `Restart=on-failure` retries — it never guesses a display. Override by setting `DISPLAY` / `WAYLAND_DISPLAY` (or `XDG_RUNTIME_DIR`) explicitly in the unit. `PLAYWRIGHT_MCP_HEADLESS=true` forces `--headless` and skips display setup.
 - The service holds one browser instance; concurrent sandbox sessions share it. Use the MCP server's `--isolated` option if each session needs its own profile.
 - For headless or remote (SSH/VNC) operation, edit the unit's `Environment` (e.g. set `PLAYWRIGHT_MCP_HEADLESS=true` or force `DISPLAY`).
+- **Non-graphical hosts:** the unit starts only when `graphical-session.target` is reached. On a headless server or bare console where it never is, add `~/.config/systemd/user/ai-sandbox-playwright.service.d/no-desktop.conf` with `[Install]` `WantedBy=default.target` and `[Service]` `Environment=PLAYWRIGHT_MCP_HEADLESS=true`, then `systemctl --user daemon-reload && systemctl --user reenable --now ai-sandbox-playwright`. Without that drop-in the service does not auto-start.
 - The browser is a real resource on the host: the agent is granted full control of pages it is given, so only enable it where you trust the agent's browser activity.
 - Requires the `playwright-mcp` package (AUR) and `node`; a usable host browser (chromium/chrome preferred, firefox fallback) is preferred but not strictly required (Playwright's own chromium is auto-installed as a fallback). The launcher never downloads a Playwright browser build when a valid system browser is present. See the launcher source for details.
 - The launcher does a lightweight reachability check when `browser.enabled` is true: if the endpoint is not up, it prints the one-liner to start the unit (`systemctl --user enable --now ai-sandbox-playwright`) to stderr so the user is never left guessing.
