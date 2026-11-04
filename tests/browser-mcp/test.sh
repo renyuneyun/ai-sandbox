@@ -208,6 +208,36 @@ else
     skip "wrapper: python3 not available for the wayland socket"
 fi
 
+# Case D: headed but no display anywhere (no WAYLAND_DISPLAY, no wayland-0
+# socket in XDG_RUNTIME_DIR, no DISPLAY) -> the wrapper must exit non-zero
+# and must NOT start the server: systemd Restart=on-failure then retries
+# until the graphical session is up. DISPLAY=/WAYLAND_DISPLAY= are set
+# empty (not just inherited-unset) so the case is deterministic on any
+# host, including one running a Wayland session.
+NODISP="$(mktemp -d)"
+TMPDIRS+=("$NODISP")
+rm -f "$STUB/pw-capture"
+out="$(FAKE_PROBE_RC=0 FAKE_NPM_ROOT="$STUB/pw/node_modules" \
+    WAYLAND_DISPLAY= DISPLAY= XDG_RUNTIME_DIR="$NODISP" run_pw_wrapper)"
+rc=$?
+if [[ "$rc" -ne 0 && ! -e "$STUB/pw-capture" ]]; then
+    ok "wrapper: exits non-zero when no display exists"
+else
+    bad "wrapper: exits non-zero when no display exists (rc=$rc, capture $( [[ -e "$STUB/pw-capture" ]] && echo present || echo absent))"
+fi
+assert_contains "wrapper: logs the missing display" "$(cat "$STUB/pw-stderr")" "no display found"
+
+# Case E: headed with an explicit inherited DISPLAY -> trusted as-is, no
+# ozone arg, server still launched (pins the documented DISPLAY override
+# for VNC/X-forwarding setups).
+out="$(FAKE_PROBE_RC=0 FAKE_NPM_ROOT="$STUB/pw/node_modules" \
+    WAYLAND_DISPLAY= DISPLAY=:42 XDG_RUNTIME_DIR="$NODISP" run_pw_wrapper)"
+ARGS_LINE="$(head -n 1 "$STUB/pw-capture")"
+CONFIG_JSON="$(tail -n +2 "$STUB/pw-capture")"
+assert_contains "wrapper: explicit DISPLAY is used as-is" "$(cat "$STUB/pw-stderr")" "using X11 display: :42"
+assert_contains "wrapper: explicit DISPLAY config has no display args" "$CONFIG_JSON" '"args":[]'
+assert_contains "wrapper: explicit DISPLAY still launches the server" "$ARGS_LINE" "<--host><127.0.0.1><--port><8931>"
+
 echo "$pass passed, $fail failed, $skip_count skipped"
 if [[ $fail -ne 0 ]]; then
     exit 1

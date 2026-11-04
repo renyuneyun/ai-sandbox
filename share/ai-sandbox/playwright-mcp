@@ -19,7 +19,10 @@
 # unit, so it adapts to the session:
 #   - Wayland wins when a WAYLAND_DISPLAY / $XDG_RUNTIME_DIR/wayland-N socket
 #     is present; chromium gets --ozone-platform=wayland.
-#   - Otherwise X11 $DISPLAY (:0 fallback) is set.
+#   - Otherwise an inherited $DISPLAY is used as-is.
+#   - If no display can be found at all (session not up yet), the launcher
+#     exits non-zero so the unit's Restart=on-failure retries; it never
+#     guesses DISPLAY=:0.
 # `PLAYWRIGHT_MCP_HEADLESS=true` forces --headless and skips display setup.
 #
 # Referenced (by absolute path) by the ai-sandbox-playwright systemd user unit.
@@ -137,9 +140,18 @@ if [[ "$HEADLESS" == "false" ]]; then
     export WAYLAND_DISPLAY="$local_wl"
     log "using Wayland display: $local_wl"
     LAUNCH_ARGS+=(--ozone-platform=wayland)
-  else
-    export DISPLAY="${DISPLAY:-:0}"
+  elif [[ -n "${DISPLAY:-}" ]]; then
+    export DISPLAY
     log "using X11 display: $DISPLAY"
+  else
+    # Nothing indicates a display: the graphical session has not come up
+    # yet (the user unit can start before/alongside the session). Exit now
+    # -- loudly -- instead of guessing DISPLAY=:0, which breaks much later
+    # at browser-launch time with a confusing "X display doesn't exist"
+    # error. Restart=on-failure in the unit retries until the session is
+    # up and a display socket exists.
+    log "no display found (no WAYLAND_DISPLAY, no $XDG_RUNTIME_DIR/wayland-0 socket, no DISPLAY); exiting so the unit can restart"
+    exit 1
   fi
 fi
 
