@@ -602,8 +602,8 @@ run_captured_launcher() {
     SANDBOX_UID=1234 \
     SANDBOX_GID=1234 \
     SANDBOX_USERNAME=tester \
-    SANDBOX_HOME=/home/tester \
-    SANDBOX_CLEANUP=false \
+    SANDBOX_HOME="${TEST_SANDBOX_HOME:-/home/tester}" \
+    SANDBOX_CLEANUP="${TEST_SANDBOX_CLEANUP:-false}" \
     CLAUDE_VERSION=integration-test \
     CODEX_VERSION=integration-test \
     OPENCODE_VERSION=integration-test \
@@ -1538,7 +1538,7 @@ run_captured_launcher "$CAPTURE_DIR_BWRAP_DISPATCH" --runtime bwrap "$SCRIPT_DIR
   bad "dispatch: bwrap runtime does not call docker"
 bwrap_err="$(cat "$CAPTURE_DIR_BWRAP_DISPATCH/launcher.stderr" 2>/dev/null)"
 [[ "$bwrap_err" == *"ai-sandbox: Launching Claude Code"* && \
-   "$bwrap_err" == *"Sandbox:   bwrap (host binary, private home layer, no Docker image)"* && \
+   "$bwrap_err" == *"Sandbox:   bwrap (host binary, private home layer)"* && \
    "$bwrap_err" == *"Workspace: $(cd "$SCRIPT_DIR/../.." && pwd)"* ]] &&
   ok "dispatch: bwrap launch block explains the host binary and workspace" ||
   bad "dispatch: bwrap launch block (got '$bwrap_err')"
@@ -1789,6 +1789,71 @@ static_err=$(SANDBOX_PROGRESS=true run_launcher_stderr "$CAPTURE_DIR_STATIC" "$S
    "$static_err" == *"Workspace: $(cd "$SCRIPT_DIR/../.." && pwd)"* ]] &&
     ok "progress: launch block explains Docker and the workspace" ||
     bad "progress: launch block on stderr (got '$static_err')"
+
+# --- Post-exit cleanup ---
+# The cleanup container runs after the agent exits when the workspace is under
+# SANDBOX_HOME. Its Compose output is captured on success; failures are warned.
+CAPTURE_DIR_CLEANUP="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$CAPTURE_DIR_CLEANUP")
+mkdir -p "$CAPTURE_DIR_CLEANUP/bin" "$CAPTURE_DIR_CLEANUP/home/tester/project"
+cat > "$CAPTURE_DIR_CLEANUP/bin/docker" <<'EOF'
+#!/bin/sh
+n=$(($(cat "$DOCKER_CAPTURE.count" 2>/dev/null || echo 0) + 1))
+printf '%s\0' "$@" > "$DOCKER_CAPTURE.$n"
+echo "$n" > "$DOCKER_CAPTURE.count"
+cp "$DOCKER_CAPTURE.$n" "$DOCKER_CAPTURE"
+if [[ " $* " == *" cleanup "* ]]; then
+    echo "CLEANUP_NOISE_MARKER" >&2
+    echo "CLEANUP_NOISE_STDOUT"
+fi
+exit 0
+EOF
+chmod +x "$CAPTURE_DIR_CLEANUP/bin/docker"
+TEST_SANDBOX_HOME="$CAPTURE_DIR_CLEANUP/home/tester" \
+TEST_SANDBOX_CLEANUP=true SANDBOX_PROGRESS=true \
+    run_captured_launcher "$CAPTURE_DIR_CLEANUP" --tool codex "$CAPTURE_DIR_CLEANUP/home/tester/project" || true
+mapfile -d '' -t CLEANUP_ARGS < "$CAPTURE_DIR_CLEANUP/docker.args"
+CLEANUP_JOINED="$(printf '<%s>' "${CLEANUP_ARGS[@]}")"
+[[ "$CLEANUP_JOINED" == *"<cleanup>"* ]] &&
+    ok "cleanup: cleanup container runs after the agent exits" ||
+    bad "cleanup: cleanup container missing ($CLEANUP_JOINED)"
+[[ "$(cat "$CAPTURE_DIR_CLEANUP/launcher.stderr")" == *"ai-sandbox: Cleaning up sandbox..."* ]] &&
+    ok "cleanup: shows a dedicated status line" ||
+    bad "cleanup: missing status line"
+if grep -q "CLEANUP_NOISE_" "$CAPTURE_DIR_CLEANUP/launcher.stderr" || \
+   grep -q "CLEANUP_NOISE_" "$CAPTURE_DIR_CLEANUP/launcher.stdout"; then
+    bad "cleanup: success output leaked to the terminal"
+else
+    ok "cleanup: success output is captured quietly"
+fi
+
+CAPTURE_DIR_CLEANUP_FAIL="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$CAPTURE_DIR_CLEANUP_FAIL")
+mkdir -p "$CAPTURE_DIR_CLEANUP_FAIL/bin" "$CAPTURE_DIR_CLEANUP_FAIL/home/tester/project"
+cat > "$CAPTURE_DIR_CLEANUP_FAIL/bin/docker" <<'EOF'
+#!/bin/sh
+n=$(($(cat "$DOCKER_CAPTURE.count" 2>/dev/null || echo 0) + 1))
+printf '%s\0' "$@" > "$DOCKER_CAPTURE.$n"
+echo "$n" > "$DOCKER_CAPTURE.count"
+cp "$DOCKER_CAPTURE.$n" "$DOCKER_CAPTURE"
+if [[ " $* " == *" cleanup "* ]]; then
+    echo "CLEANUP_FAIL_MARKER" >&2
+    exit 1
+fi
+exit 0
+EOF
+chmod +x "$CAPTURE_DIR_CLEANUP_FAIL/bin/docker"
+cleanup_fail_code=0
+TEST_SANDBOX_HOME="$CAPTURE_DIR_CLEANUP_FAIL/home/tester" \
+TEST_SANDBOX_CLEANUP=true SANDBOX_PROGRESS=true \
+    run_captured_launcher "$CAPTURE_DIR_CLEANUP_FAIL" --tool codex "$CAPTURE_DIR_CLEANUP_FAIL/home/tester/project" || cleanup_fail_code=$?
+assert_eq "cleanup: failure does not fail the agent session" "0" "$cleanup_fail_code"
+if grep -q "warning: sandbox cleanup failed (exit 1)" "$CAPTURE_DIR_CLEANUP_FAIL/launcher.stderr" && \
+   grep -q "CLEANUP_FAIL_MARKER" "$CAPTURE_DIR_CLEANUP_FAIL/launcher.stderr"; then
+    ok "cleanup: failure warns and shows the captured detail"
+else
+    bad "cleanup: failure diagnostics (got '$(cat "$CAPTURE_DIR_CLEANUP_FAIL/launcher.stderr")')"
+fi
 
 # --- Shell completion (bash) test ---
 COMPLETION_FILE="$SCRIPT_DIR/../../share/ai-sandbox/completions/ai-sandbox.bash"

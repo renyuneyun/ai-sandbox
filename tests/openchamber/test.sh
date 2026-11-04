@@ -73,7 +73,7 @@ run_launcher() {
   env HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" \
     PATH="${TEST_PATH_PREFIX:-$TMP/dockerbin:$TMP/ocbin}:$PATH" \
     DOCKER_CALLS="$TMP/dcalls" OPENCHAMBER_ARGV="$TMP/oargv" OPENCHAMBER_ENV="$TMP/oenv" \
-    SANDBOX_PROGRESS=false SANDBOX_CLEANUP=false \
+    SANDBOX_PROGRESS="${TEST_SANDBOX_PROGRESS:-false}" SANDBOX_CLEANUP=false \
     SANDBOX_UID=1234 SANDBOX_GID=1234 SANDBOX_USERNAME=tester SANDBOX_HOME=/home/tester \
     OPENCODE_VERSION=1.18.31 \
     OPENCODE_SERVER_PASSWORD="${TEST_SERVER_PASSWORD-test password}" \
@@ -121,7 +121,7 @@ run_bwrap() {  # ARGS...
   env HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" \
     PATH="$TMP/bwrapbin:$TMP/dockerbin:$TMP/ocbin:$PATH" BWRAP_CALLS="$TMP/bwcalls" \
     DOCKER_CALLS="$TMP/dcalls" OPENCHAMBER_ARGV="$TMP/oargv" OPENCHAMBER_ENV="$TMP/oenv" \
-    SANDBOX_PROGRESS=false SANDBOX_CLEANUP=false \
+    SANDBOX_PROGRESS="${TEST_SANDBOX_PROGRESS:-false}" SANDBOX_CLEANUP=false \
     SANDBOX_UID=1234 SANDBOX_GID=1234 SANDBOX_USERNAME=tester SANDBOX_HOME=/home/tester \
     OPENCODE_STUB_VERSION="${OPENCODE_STUB_VERSION:-2.0.26}" \
     OPENCODE_SERVER_PASSWORD="${TEST_SERVER_PASSWORD-test password}" \
@@ -358,6 +358,7 @@ unset TEST_DOCKER_EXISTS TEST_DOCKER_RUNNING TEST_DOCKER_STUB_PORT TEST_DOCKER_S
 # --- stop: stops the UI instance and the sandboxed server ---
 # (state from the explicit --ui-port 3001 run above is still on disk)
 TEST_DOCKER_EXISTS=1
+TEST_SANDBOX_PROGRESS=true
 if run_launcher openchamber stop --tool opencode@2.0.0 "$TMP/project"; then
   if oargv | grep -q 'stop --port'; then
     echo 'PASS: stop targets the recorded UI instance'
@@ -370,12 +371,17 @@ if run_launcher openchamber stop --tool opencode@2.0.0 "$TMP/project"; then
     echo "FAIL: stop server removal: $(dcalls)"; fail=1
   fi
   ok=1
-  grep -qF 'oc-sandbox: OpenChamber UI stopped (port 3000)' "$TMP/out" || ok=0
-  grep -qF "oc-sandbox: OpenCode server stopped ($TMP/project)" "$TMP/out" || ok=0
+  grep -qF 'oc-sandbox: OpenChamber stopped' "$TMP/out" || ok=0
+  grep -qF '  UI:        stopped (port 3000)' "$TMP/out" || ok=0
+  grep -qF '  Server:    stopped' "$TMP/out" || ok=0
+  grep -qF "  Workspace: $TMP/project" "$TMP/out" || ok=0
+  grep -qF 'oc-sandbox: Stopping OpenChamber UI...' "$TMP/err" || ok=0
+  grep -qF 'oc-sandbox: Stopping OpenCode server...' "$TMP/err" || ok=0
+  grep -qF 'Checking tool and version' "$TMP/err" && ok=0
   if [[ "$ok" == 1 ]]; then
-    echo 'PASS: stop prints one short line per stopped component'
+    echo 'PASS: stop prints progress lines and one compact summary'
   else
-    echo "FAIL: stop output: $(cat "$TMP/out")"; fail=1
+    echo "FAIL: stop output: out=[$(cat "$TMP/out")] err=[$(cat "$TMP/err")]"; fail=1
   fi
 else
   echo "FAIL: openchamber stop rejected: $(cat "$TMP/err")"; fail=1
@@ -391,10 +397,20 @@ if run_launcher openchamber stop --keep-server --tool opencode@2.0.0 "$TMP/proje
   else
     echo "FAIL: keep-server: argv=$(oargv) docker=$(dcalls)"; fail=1
   fi
+  ok=1
+  grep -qF 'oc-sandbox: OpenChamber UI stopped' "$TMP/out" || ok=0
+  grep -qF '  UI:        stopped (port 3002)' "$TMP/out" || ok=0
+  grep -qF '  Server:    still running at http://127.0.0.1:4096' "$TMP/out" || ok=0
+  grep -qF "  Stop:      oc-sandbox serve stop $TMP/project" "$TMP/out" || ok=0
+  if [[ "$ok" == 1 ]]; then
+    echo 'PASS: keep-server prints the running server URL and next step'
+  else
+    echo "FAIL: keep-server output: $(cat "$TMP/out")"; fail=1
+  fi
 else
   echo "FAIL: keep-server stop rejected: $(cat "$TMP/err")"; fail=1
 fi
-unset TEST_DOCKER_EXISTS
+unset TEST_DOCKER_EXISTS TEST_SANDBOX_PROGRESS
 
 # --- openchamber start under bwrap refuses a v1 host OpenCode ---
 OPENCODE_STUB_VERSION=1.18.31

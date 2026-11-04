@@ -506,9 +506,16 @@ launcher_init() {
   SANDBOX_BROWSER_ENABLED="$(resolve SANDBOX_BROWSER_ENABLED .browser.enabled false)"
   SANDBOX_BROWSER_MCP_URL="$(resolve SANDBOX_BROWSER_MCP_URL .browser.mcp_url "http://localhost:8931/mcp")"
 
-  PROGRESS_STEP=0
-  PROGRESS_TOTAL="$(progress_total_steps "$RUNTIME" "$SANDBOX_BROWSER_ENABLED" "$SANDBOX_PROGRESS")"
-  progress_next "Checking tool and version"
+  if [[ "${SERVE_ACTION:-}" == "stop" ]]; then
+    # Stop has its own "Stopping ..." progress line; do not flash a startup
+    # phase or leave a misleading [1/4] counter active while it runs.
+    PROGRESS_STEP=""
+    PROGRESS_TOTAL=""
+  else
+    PROGRESS_STEP=0
+    PROGRESS_TOTAL="$(progress_total_steps "$RUNTIME" "$SANDBOX_BROWSER_ENABLED" "$SANDBOX_PROGRESS")"
+    progress_next "Checking tool and version"
+  fi
 
   # User identity mirrored into the container.
   # Precedence: env var > workspace config > user config > default.
@@ -527,7 +534,9 @@ launcher_init() {
   configure_proxy_env
   configure_host_settings
 
-  progress_next "Preparing host mounts"
+  if [[ "${SERVE_ACTION:-}" != "stop" ]]; then
+    progress_next "Preparing host mounts"
+  fi
   # Extra passthrough mounts: arbitrary host paths mounted into the sandbox on top
   # of the well-known tool-config dirs (e.g. CC Switch's own settings directory),
   # plus auto-detected mounts (git worktree / submodule common git dir, config

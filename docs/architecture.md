@@ -11,7 +11,7 @@
 7. In normal mode it runs `docker compose run --rm`, starting a fresh `ai-agent` container in the per-UID Compose project; with the cache warm, `npx` starts the selected agent from cache. `oc-sandbox serve start` instead runs an OpenCode (v1 or v2) server in a named detached container, while `oc-sandbox serve attach` and `oc-sandbox serve stop` target that container.
 8. The root entrypoint creates the mirrored user/group when needed, configures push protection, drops privileges, and execs the selected coding agent.
 9. The selected coding agent works in the bind-mounted workspace under the git wrapper policy. Normal interactive containers are removed on exit; a detached server container is removed by `oc-sandbox serve stop`. Named volumes persist.
-10. When enabled and applicable, a one-shot `cleanup` container removes empty mount-point parent stubs; the generated policy file is removed by the launcher exit trap.
+10. When enabled and applicable, a one-shot `cleanup` container removes empty mount-point parent stubs (its Compose output is captured and shown only on failure); the generated policy file is removed by the launcher exit trap.
 
 Claude receives `--dangerously-skip-permissions`; Codex receives `--dangerously-bypass-approvals-and-sandbox`. The container limits the blast radius while the selected coding agent operates autonomously.
 

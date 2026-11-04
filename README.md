@@ -111,6 +111,8 @@ oc-sandbox: OpenCode server ready
 
 The URL is the loopback address with `--hostname all` (the default); the `(all interfaces)` note means `0.0.0.0` is also listening on LAN/ZeroTier addresses. With `--hostname lo` the note says `(loopback only)` instead, and a specific bind address is printed as-is.
 
+`serve stop` shows a `Stopping OpenCode server` status line and finishes with an `OpenCode server stopped` block (`Workspace` included). Stopping an already-stopped server is a successful no-op (`OpenCode server is already stopped`).
+
 The server runs inside the same workspace and mount policy as the interactive sandbox. `attach` opens a TUI in that container; for v2 it connects with `opencode --server <url>`. Leaving the TUI keeps the server running. `stop` removes the server container. The command identifies a server by host user and canonical workspace path; `attach` also uses that path as its working directory. Specify the same workspace for all three actions, or run them from that workspace when omitting the path. `--tool opencode` can be omitted for `serve`.
 
 Both network options are optional. `--port` defaults to `4096`, a stable port for phone bookmarks; OpenCode's bare `web`/`serve` command normally chooses a random port. `--hostname` defaults to `all`, meaning `0.0.0.0` (all host IPv4 interfaces). Because the container uses host networking, this includes host and sandbox loopback, ZeroTier, and Wi-Fi/LAN addresses. No Docker port mapping is needed. `--hostname lo` binds only `127.0.0.1`; `--hostname <specific-ip>` limits the listener to that address, so other addresses, including localhost, cannot reach it. `all` and `lo` are launcher shorthands; OpenCode itself accepts addresses. A single server does not bind to two selected IPs separately. Use a different port for each concurrent workspace server.
@@ -136,6 +138,8 @@ oc-sandbox openchamber start --tool opencode@2.0.18 ~/projects/my-app
 #      Stop:    oc-sandbox openchamber stop /home/you/projects/my-app
 oc-sandbox openchamber stop --tool opencode@2.0.18 ~/projects/my-app   # stops the UI and the server
 ```
+
+`openchamber stop` shows `Stopping OpenChamber UI` / `Stopping OpenCode server` status lines and ends with an `OpenChamber stopped` block. `--keep-server` stops only the UI and prints the still-running server URL plus the `serve stop` command. Stopping an already-stopped UI/server is a successful no-op.
 
 OpenChamber requires OpenCode 2.0.20+, so use a v2 tool (`--tool opencode@2.x`). Optional knobs:
 

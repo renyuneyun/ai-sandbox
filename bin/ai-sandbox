@@ -241,7 +241,7 @@ if [[ "$RUNTIME" == bwrap ]]; then
   esac
   progress_stop
   info_block "Launching $(tool_display_name "$SELECTED_TOOL")" \
-    "Sandbox:   bwrap (host binary, private home layer, no Docker image)" \
+    "Sandbox:   bwrap (host binary, private home layer)" \
     "Workspace: $WORKSPACE_DIR" >&2
 fi
 case "$RUNTIME" in
@@ -256,8 +256,19 @@ esac
 # We walk upward from the parent of WORKSPACE_DIR toward SANDBOX_HOME, removing each
 # directory only if it is empty (rmdir fails silently otherwise, so real data is safe).
 if [[ "$RUNTIME" == docker && "$SANDBOX_CLEANUP" == "true" && "$WORKSPACE_DIR" == "$SANDBOX_HOME"/* ]]; then
-  docker_compose_run \
+  # The cleanup run is best-effort: keep its Compose diagnostics out of the
+  # normal exit path, but show them if the container itself fails.
+  PROGRESS_STEP=""
+  PROGRESS_TOTAL=""
+  cleanup_rc=0
+  progress_start "Cleaning up sandbox"
+  cleanup_output="$(docker_compose_run \
     --rm \
-    cleanup
+    cleanup 2>&1)" || cleanup_rc=$?
+  progress_stop
+  if (( cleanup_rc != 0 )); then
+    warn_msg "sandbox cleanup failed (exit $cleanup_rc); leftover stub directories are harmless."
+    [[ -n "$cleanup_output" ]] && printf '%s\n' "$cleanup_output" >&2
+  fi
 fi
 fi

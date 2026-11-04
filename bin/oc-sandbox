@@ -377,7 +377,9 @@ openchamber_start_ui() {
 # Stop the recorded OpenChamber UI instance. It targets one port, so a shared
 # data dir with another OpenChamber instance is left untouched.
 openchamber_stop_ui() {
-  local ui_port="$OC_UI_PORT"
+  local ui_port="$OC_UI_PORT" stop_rc=0 stop_output=""
+  OC_UI_STOPPED=false
+  OC_UI_STOPPED_PORT=""
   if [[ -z "$ui_port" && -n "$SERVE_STATE_DIR" && -f "$SERVE_STATE_DIR/openchamber.port" ]]; then
     ui_port="$(cat "$SERVE_STATE_DIR/openchamber.port")"
   fi
@@ -389,13 +391,21 @@ openchamber_stop_ui() {
     # Pass the same data dir the instance was started with, so a non-default
     # openchamber.data_dir can still be located.
     if [[ -n "$OC_DATA_DIR" ]]; then
-      OPENCHAMBER_DATA_DIR="$OC_DATA_DIR" "$OC_BIN" stop --port "$ui_port" >/dev/null 2>&1 || true
+      stop_output="$(OPENCHAMBER_DATA_DIR="$OC_DATA_DIR" "$OC_BIN" stop --port "$ui_port" 2>&1)" || stop_rc=$?
     else
-      "$OC_BIN" stop --port "$ui_port" >/dev/null 2>&1 || true
+      stop_output="$("$OC_BIN" stop --port "$ui_port" 2>&1)" || stop_rc=$?
     fi
+    if (( stop_rc != 0 )); then
+      warn_msg "OpenChamber UI did not stop cleanly (exit $stop_rc); removing its record anyway."
+      [[ -n "$stop_output" ]] && printf '%s\n' "$stop_output" >&2
+    fi
+  else
+    warn_msg "openchamber binary '$OC_BIN' not found; removing the recorded UI (port $ui_port)"
   fi
   [[ -n "$SERVE_STATE_DIR" ]] && rm -f "$SERVE_STATE_DIR/openchamber.port" "$SERVE_STATE_DIR/openchamber.state"
-  echo "$PROG: OpenChamber UI stopped (port $ui_port)"
+  OC_UI_STOPPED=true
+  OC_UI_STOPPED_PORT="$ui_port"
+  return 0
 }
 
 # --- Serve runtime state (bwrap backend) ---
@@ -576,11 +586,29 @@ serve_start_bwrap() {
   return 0
 }
 
+# Print a loopback URL for a recorded/running server, or return 1 when the
+# metadata is unavailable. Used by the --keep-server summary.
+serve_running_url() {
+  local port="" host=""
+  if [[ -n "${SERVE_STATE_DIR:-}" && -f "$SERVE_STATE_DIR/serve.state" ]]; then
+    port="$(serve_state_get port 2>/dev/null || true)"
+    host="$(serve_state_get hostname 2>/dev/null || true)"
+  elif [[ -n "${SERVE_NAME:-}" ]] && docker container inspect "$SERVE_NAME" >/dev/null 2>&1; then
+    port="$(docker inspect -f '{{ index .Config.Labels "ai-sandbox.serve.port" }}' "$SERVE_NAME" 2>/dev/null || true)"
+    host="$(docker inspect -f '{{ index .Config.Labels "ai-sandbox.serve.hostname" }}' "$SERVE_NAME" 2>/dev/null || true)"
+  fi
+  [[ "$port" =~ ^[0-9]+$ ]] || return 1
+  [[ -z "$host" || "$host" == "0.0.0.0" || "$host" == "::" ]] && host=127.0.0.1
+  printf 'http://%s:%s' "$host" "$port"
+}
+
 # Stop a detached bwrap server: signal its recorded process group, escalate to
 # SIGKILL if it lingers, then remove the state directory.
 serve_stop_bwrap() {
   local pgid; pgid="$(serve_state_get pgid 2>/dev/null || true)"
+  SERVE_STOP_WAS_RUNNING=false
   if [[ -n "$pgid" ]] && kill -0 -- "-$pgid" 2>/dev/null; then
+    SERVE_STOP_WAS_RUNNING=true
     kill -TERM -- "-$pgid" 2>/dev/null || true
     local i
     for ((i=0; i<50; i++)); do
@@ -589,11 +617,17 @@ serve_stop_bwrap() {
     done
     if kill -0 -- "-$pgid" 2>/dev/null; then
       kill -KILL -- "-$pgid" 2>/dev/null || true
+      for ((i=0; i<20; i++)); do
+        kill -0 -- "-$pgid" 2>/dev/null || break
+        sleep 0.1
+      done
+      # Do not remove the state record if the process is still alive.
+      kill -0 -- "-$pgid" 2>/dev/null && return 1
     fi
   fi
-  rm -rf -- "$SERVE_STATE_DIR"
+  rm -rf -- "$SERVE_STATE_DIR" || return 1
   SERVE_STATE_DIR=""
-  echo "$PROG: OpenCode server stopped ($WORKSPACE_DIR)"
+  return 0
 }
 
 # Open a TUI against a running bwrap server, in a second interactive sandbox
@@ -793,24 +827,84 @@ fi
 # Stop and attach use the existing container. They need neither a fresh
 # sandbox nor generated policy files, and work after the original shell exits.
 if [[ "$SERVE_ACTION" == stop ]]; then
+  SERVE_STOP_WAS_RUNNING=false
+  PROGRESS_STEP=""
+  PROGRESS_TOTAL=""
   if [[ -n "$OPENCHAMBER_ACTION" ]]; then
     openchamber_load_config || exit 2
+    progress_start "Stopping OpenChamber UI"
     openchamber_stop_ui
+    progress_stop
     if [[ "$OPENCHAMBER_KEEP_SERVER" == true ]]; then
-      echo "$PROG: OpenCode server left running ($WORKSPACE_DIR)"
+      if [[ "$OC_UI_STOPPED" == true ]]; then
+        ui_status="stopped (port $OC_UI_STOPPED_PORT)"
+      else
+        ui_status="not running"
+      fi
+      server_status="still running"
+      server_url="$(serve_running_url || true)"
+      [[ -n "$server_url" ]] && server_status+=" at $server_url"
+      info_block "OpenChamber UI stopped" \
+        "UI:        $ui_status" \
+        "Server:    $server_status" \
+        "Stop:      oc-sandbox serve stop $WORKSPACE_DIR"
       exit 0
     fi
   fi
+  progress_start "Stopping OpenCode server"
   if [[ -f "$SERVE_STATE_DIR/serve.state" ]]; then
-    serve_stop_bwrap
-    exit 0
+    if ! serve_stop_bwrap; then
+      progress_stop
+      printf '%s: error: could not stop the bwrap OpenCode server; state kept in %s\n' \
+        "$PROG" "$SERVE_STATE_DIR" >&2
+      exit 2
+    fi
+  else
+    if docker container inspect "$SERVE_NAME" >/dev/null 2>&1; then
+      if [[ "$(docker inspect -f '{{.State.Running}}' "$SERVE_NAME" 2>/dev/null)" == true ]]; then
+        SERVE_STOP_WAS_RUNNING=true
+      fi
+      docker stop "$SERVE_NAME" >/dev/null 2>&1 || true
+      rm_rc=0
+      rm_output="$(docker rm "$SERVE_NAME" 2>&1)" || rm_rc=$?
+      if (( rm_rc != 0 )); then
+        progress_stop
+        printf '%s: error: could not remove the OpenCode server container (exit %s)\n' \
+          "$PROG" "$rm_rc" >&2
+        [[ -n "$rm_output" ]] && printf '%s\n' "$rm_output" >&2
+        exit 2
+      fi
+    elif ! docker info >/dev/null 2>&1; then
+      progress_stop
+      printf '%s: error: Docker daemon is not available; cannot confirm the server is stopped\n' "$PROG" >&2
+      exit 2
+    fi
+    rm -rf -- "$SERVE_STATE_DIR"
+    SERVE_STATE_DIR=""
   fi
-  docker container inspect "$SERVE_NAME" >/dev/null 2>&1 || { launcher_error "server is not running for $WORKSPACE_DIR"; exit 2; }
-  docker stop "$SERVE_NAME" >/dev/null 2>&1 || true
-  docker rm "$SERVE_NAME" >/dev/null
-  rm -rf -- "$SERVE_STATE_DIR"
-  SERVE_STATE_DIR=""
-  echo "$PROG: OpenCode server stopped ($WORKSPACE_DIR)"
+  progress_stop
+  if [[ -n "$OPENCHAMBER_ACTION" ]]; then
+    if [[ "$OC_UI_STOPPED" == true ]]; then
+      ui_status="stopped (port $OC_UI_STOPPED_PORT)"
+    else
+      ui_status="not running"
+    fi
+    if [[ "$SERVE_STOP_WAS_RUNNING" == true ]]; then
+      server_status="stopped"
+    else
+      server_status="already stopped"
+    fi
+    info_block "OpenChamber stopped" \
+      "UI:        $ui_status" \
+      "Server:    $server_status" \
+      "Workspace: $WORKSPACE_DIR"
+  elif [[ "$SERVE_STOP_WAS_RUNNING" == true ]]; then
+    info_block "OpenCode server stopped" \
+      "Workspace: $WORKSPACE_DIR"
+  else
+    info_block "OpenCode server is already stopped" \
+      "Workspace: $WORKSPACE_DIR"
+  fi
   exit 0
 fi
 if [[ "$SERVE_ACTION" == attach ]]; then

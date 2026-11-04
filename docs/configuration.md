@@ -442,7 +442,7 @@ progress:
 
 ## Cleanup
 
-The launcher runs a small `cleanup` container after the main container exits to remove empty stub directories Docker may have created inside the `ai-agent-home` volume. Disable it to skip that one quick container startup:
+The launcher runs a small `cleanup` container after the main container exits to remove empty stub directories Docker may have created inside the `ai-agent-home` volume. Its Compose success output is suppressed; a `Cleaning up sandbox` progress line is shown when progress is enabled, and a failure prints a warning with the captured detail without changing the agent session's exit status. Disable it to skip that one quick container startup:
 
 ```yaml
 sandbox:

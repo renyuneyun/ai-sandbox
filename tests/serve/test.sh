@@ -32,6 +32,10 @@ fi
 if [[ " $* " == *" run "* ]]; then
   echo "COMPOSE_NOISE_MARKER" >&2
 fi
+if [[ "$1" == rm && "${DOCKER_RM_FAIL:-0}" == 1 ]]; then
+  echo "RM_ERROR_MARKER" >&2
+  exit 1
+fi
 if [[ " $* " == *" run -d "* && "${DOCKER_START_FAIL:-0}" == 1 ]]; then
   exit 1
 fi
@@ -52,6 +56,8 @@ run_launcher() {
     DOCKER_RUNNING="${TEST_DOCKER_RUNNING:-true}" \
     DOCKER_STUB_HOSTNAME="${TEST_DOCKER_STUB_HOSTNAME:-10.44.55.66}" \
     DOCKER_STUB_PACKAGE="${DOCKER_STUB_PACKAGE-}" \
+    DOCKER_RM_FAIL="${TEST_DOCKER_RM_FAIL:-0}" \
+    SANDBOX_PROGRESS="${TEST_SANDBOX_PROGRESS:-false}" \
     AI_SANDBOX_DIR="$ROOT/share/ai-sandbox" \
     bash "$LAUNCHER" "$@" >"$TMP/out" 2>"$TMP/err"
 }
@@ -155,8 +161,20 @@ run_bwrap serve start --runtime bwrap --tool opencode "$TMP/project" && start_rc
 sf="$(serve_state_path)"
 if [[ "$start_rc" != 0 && -f "$sf" ]]; then
   if run_bwrap serve stop --tool opencode "$TMP/project"; then
-    echo 'PASS: a never-ready bwrap server is recorded and stoppable'
+    if grep -qF 'oc-sandbox: OpenCode server is already stopped' "$TMP/out" && \
+       grep -qF "  Workspace: $TMP/project" "$TMP/out"; then
+      echo 'PASS: a dead bwrap server record is cleaned up as already stopped'
+    else
+      echo "FAIL: bwrap stop output: $(cat "$TMP/out")"; fail=1
+    fi
   else echo "FAIL: stop of never-ready server: $(cat "$TMP/err")"; fail=1; fi
+  if run_bwrap serve stop --tool opencode "$TMP/project"; then
+    if grep -qF 'oc-sandbox: OpenCode server is already stopped' "$TMP/out"; then
+      echo 'PASS: bwrap stop is idempotent after the state is removed'
+    else
+      echo "FAIL: second bwrap stop output: $(cat "$TMP/out")"; fail=1
+    fi
+  else echo 'FAIL: second bwrap stop exited non-zero'; fail=1; fi
 else
   echo "FAIL: never-ready start left no state (rc=$start_rc): $(cat "$TMP/err")"; fail=1
 fi
@@ -408,21 +426,55 @@ else
   echo 'FAIL: TUI attach rejected'; fail=1
 fi
 
+TEST_DOCKER_EXISTS=1
+TEST_SANDBOX_PROGRESS=true
 if run_launcher serve stop --tool opencode "$TMP/project"; then
   ok=1
   tr '\0' ' ' < "$TMP/calls" | grep -q 'stop ai-sandbox-serve-1234-' || ok=0
   tr '\0' ' ' < "$TMP/calls" | grep -q 'rm ai-sandbox-serve-1234-' || ok=0
-  grep -qF "oc-sandbox: OpenCode server stopped ($TMP/project)" "$TMP/out" || ok=0
+  grep -qF 'oc-sandbox: OpenCode server stopped' "$TMP/out" || ok=0
+  grep -qF "  Workspace: $TMP/project" "$TMP/out" || ok=0
+  grep -qF 'oc-sandbox: Stopping OpenCode server...' "$TMP/err" || ok=0
+  grep -qF 'Checking tool and version' "$TMP/err" && ok=0
   if [[ "$ok" == 1 ]]; then
-    echo 'PASS: stop removes the detached container'
+    echo 'PASS: stop uses a dedicated status line and prints a compact summary'
   else
-    echo "FAIL: stop container removal/output: $(cat "$TMP/out")"; fail=1
+    echo "FAIL: stop output: out=[$(cat "$TMP/out")] err=[$(cat "$TMP/err")]"; fail=1
   fi
 else
   echo 'FAIL: stop rejected'; fail=1
 fi
+
+# Stopping an already-stopped server is a successful no-op.
+TEST_DOCKER_EXISTS=0
+if run_launcher serve stop --tool opencode "$TMP/project"; then
+  if grep -qF 'oc-sandbox: OpenCode server is already stopped' "$TMP/out" && \
+     grep -qF "  Workspace: $TMP/project" "$TMP/out"; then
+    echo 'PASS: stop is idempotent when the server is already gone'
+  else
+    echo "FAIL: already-stopped output: $(cat "$TMP/out")"; fail=1
+  fi
+else
+  echo 'FAIL: already-stopped stop exited non-zero'; fail=1
+fi
+
+# A real removal failure surfaces the Docker detail.
+TEST_DOCKER_EXISTS=1
+TEST_DOCKER_RM_FAIL=1
+if run_launcher serve stop --tool opencode "$TMP/project"; then
+  echo 'FAIL: failed stop reported success'; fail=1
+else
+  if grep -q 'could not remove the OpenCode server container' "$TMP/err" && \
+     grep -q 'RM_ERROR_MARKER' "$TMP/err"; then
+    echo 'PASS: failed stop shows the captured Docker detail'
+  else
+    echo "FAIL: failed-stop diagnostics: $(cat "$TMP/err")"; fail=1
+  fi
+fi
+unset TEST_DOCKER_EXISTS TEST_DOCKER_RM_FAIL TEST_SANDBOX_PROGRESS
 unset TEST_SERVER_PASSWORD
 
+TEST_DOCKER_EXISTS=1
 if run_launcher serve start --tool opencode --hostname 10.44.55.66 "$TMP/project"; then
   echo 'FAIL: duplicate start accepted'; fail=1
 else
@@ -530,7 +582,11 @@ if run_launcher serve stop --tool opencode "$TMP/project"; then
     echo 'FAIL: stopped bwrap server is still alive'; fail=1
     kill -KILL -- "-$livepgid" 2>/dev/null || true
   elif [[ ! -e "$(dirname "$sf")" ]]; then
-    echo 'PASS: serve stop signals the recorded bwrap process group and cleans state'
+    if grep -qF 'oc-sandbox: OpenCode server stopped' "$TMP/out"; then
+      echo 'PASS: serve stop signals the recorded bwrap process group and cleans state'
+    else
+      echo "FAIL: live bwrap stop output: $(cat "$TMP/out")"; fail=1
+    fi
   else
     echo 'FAIL: serve stop left the state dir'; fail=1
   fi

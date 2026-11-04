@@ -240,7 +240,9 @@ sandbox:
 
   # When false, the cleanup container that removes empty stub dirs
   # does not run. Stubs are harmless; this only saves one quick
-  # container startup. Default: true.
+  # container startup. Its Compose output is hidden on success; a
+  # failure prints a warning with the captured detail.
+  # Default: true.
   # cleanup: true
 
 git:
