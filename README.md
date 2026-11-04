@@ -144,7 +144,9 @@ The sandbox can drive a browser that runs on the host, so the user sees and can 
 
 ```sh
 # 1. One-time: enable the host-side Playwright MCP service (installed with the
-#    package, into /usr/lib/systemd/user or ~/.local/share/systemd/user)
+#    package, into /usr/lib/systemd/user or ~/.local/share/systemd/user).
+#    It is tied to the graphical session: starts at login (display is up),
+#    stops at logout.
 systemctl --user daemon-reload
 systemctl --user enable --now ai-sandbox-playwright
 ```
@@ -155,7 +157,7 @@ browser:
   enabled: true
 ```
 
-When enabled, the launcher passes `PLAYWRIGHT_MCP_URL` into the sandbox and (for Claude) registers the MCP server automatically, so the agent can call `browser_navigate`, `browser_click`, `browser_snapshot`, etc. The browser window appears on the host and is only launched when the agent first drives it. See [docs/configuration.md](docs/configuration.md#browser-automation-of-a-visible-host-browser) for details.
+When enabled, the launcher passes `PLAYWRIGHT_MCP_URL` into the sandbox and (for Claude) registers the MCP server automatically, so the agent can call `browser_navigate`, `browser_click`, `browser_snapshot`, etc. The browser window appears on the host and is only launched when the agent first drives it. The service is bound to the graphical session (`graphical-session.target`): it starts once the desktop session is up — so display detection (Wayland or X11) sees a real display — and stops at logout. If it ever starts before a display exists, the launcher exits and systemd retries until the session appears. See [docs/configuration.md](docs/configuration.md#browser-automation-of-a-visible-host-browser) for details.
 
 ## Configuration
 
@@ -255,7 +257,7 @@ Open items, mostly around the optional host-browser service (`browser.enabled`):
 - **One shared browser instance across concurrent sessions.** The service holds a single browser; parallel `ai-sandbox` sessions all drive it, so pages/tabs from different agents collide. The `--isolated` option of the MCP server is not wired in.
 - **Codex / OpenCode get no automatic MCP registration.** Only Claude is wired up with `--mcp-config`; for Codex/OpenCode the remote server must be registered manually. So `browser.enabled` is effectively Claude-only as shipped.
 
-Already addressed: system-browser/Playwright version-mismatch (auto-installs Playwright's own chromium as a fallback) and the hardcoded `DISPLAY=:0` (Wayland is now auto-detected).
+Already addressed: system-browser/Playwright version-mismatch (auto-installs Playwright's own chromium as a fallback) and the old hardcoded X11 `:0` fallback (Wayland is auto-detected; with no display at all the launcher exits so systemd retries after the graphical session is up).
 
 ## Testing
 

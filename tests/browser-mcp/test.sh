@@ -238,6 +238,16 @@ assert_contains "wrapper: explicit DISPLAY is used as-is" "$(cat "$STUB/pw-stder
 assert_contains "wrapper: explicit DISPLAY config has no display args" "$CONFIG_JSON" '"args":[]'
 assert_contains "wrapper: explicit DISPLAY still launches the server" "$ARGS_LINE" "<--host><127.0.0.1><--port><8931>"
 
+# --- Part 3: the shipped user unit binds to the graphical session ---
+# The service must start only after the graphical session (so display
+# detection sees a live display) and stop with it. After=network.target is
+# a system-manager concept with no meaning in the user manager.
+UNIT_FILE="$REPO_ROOT/share/ai-sandbox/systemd/ai-sandbox-playwright.service"
+assert_contains "unit: ordered after the graphical session" "$(cat "$UNIT_FILE")" "After=graphical-session.target"
+assert_contains "unit: stops with the graphical session" "$(cat "$UNIT_FILE")" "PartOf=graphical-session.target"
+assert_contains "unit: enabled via graphical-session.target" "$(cat "$UNIT_FILE")" "WantedBy=graphical-session.target"
+assert_not_contains "unit: no system-scope network.target ordering" "$(cat "$UNIT_FILE")" "After=network.target"
+
 echo "$pass passed, $fail failed, $skip_count skipped"
 if [[ $fail -ne 0 ]]; then
     exit 1

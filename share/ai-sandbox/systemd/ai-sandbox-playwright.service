@@ -17,6 +17,8 @@
 #      validated headlessly at startup so version-mismatched builds are skipped;
 #   2. otherwise Playwright's own bundled chromium, auto-installed when needed.
 # The display (Wayland vs X11) is detected by the launcher, not hardcoded here.
+# With no display detectable yet the launcher exits non-zero and this unit's
+# Restart=on-failure retries until the graphical session is up.
 #
 # The server stays resident but only LAUNCHES the browser when an agent calls a
 # browser_* tool (headed by default). For headless or remote (VNC/X-forwarding)
@@ -27,7 +29,14 @@
 [Unit]
 Description=Playwright MCP browser server for ai-sandbox agent sandbox
 Documentation=https://github.com/renyuneyuny/claude-sandboxed
-After=network.target
+# Start only once the graphical session is up: its Wayland/X11 sockets
+# exist and the session environment is imported into the user manager, so
+# the launcher's display detection sees a real display. (The old
+# network.target ordering was removed: it is a system-manager unit with no
+# meaning in the user manager, i.e. it never ordered anything here.)
+After=graphical-session.target
+# Stop with the session (its display goes away); re-started at next login.
+PartOf=graphical-session.target
 
 [Service]
 Type=simple
@@ -52,4 +61,4 @@ Environment=HOME=%h
 TimeoutStopSec=10
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target
