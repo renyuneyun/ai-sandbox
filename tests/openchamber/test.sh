@@ -151,7 +151,7 @@ fail=0
 
 # --- start: server first, then the host UI attached to it ---
 if run_launcher openchamber start --tool opencode@2.0.0 --hostname 10.44.55.66 --port 4096 "$TMP/project"; then
-  if dcalls | grep -q 'run -d .*@opencode/cli@2.0.0 serve --hostname 10.44.55.66 --port 4096'; then
+  if dcalls | grep -q 'run --remove-orphans -d .*@opencode/cli@2.0.0 serve --hostname 10.44.55.66 --port 4096'; then
     echo 'PASS: openchamber start launches the sandboxed server'
   else
     echo 'FAIL: sandboxed server command'; fail=1
@@ -330,7 +330,7 @@ TEST_DOCKER_RUNNING=true
 TEST_DOCKER_STUB_PORT=5090
 TEST_DOCKER_STUB_PACKAGE='@opencode/cli@2.0.0'
 if run_launcher openchamber start --tool opencode@2.0.0 "$TMP/project"; then
-  if ! dcalls | grep -q 'run -d'; then
+  if ! dcalls | grep -q 'run --remove-orphans -d'; then
     echo 'PASS: an already-running server is reused, not restarted'
   else
     echo "FAIL: reuse restarted the server: $(dcalls)"; fail=1

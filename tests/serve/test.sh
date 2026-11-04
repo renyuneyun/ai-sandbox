@@ -29,7 +29,7 @@ fi
 if [[ "$1" == exec && "${DOCKER_HEALTH_FAIL:-0}" == 1 ]]; then
   exit 1
 fi
-if [[ " $* " == *" run -d "* && "${DOCKER_START_FAIL:-0}" == 1 ]]; then
+if [[ " $* " == *" run --remove-orphans -d "* && "${DOCKER_START_FAIL:-0}" == 1 ]]; then
   exit 1
 fi
 EOF
@@ -174,7 +174,7 @@ fi
 cleanup_bwrap
 
 if run_launcher serve start --tool opencode --hostname 10.44.55.66 --port 4096 "$TMP/project"; then
-  if tr '\0' ' ' < "$TMP/calls" | grep -q 'run -d .*opencode-ai@1.18.31 web --hostname 10.44.55.66 --port 4096'; then
+  if tr '\0' ' ' < "$TMP/calls" | grep -q 'run --remove-orphans -d .*opencode-ai@1.18.31 web --hostname 10.44.55.66 --port 4096'; then
     echo 'PASS: detached web server starts in the sandbox'
   else
     echo 'FAIL: detached web server command'; fail=1
@@ -204,6 +204,11 @@ if run_launcher serve start --tool opencode --hostname 10.44.55.66 --port 4096 "
   else
     echo 'FAIL: v1 health path'; fail=1
   fi
+  if tr '\0' ' ' < "$TMP/calls" | grep -q -- 'run --remove-orphans'; then
+    echo 'PASS: serve run reclaims stopped server orphan containers'
+  else
+    echo 'FAIL: serve run omits --remove-orphans'; fail=1
+  fi
   if grep -q 'test password' "$TMP/calls"; then
     echo 'FAIL: password appeared in Docker arguments'; fail=1
   fi
@@ -213,7 +218,7 @@ fi
 
 # --opt=value (single-token "=") form is accepted for serve the same as "--opt value".
 if run_launcher serve start --tool=opencode --hostname=10.44.55.66 --port=5080 "$TMP/project"; then
-  if tr '\0' ' ' < "$TMP/calls" | grep -q 'run -d .*opencode-ai@1.18.31 web --hostname 10.44.55.66 --port 5080'; then
+  if tr '\0' ' ' < "$TMP/calls" | grep -q 'run --remove-orphans -d .*opencode-ai@1.18.31 web --hostname 10.44.55.66 --port 5080'; then
     echo 'PASS: detached server starts with --opt=value equals form'
   else
     echo 'FAIL: equals form server command'; fail=1
@@ -286,7 +291,7 @@ fi
 # --- OpenCode v2 serve ---
 
 if run_launcher serve start --tool opencode@2.0.0 --hostname 10.44.55.66 --port 4096 "$TMP/project"; then
-  if tr '\0' ' ' < "$TMP/calls" | grep -q 'run -d .*@opencode/cli@2.0.0 serve --hostname 10.44.55.66 --port 4096'; then
+  if tr '\0' ' ' < "$TMP/calls" | grep -q 'run --remove-orphans -d .*@opencode/cli@2.0.0 serve --hostname 10.44.55.66 --port 4096'; then
     echo 'PASS: v2 detached server starts (serve)'
   else
     echo 'FAIL: v2 detached server command'; fail=1
