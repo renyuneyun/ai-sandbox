@@ -1273,11 +1273,31 @@ assert_eq "progress: stop without start is silent" "" "$out"
 
 SANDBOX_PROGRESS=false
 out=$(warn_msg "something is off" 2>&1)
-assert_eq "warn: prints even when progress disabled" "ai-sandbox: something is off" "$out"
+assert_eq "warn: prints even when progress disabled" "ai-sandbox: warning: something is off" "$out"
 SANDBOX_PROGRESS=true
 out=$(warn_msg "something is off" 2>&1)
-assert_eq "warn: non-TTY passthrough with prefix" "ai-sandbox: something is off" "$out"
+assert_eq "warn: non-TTY passthrough with prefix" "ai-sandbox: warning: something is off" "$out"
+out=$(launcher_error "something broke" 2>&1)
+assert_eq "error: prefix" "ai-sandbox: error: something broke" "$out"
 unset SANDBOX_PROGRESS
+
+# Step counters: the phase line names its position and the planned total.
+PROGRESS_STEP=0
+PROGRESS_TOTAL=4
+progress_next "Checking tool and version" >"$PROGRESS_CAP/step1" 2>&1
+assert_eq "progress: first step shows counter" \
+    "ai-sandbox: [1/4] Checking tool and version..." \
+    "$(cat "$PROGRESS_CAP/step1")"
+progress_next "Preparing host mounts" >"$PROGRESS_CAP/step2" 2>&1
+assert_eq "progress: next step advances counter" \
+    "ai-sandbox: [2/4] Preparing host mounts..." \
+    "$(cat "$PROGRESS_CAP/step2")"
+PROGRESS_STEP=""
+PROGRESS_TOTAL=""
+assert_eq "progress: total docker/browser/enabled" "5" "$(progress_total_steps docker true true)"
+assert_eq "progress: total docker/no-browser/enabled" "4" "$(progress_total_steps docker false true)"
+assert_eq "progress: total bwrap/browser/enabled" "4" "$(progress_total_steps bwrap true true)"
+assert_eq "progress: total bwrap/no-browser/disabled" "3" "$(progress_total_steps bwrap false false)"
 
 # TTY branch: the spinner redraws one line, hides the cursor at start and
 # restores it at stop. Verified through a real pty via script(1) when present.
@@ -1285,7 +1305,9 @@ if command -v script >/dev/null 2>&1; then
     cat > "$PROGRESS_CAP/pty.sh" <<EOF
 source "$LAUNCHER"
 SANDBOX_PROGRESS=true
-progress_start "Preparing sandbox"
+PROGRESS_STEP=1
+PROGRESS_TOTAL=4
+progress_start "Checking tool and version"
 sleep 0.4
 progress_stop
 printf 'DONE\n'
@@ -1298,9 +1320,9 @@ EOF
     [[ "$pty_out" == *$'\033[?25l'* ]] &&
         ok "progress: TTY hides cursor at start" ||
         bad "progress: TTY hides cursor at start"
-    [[ "$pty_out" == *"Preparing sandbox"* ]] &&
-        ok "progress: TTY shows phase message" ||
-        bad "progress: TTY shows phase message"
+    [[ "$pty_out" == *"[1/4] Checking tool and version"* ]] &&
+        ok "progress: TTY shows phase message and counter" ||
+        bad "progress: TTY shows phase message and counter"
     [[ "$pty_out" == *$'\033[K'* ]] &&
         ok "progress: TTY clears line at stop" ||
         bad "progress: TTY clears line at stop"
@@ -1420,14 +1442,55 @@ if grep -q "@openai/codex@integration-test" "$CAPTURE_DIR_WARMFAIL/launcher.stde
 else
     bad "warm-up: selected package is visible"
 fi
-if grep -q "warm-up failed (exit 1)" "$CAPTURE_DIR_WARMFAIL/launcher.stderr"; then
+if grep -q "could not prepare .* (exit 1)" "$CAPTURE_DIR_WARMFAIL/launcher.stderr"; then
     ok "warm-up: failure and retry are explained"
 else
     bad "warm-up: failure and retry are explained"
 fi
+if grep -q "interactive launch will retry" "$CAPTURE_DIR_WARMFAIL/launcher.stderr"; then
+    ok "warm-up: failure says the interactive launch retries"
+else
+    bad "warm-up: failure says the interactive launch retries"
+fi
 [[ "$WARMUP_JOINED" == *"<-e><NPM_CONFIG_LOGLEVEL=info>"* ]] &&
     ok "warm-up: npm reports fetch activity" ||
     bad "warm-up: npm reports fetch activity ($WARMUP_JOINED)"
+
+# The warm-up runs behind a short, single-line status header so a slow first
+# download stays visually "alive" (the spinner shows elapsed seconds), while
+# its noisy Docker/npm diagnostics are captured and shown only on failure.
+CAPTURE_DIR_WARM_QUIET="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$CAPTURE_DIR_WARM_QUIET")
+mkdir -p "$CAPTURE_DIR_WARM_QUIET/bin"
+cat > "$CAPTURE_DIR_WARM_QUIET/bin/docker" <<'EOF'
+#!/bin/sh
+n=$(($(cat "$DOCKER_CAPTURE.count" 2>/dev/null || echo 0) + 1))
+printf '%s\0' "$@" > "$DOCKER_CAPTURE.$n"
+echo "$n" > "$DOCKER_CAPTURE.count"
+cp "$DOCKER_CAPTURE.$n" "$DOCKER_CAPTURE"
+warmup=0
+for a in "$@"; do
+    if [ "$a" = "--version" ]; then warmup=1; fi
+done
+if [ "$warmup" = "1" ]; then
+    echo "WARMUP_QUIET_STDERR_MARKER" >&2
+    echo "WARMUP_QUIET_STDOUT_MARKER"
+fi
+exit 0
+EOF
+chmod +x "$CAPTURE_DIR_WARM_QUIET/bin/docker"
+run_captured_launcher "$CAPTURE_DIR_WARM_QUIET" --tool codex "$SCRIPT_DIR/../.." || true
+if grep -q "WARMUP_QUIET_" "$CAPTURE_DIR_WARM_QUIET/launcher.stderr" || \
+   grep -q "WARMUP_QUIET_" "$CAPTURE_DIR_WARM_QUIET/launcher.stdout"; then
+    bad "warm-up: success output leaked to the terminal"
+else
+    ok "warm-up: success output is captured quietly"
+fi
+if grep -qF "[4/4] Preparing Codex CLI (first launch may download it)" "$CAPTURE_DIR_WARM_QUIET/launcher.stderr"; then
+    ok "warm-up: short step header is visible"
+else
+    bad "warm-up: step header missing or too long"
+fi
 
 # A SIGINT during the warm-up (docker compose reports exit code 130) must
 # abort the launcher, not fall through to the interactive session.
@@ -1473,6 +1536,12 @@ run_captured_launcher "$CAPTURE_DIR_BWRAP_DISPATCH" --runtime bwrap "$SCRIPT_DIR
 [[ ! -e "$CAPTURE_DIR_BWRAP_DISPATCH/docker.args" ]] &&
   ok "dispatch: bwrap runtime does not call docker" ||
   bad "dispatch: bwrap runtime does not call docker"
+bwrap_err="$(cat "$CAPTURE_DIR_BWRAP_DISPATCH/launcher.stderr" 2>/dev/null)"
+[[ "$bwrap_err" == *"ai-sandbox: Launching Claude Code"* && \
+   "$bwrap_err" == *"Sandbox:   bwrap (host binary, private home layer, no Docker image)"* && \
+   "$bwrap_err" == *"Workspace: $(cd "$SCRIPT_DIR/../.." && pwd)"* ]] &&
+  ok "dispatch: bwrap launch block explains the host binary and workspace" ||
+  bad "dispatch: bwrap launch block (got '$bwrap_err')"
 
 # bwrap detection: a stub bwrap that succeeds is available; a missing bwrap is not.
 DETECT_DIR="$(mktemp -d)"
@@ -1703,15 +1772,23 @@ fi
 CAPTURE_DIR_STATIC="$(mktemp -d)"
 PROFILE_TMP_DIRS+=("$CAPTURE_DIR_STATIC")
 static_err=$(SANDBOX_PROGRESS=true run_launcher_stderr "$CAPTURE_DIR_STATIC" "$SCRIPT_DIR/../..")
-[[ "$static_err" == *"ai-sandbox: Preparing sandbox..."* ]] &&
-    ok "progress: static prepare line on stderr" ||
-    bad "progress: static prepare line on stderr (got '$static_err')"
-[[ "$static_err" == *"ai-sandbox: Fetching tool package"* ]] &&
-    ok "progress: static fetch line on stderr" ||
-    bad "progress: static fetch line on stderr (got '$static_err')"
-[[ "$static_err" == *"ai-sandbox: launching claude"* ]] &&
-    ok "progress: launching line on stderr" ||
-    bad "progress: launching line on stderr (got '$static_err')"
+[[ "$static_err" == *"ai-sandbox: [1/4] Checking tool and version..."* ]] &&
+    ok "progress: static step 1 line on stderr" ||
+    bad "progress: static step 1 line on stderr (got '$static_err')"
+[[ "$static_err" == *"ai-sandbox: [2/4] Preparing host mounts..."* ]] &&
+    ok "progress: static step 2 line on stderr" ||
+    bad "progress: static step 2 line on stderr (got '$static_err')"
+[[ "$static_err" == *"ai-sandbox: [3/4] Preparing git protection..."* ]] &&
+    ok "progress: static step 3 line on stderr" ||
+    bad "progress: static step 3 line on stderr (got '$static_err')"
+[[ "$static_err" == *"ai-sandbox: [4/4] Preparing Claude Code (first launch may download it)"* ]] &&
+    ok "progress: static warm-up step line on stderr" ||
+    bad "progress: static warm-up step line on stderr (got '$static_err')"
+[[ "$static_err" == *"ai-sandbox: Launching Claude Code"* && \
+   "$static_err" == *"Sandbox:   Docker"* && \
+   "$static_err" == *"Workspace: $(cd "$SCRIPT_DIR/../.." && pwd)"* ]] &&
+    ok "progress: launch block explains Docker and the workspace" ||
+    bad "progress: launch block on stderr (got '$static_err')"
 
 # --- Shell completion (bash) test ---
 COMPLETION_FILE="$SCRIPT_DIR/../../share/ai-sandbox/completions/ai-sandbox.bash"

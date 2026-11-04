@@ -218,10 +218,12 @@ browser:
 
 progress:
   # Startup progress display. During preparation the launcher shows a
-  # self-erasing spinner with elapsed time (a static line without a terminal).
-  # It then names the selected package and streams Docker and npm diagnostics
-  # from a non-interactive cache warm-up container before launching the tool.
-  # The warm-up container runs on every enabled launch
+  # self-erasing spinner with elapsed time and a step counter such as [2/4]
+  # (a static line without a terminal). The phases name the current work
+  # (tool/version, mounts, git protection, optional browser check, optional
+  # warm-up). The warm-up keeps a short elapsed-time line and shows its Docker
+  # and npm diagnostics only if it fails. The warm-up container runs
+  # on every enabled launch
   # (a cached package makes it quick, but it still costs one extra short-lived
   # container start); the download itself only happens on first launch or when
   # the pinned version changes. Set false to restore the fully silent legacy

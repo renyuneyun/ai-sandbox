@@ -99,6 +99,18 @@ oc-sandbox serve attach --tool opencode ~/projects/my-app
 oc-sandbox serve stop --tool opencode ~/projects/my-app
 ```
 
+`serve start` finishes with a short ready block:
+
+```text
+oc-sandbox: OpenCode server ready
+  URL:      http://127.0.0.1:4096 (all interfaces)
+  Login:    opencode / $OPENCODE_SERVER_PASSWORD
+  Attach:   oc-sandbox serve attach /home/you/projects/my-app
+  Stop:     oc-sandbox serve stop /home/you/projects/my-app
+```
+
+The URL is the loopback address with `--hostname all` (the default); the `(all interfaces)` note means `0.0.0.0` is also listening on LAN/ZeroTier addresses. With `--hostname lo` the note says `(loopback only)` instead, and a specific bind address is printed as-is.
+
 The server runs inside the same workspace and mount policy as the interactive sandbox. `attach` opens a TUI in that container; for v2 it connects with `opencode --server <url>`. Leaving the TUI keeps the server running. `stop` removes the server container. The command identifies a server by host user and canonical workspace path; `attach` also uses that path as its working directory. Specify the same workspace for all three actions, or run them from that workspace when omitting the path. `--tool opencode` can be omitted for `serve`.
 
 Both network options are optional. `--port` defaults to `4096`, a stable port for phone bookmarks; OpenCode's bare `web`/`serve` command normally chooses a random port. `--hostname` defaults to `all`, meaning `0.0.0.0` (all host IPv4 interfaces). Because the container uses host networking, this includes host and sandbox loopback, ZeroTier, and Wi-Fi/LAN addresses. No Docker port mapping is needed. `--hostname lo` binds only `127.0.0.1`; `--hostname <specific-ip>` limits the listener to that address, so other addresses, including localhost, cannot reach it. `all` and `lo` are launcher shorthands; OpenCode itself accepts addresses. A single server does not bind to two selected IPs separately. Use a different port for each concurrent workspace server.
@@ -118,7 +130,10 @@ Under `--runtime bwrap` the same commands run the server from the **host's** Ope
 export OPENCODE_PASSWORD=...              # sandboxed server password (v2)
 export OPENCHAMBER_UI_PASSWORD=...        # OpenChamber UI password
 oc-sandbox openchamber start --tool opencode@2.0.18 ~/projects/my-app
-# -> oc-sandbox: OpenChamber UI started at http://127.0.0.1:3000
+# -> oc-sandbox: OpenChamber ready
+#      UI:      http://127.0.0.1:3000 (all interfaces)
+#      Server:  http://127.0.0.1:4096
+#      Stop:    oc-sandbox openchamber stop /home/you/projects/my-app
 oc-sandbox openchamber stop --tool opencode@2.0.18 ~/projects/my-app   # stops the UI and the server
 ```
 
@@ -238,7 +253,7 @@ fpath+=(<prefix>/share/ai-sandbox/completions)
         - [ ] General intelligent-sensing beyond those cases
     - [ ] **Safe passthrough** - safely passthrough files and folders between host and sandbox, such as package caches
 - [x] **Parallel sessions** - each invocation runs as an independent one-shot container, so multiple sandboxed sessions can run concurrently
-- [x] **Startup progress** - a self-erasing spinner covers preparation; tool package warm-up names the package and shows Docker/npm fetch diagnostics so a slow first launch has useful detail; disable with `progress.enabled: false` / `SANDBOX_PROGRESS=false`
+- [x] **Startup progress** - a self-erasing spinner covers numbered preparation steps (tool/version, mounts, git protection, optional browser check, optional package warm-up); the warm-up uses a short elapsed-time line and shows its Docker/npm diagnostics only if it fails; disable with `progress.enabled: false` / `SANDBOX_PROGRESS=false`
 - [x] **Pinnable Claude version** - set `CLAUDE_VERSION` to lock a specific Claude Code release inside the container
 - [x] **Automated tests** - host-side test suites cover the launcher, config resolution, the git wrapper, and the host browser-service wrapper
     - [x] **Launcher and profile tests** - argument parsing, tool selection, version detection, profile configuration, exact argument passthrough, and startup progress

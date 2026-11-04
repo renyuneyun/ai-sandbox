@@ -74,8 +74,30 @@ launcher_error() {
   if [[ -n "$PROGRESS_ACTIVE" ]]; then
     progress_stop
   fi
-  echo "$PROG: $*" >&2
+  echo "$PROG: error: $*" >&2
   return 2
+}
+
+# Human-facing tool names for status messages.
+tool_display_name() {  # TOOL
+  case "$1" in
+    claude)   printf '%s\n' "Claude Code" ;;
+    codex)    printf '%s\n' "Codex CLI" ;;
+    opencode) printf '%s\n' "OpenCode" ;;
+    *)        printf '%s\n' "$1" ;;
+  esac
+}
+
+# Print a short status headline followed by indented detail lines. Callers
+# choose the stream: diagnostics/launch notices go to stderr, command results
+# (e.g. a server URL) go to stdout.
+info_block() {  # HEADLINE DETAIL...
+  printf '%s: %s\n' "$PROG" "$1"
+  shift
+  local line
+  for line in "$@"; do
+    printf '  %s\n' "$line"
+  done
 }
 
 # --- Startup progress ---
@@ -88,6 +110,19 @@ launcher_error() {
 PROGRESS_MSG=""
 PROGRESS_ACTIVE=""
 PROGRESS_PID=""
+PROGRESS_STEP=""
+PROGRESS_TOTAL=""
+
+# Number of progress phases for this launch. Three phases always run: tool and
+# version, host mounts, git protection. A browser probe and the Docker package
+# warm-up are conditional, so the count stays honest for bwrap and for launches
+# with the browser disabled.
+progress_total_steps() {  # RUNTIME BROWSER_ENABLED PROGRESS_ENABLED
+  local total=3
+  [[ "$2" == "true" ]] && total=$((total + 1))
+  [[ "$1" == "docker" && "$3" == "true" ]] && total=$((total + 1))
+  printf '%s\n' "$total"
+}
 
 # Start (or restart with a new message) the progress line for one phase.
 # Idempotent: calling it while a spinner runs stops the previous one first
@@ -100,6 +135,10 @@ progress_start() {  # MESSAGE
     progress_stop
   fi
   PROGRESS_MSG="$1"
+  local label="$PROGRESS_MSG"
+  if [[ -n "$PROGRESS_TOTAL" && -n "$PROGRESS_STEP" ]]; then
+    label="[$PROGRESS_STEP/$PROGRESS_TOTAL] $label"
+  fi
   if [[ -t 2 ]]; then
     PROGRESS_ACTIVE=true
     printf '\033[?25l' >&2
@@ -111,16 +150,24 @@ progress_start() {  # MESSAGE
       i=0
       start=$SECONDS
       while :; do
-        printf '\r\033[K%s %s: %s... %ss' "${frames[i]}" "$PROG" "$PROGRESS_MSG" "$((SECONDS - start))" >&2
+        printf '\r\033[K%s %s: %s... %ss' "${frames[i]}" "$PROG" "$label" "$((SECONDS - start))" >&2
         i=$(( (i + 1) % ${#frames[@]} ))
         sleep 0.1
       done
     ) &
     PROGRESS_PID=$!
   else
-    printf '%s: %s...\n' "$PROG" "$PROGRESS_MSG" >&2
+    printf '%s: %s...\n' "$PROG" "$label" >&2
   fi
   return 0
+}
+
+# Advance to the next planned phase. PROGRESS_STEP is incremented even when
+# progress is disabled so a later enabled phase never starts at the wrong
+# number; progress_start is the no-op in that case.
+progress_next() {  # MESSAGE
+  PROGRESS_STEP=$(( ${PROGRESS_STEP:-0} + 1 ))
+  progress_start "$1"
 }
 
 # Stop the progress line and restore the terminal (clears the line, shows the
@@ -143,7 +190,7 @@ warn_msg() {  # MESSAGE...
   if [[ -n "$active" ]]; then
     progress_stop
   fi
-  printf '%s: %s\n' "$PROG" "$*" >&2
+  printf '%s: warning: %s\n' "$PROG" "$*" >&2
   if [[ -n "$active" ]]; then
     progress_start "$PROGRESS_MSG"
   fi
@@ -443,7 +490,25 @@ launcher_init() {
   GENERATED_DIR=""
   trap 'progress_stop; if [[ "$SERVE_STARTED" != true ]]; then if [[ -n "$POLICY_FILE" ]]; then rm -f -- "$POLICY_FILE"; fi; if [[ -n "$MCP_CONFIG_FILE" ]]; then rm -f -- "$MCP_CONFIG_FILE"; fi; if [[ -n "${BWRAP_GITCONFIG:-}" ]]; then rm -f -- "$BWRAP_GITCONFIG"; fi; if [[ -n "$SERVE_STATE_DIR" ]]; then rmdir -- "$SERVE_STATE_DIR" 2>/dev/null || true; fi; fi' EXIT
 
-  progress_start "Preparing sandbox"
+  # Resolve the tool name, runtime, and browser toggle before planning the
+  # progress steps. These are cheap config lookups; configure_tool (which may
+  # probe the host CLI for a version) stays under step 1. resolve_tool must run
+  # in the current shell so a bundled @version lands in CLI_TOOL_VERSION.
+  resolve_tool "$CLI_TOOL" >/dev/null || return 2
+  SELECTED_TOOL="$CLI_RESOLVED_TOOL"
+  RUNTIME="$(resolve_runtime "$CLI_RUNTIME")"
+  case "$RUNTIME" in
+    docker|bwrap) ;;
+    *) launcher_error "unsupported runtime '$RUNTIME'; supported runtimes: docker, bwrap"; return 2 ;;
+  esac
+  # Browser integration. Resolved here so the progress plan knows whether the
+  # reachability probe is part of this launch.
+  SANDBOX_BROWSER_ENABLED="$(resolve SANDBOX_BROWSER_ENABLED .browser.enabled false)"
+  SANDBOX_BROWSER_MCP_URL="$(resolve SANDBOX_BROWSER_MCP_URL .browser.mcp_url "http://localhost:8931/mcp")"
+
+  PROGRESS_STEP=0
+  PROGRESS_TOTAL="$(progress_total_steps "$RUNTIME" "$SANDBOX_BROWSER_ENABLED" "$SANDBOX_PROGRESS")"
+  progress_next "Checking tool and version"
 
   # User identity mirrored into the container.
   # Precedence: env var > workspace config > user config > default.
@@ -452,17 +517,7 @@ launcher_init() {
   export SANDBOX_USERNAME="$(resolve SANDBOX_USERNAME .sandbox.username "$(id -un)")"
   export SANDBOX_HOME="$(resolve SANDBOX_HOME .sandbox.home "/home/$SANDBOX_USERNAME")"
 
-  # resolve_tool runs in the current shell (not a subshell) so the bundled @version
-  # it parses lands in CLI_TOOL_VERSION; the bare tool name (its stdout) is discarded.
-  resolve_tool "$CLI_TOOL" >/dev/null || return 2
-  SELECTED_TOOL="$CLI_RESOLVED_TOOL"
   configure_tool "$SELECTED_TOOL"
-  # Runtime backend selection. CLI --runtime > env > config > default (docker).
-  RUNTIME="$(resolve_runtime "$CLI_RUNTIME")"
-  case "$RUNTIME" in
-    docker|bwrap) ;;
-    *) launcher_error "unsupported runtime '$RUNTIME'; supported runtimes: docker, bwrap"; return 2 ;;
-  esac
   READ_HOME="$(resolve_read_home "$CLI_READ_HOME")"
   if [[ "$RUNTIME" == docker && "$CLI_READ_HOME" == true ]]; then
     warn_msg "--read-home has no effect with --runtime docker (it is ignored)."
@@ -472,6 +527,7 @@ launcher_init() {
   configure_proxy_env
   configure_host_settings
 
+  progress_next "Preparing host mounts"
   # Extra passthrough mounts: arbitrary host paths mounted into the sandbox on top
   # of the well-known tool-config dirs (e.g. CC Switch's own settings directory),
   # plus auto-detected mounts (git worktree / submodule common git dir, config
@@ -509,6 +565,8 @@ launcher_init() {
 # GENERATED_DIR (empty => mktemp, set => that dir) replaces the old serve
 # branching; SERVE_REUSE skips regenerating the policy when reusing a server.
 launcher_prepare_run() {
+progress_next "Preparing git protection"
+
 # Git config inheritance: bind-mount host ~/.gitconfig and ~/.config/git/
 # read-only when they exist AND host_config_passthrough is true, so the selected agent
 # uses the host user's git identity. Conditional mounting avoids Docker
@@ -592,12 +650,13 @@ fi
 # the agent the URL via PLAYWRIGHT_MCP_URL and, for Claude, registers the server
 # through a generated read-only --mcp-config file.
 # Launcher-side only: not exported, not interpolated by the compose file.
-SANDBOX_BROWSER_ENABLED="$(resolve SANDBOX_BROWSER_ENABLED .browser.enabled false)"
-SANDBOX_BROWSER_MCP_URL="$(resolve SANDBOX_BROWSER_MCP_URL .browser.mcp_url "http://localhost:8931/mcp")"
+# SANDBOX_BROWSER_ENABLED / SANDBOX_BROWSER_MCP_URL were resolved in
+# launcher_init so the progress plan could count the probe.
 
 BROWSER_ENV_ARGS=()
 BROWSER_VOLUME_ARGS=()
 if [[ "$SANDBOX_BROWSER_ENABLED" == "true" ]]; then
+    progress_next "Checking browser service"
     BROWSER_ENV_ARGS+=(-e PLAYWRIGHT_MCP_URL="$SANDBOX_BROWSER_MCP_URL")
     if [[ -n "$GENERATED_DIR" ]]; then
         MCP_CONFIG_FILE="$(mktemp "$GENERATED_DIR/mcp.XXXXXX")"
@@ -637,10 +696,9 @@ fi
 # again in the interactive run exactly as it would have before. Skipped when
 # progress is disabled (SANDBOX_PROGRESS=false restores the legacy behavior).
 if [[ "$RUNTIME" == docker && "$SANDBOX_PROGRESS" == "true" ]]; then
-  progress_stop
-  echo "$PROG: Fetching tool package $TOOL_PACKAGE (first launch may download it)..." >&2
-  warm_rc=0
-  docker_compose_run \
+  progress_next "Preparing $(tool_display_name "$SELECTED_TOOL") (first launch may download it)"
+  local warm_output warm_rc=0
+  warm_output="$(docker_compose_run \
     --rm \
     -T \
     -e HOME="${SANDBOX_HOME}" \
@@ -649,16 +707,23 @@ if [[ "$RUNTIME" == docker && "$SANDBOX_PROGRESS" == "true" ]]; then
     "${HOST_SETTINGS_ENV_ARGS[@]}" \
     "${HOST_SETTINGS_VOLUME_ARGS[@]}" \
     ai-agent \
-    npx --yes "$TOOL_PACKAGE" --version >/dev/null || warm_rc=$?
+    npx --yes "$TOOL_PACKAGE" --version 2>&1)" || warm_rc=$?
   # An interrupted warm-up (SIGINT, docker reports 130) must abort the launch
   # instead of falling through to the interactive session.
   if (( warm_rc == 130 )); then
+    progress_stop
     return 130
   fi
+  progress_stop
   if (( warm_rc != 0 )); then
-    echo "$PROG: Tool package warm-up failed (exit $warm_rc); the interactive launch will retry." >&2
+    warn_msg "could not prepare $(tool_display_name "$SELECTED_TOOL") ($TOOL_PACKAGE) in advance (exit $warm_rc); the interactive launch will retry."
+    [[ -n "$warm_output" ]] && printf '%s\n' "$warm_output" >&2
   fi
-  echo "$PROG: launching $SELECTED_TOOL..." >&2
+  if [[ -z "$GENERATED_DIR" ]]; then
+    info_block "Launching $(tool_display_name "$SELECTED_TOOL")" \
+      "Sandbox:   Docker" \
+      "Workspace: $WORKSPACE_DIR" >&2
+  fi
 fi
   return 0
 }

@@ -9,7 +9,7 @@ bwrap_resolve_host_tool() {  # TOOL
   local tool="$1" path
   path="$(command -v "$tool" 2>/dev/null)" || true
   if [[ -z "$path" ]]; then
-    echo "$PROG: '$tool' is not installed on the host; --runtime bwrap runs the host CLI. Install it or use --runtime docker." >&2
+    echo "$PROG: error: '$tool' is not installed on the host; --runtime bwrap runs the host CLI. Install it or use --runtime docker." >&2
     return 1
   fi
   printf '%s' "$path"
@@ -102,13 +102,13 @@ run_bwrap_agent() {
 # (e.g. unprivileged user namespaces blocked by AppArmor) is detected.
 bwrap_available() {
   if ! command -v bwrap >/dev/null 2>&1; then
-    echo "$PROG: bwrap not found on PATH; install the 'bubblewrap' package or use --runtime docker" >&2
+    echo "$PROG: error: bwrap not found on PATH; install the 'bubblewrap' package or use --runtime docker" >&2
     return 1
   fi
   if ! bwrap --ro-bind / / --proc /proc --dev /dev --unshare-all --share-net -- /bin/true >/dev/null 2>&1; then
-    echo "$PROG: bwrap cannot create a sandbox on this host (unprivileged user namespaces are unavailable)." >&2
-    echo "$PROG: on Ubuntu 24.04+ load the AppArmor profile (e.g. /etc/apparmor.d/bwrap-userns-restrict) or set" >&2
-    echo "$PROG:   kernel.apparmor_restrict_unprivileged_userns=0, or use --runtime docker." >&2
+    echo "$PROG: error: bwrap cannot create a sandbox on this host (unprivileged user namespaces are unavailable)." >&2
+    echo "  on Ubuntu 24.04+ load the AppArmor profile (e.g. /etc/apparmor.d/bwrap-userns-restrict) or set" >&2
+    echo "  kernel.apparmor_restrict_unprivileged_userns=0, or use --runtime docker." >&2
     return 1
   fi
   return 0

@@ -8,7 +8,7 @@ else
   SANDBOX_COMPOSE_DIR="$(cd "$_script_dir/../share/ai-sandbox" && pwd)"
 fi
 if [[ ! -f "$SANDBOX_COMPOSE_DIR/lib/common.sh" ]]; then
-  echo "$PROG: cannot find the shared library under $SANDBOX_COMPOSE_DIR/lib; set AI_SANDBOX_DIR to a full install/data directory (docker-compose.yml + lib/)" >&2
+  echo "$PROG: error: cannot find the shared library under $SANDBOX_COMPOSE_DIR/lib; set AI_SANDBOX_DIR to a full install/data directory (docker-compose.yml + lib/)" >&2
   exit 2
 fi
 for _mod in common mounts docker bwrap; do
@@ -240,7 +240,9 @@ if [[ "$RUNTIME" == bwrap ]]; then
     opencode) [[ -n "${OPENCODE_VERSION:-}${CLI_TOOL_VERSION:-}" ]] && warn_msg "version pins are ignored under --runtime bwrap; the host $SELECTED_TOOL is used." ;;
   esac
   progress_stop
-  echo "ai-sandbox: launching $SELECTED_TOOL on the host (bwrap)..." >&2
+  info_block "Launching $(tool_display_name "$SELECTED_TOOL")" \
+    "Sandbox:   bwrap (host binary, private home layer, no Docker image)" \
+    "Workspace: $WORKSPACE_DIR" >&2
 fi
 case "$RUNTIME" in
   docker) run_docker_agent ;;

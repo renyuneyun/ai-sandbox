@@ -29,6 +29,9 @@ fi
 if [[ "$1" == exec && "${DOCKER_HEALTH_FAIL:-0}" == 1 ]]; then
   exit 1
 fi
+if [[ " $* " == *" run "* ]]; then
+  echo "COMPOSE_NOISE_MARKER" >&2
+fi
 if [[ " $* " == *" run -d "* && "${DOCKER_START_FAIL:-0}" == 1 ]]; then
   exit 1
 fi
@@ -164,8 +167,8 @@ cleanup_bwrap
 if run_bwrap serve start --runtime bwrap --tool opencode@1.18.31 "$TMP/project"; then
   ok=1
   grep -q 'version pins are ignored' "$TMP/err" || ok=0
-  grep -q "connect a client with 'oc-sandbox serve attach'" "$TMP/out" || ok=0
-  grep -q 'password from OPENCODE_SERVER_PASSWORD' "$TMP/out" && ok=0
+  grep -qF '  Attach:   oc-sandbox serve attach' "$TMP/out" || ok=0
+  grep -qF '  Login:    opencode / $OPENCODE_SERVER_PASSWORD' "$TMP/out" || ok=0
   if [[ "$ok" == 1 ]]; then echo 'PASS: bwrap serve warns on a version pin and follows the host version'
   else echo "FAIL: pin warning/connect message: err=[$(cat "$TMP/err")] out=[$(cat "$TMP/out")]"; fail=1; fi
 else
@@ -207,6 +210,11 @@ if run_launcher serve start --tool opencode --hostname 10.44.55.66 --port 4096 "
   if grep -q 'test password' "$TMP/calls"; then
     echo 'FAIL: password appeared in Docker arguments'; fail=1
   fi
+  if grep -q 'COMPOSE_NOISE_MARKER' "$TMP/err"; then
+    echo 'FAIL: Compose success output leaked to the terminal'; fail=1
+  else
+    echo 'PASS: serve start suppresses Compose success output'
+  fi
 else
   echo "FAIL: start rejected: $(cat "$TMP/err")"; fail=1
 fi
@@ -227,6 +235,11 @@ if run_launcher serve start "$TMP/project"; then
     echo 'PASS: default bind accepts host, LAN, and ZeroTier interfaces'
   else
     echo 'FAIL: default bind address or port'; fail=1
+  fi
+  if grep -qF '  URL:      http://127.0.0.1:4096 (all interfaces)' "$TMP/out"; then
+    echo 'PASS: all-interface server prints the loopback URL with an access note'
+  else
+    echo "FAIL: all-interface ready URL: $(cat "$TMP/out")"; fail=1
   fi
 else
   echo 'FAIL: default server start rejected'; fail=1
@@ -250,6 +263,17 @@ if run_launcher serve start --hostname lo "$TMP/project"; then
     echo 'PASS: lo shorthand binds loopback only'
   else
     echo 'FAIL: lo shorthand'; fail=1
+  fi
+  ok=1
+  grep -qF 'oc-sandbox: OpenCode server ready' "$TMP/out" || ok=0
+  grep -qF '  URL:      http://127.0.0.1:4096 (loopback only)' "$TMP/out" || ok=0
+  grep -qF '  Login:    opencode / $OPENCODE_SERVER_PASSWORD' "$TMP/out" || ok=0
+  grep -qF "  Attach:   oc-sandbox serve attach $TMP/project" "$TMP/out" || ok=0
+  grep -qF "  Stop:     oc-sandbox serve stop $TMP/project" "$TMP/out" || ok=0
+  if [[ "$ok" == 1 ]]; then
+    echo 'PASS: serve start prints a compact ready block'
+  else
+    echo "FAIL: serve ready block: $(cat "$TMP/out")"; fail=1
   fi
 else
   echo 'FAIL: lo shorthand rejected'; fail=1
@@ -329,11 +353,15 @@ fi
 TEST_SERVER_PASSWORD=''
 TEST_OPENCODE_PASSWORD='v2secret'
 if run_launcher serve start --tool opencode@2.0.0 --hostname 10.44.55.66 "$TMP/project"; then
-  if tr '\0' ' ' < "$TMP/calls" | grep -q -- '-e OPENCODE_PASSWORD' && \
-     ! tr '\0' ' ' < "$TMP/calls" | grep -q -- '-e OPENCODE_SERVER_PASSWORD'; then
+  ok=1
+  tr '\0' ' ' < "$TMP/calls" | grep -q -- '-e OPENCODE_PASSWORD' || ok=0
+  tr '\0' ' ' < "$TMP/calls" | grep -q -- '-e OPENCODE_SERVER_PASSWORD' && ok=0
+  grep -qF '  Login:    opencode / $OPENCODE_PASSWORD' "$TMP/out" || ok=0
+  grep -qF '  Pair:     opencode pair --server http://10.44.55.66:4096' "$TMP/out" || ok=0
+  if [[ "$ok" == 1 ]]; then
     echo 'PASS: v2 accepts OPENCODE_PASSWORD by name'
   else
-    echo 'FAIL: v2 OPENCODE_PASSWORD forwarding'; fail=1
+    echo "FAIL: v2 OPENCODE_PASSWORD forwarding/ready block: $(cat "$TMP/out")"; fail=1
   fi
 else
   echo "FAIL: v2 OPENCODE_PASSWORD start rejected: $(cat "$TMP/err")"; fail=1
@@ -381,11 +409,14 @@ else
 fi
 
 if run_launcher serve stop --tool opencode "$TMP/project"; then
-  if tr '\0' ' ' < "$TMP/calls" | grep -q 'stop ai-sandbox-serve-1234-' && \
-     tr '\0' ' ' < "$TMP/calls" | grep -q 'rm ai-sandbox-serve-1234-'; then
+  ok=1
+  tr '\0' ' ' < "$TMP/calls" | grep -q 'stop ai-sandbox-serve-1234-' || ok=0
+  tr '\0' ' ' < "$TMP/calls" | grep -q 'rm ai-sandbox-serve-1234-' || ok=0
+  grep -qF "oc-sandbox: OpenCode server stopped ($TMP/project)" "$TMP/out" || ok=0
+  if [[ "$ok" == 1 ]]; then
     echo 'PASS: stop removes the detached container'
   else
-    echo 'FAIL: stop container removal'; fail=1
+    echo "FAIL: stop container removal/output: $(cat "$TMP/out")"; fail=1
   fi
 else
   echo 'FAIL: stop rejected'; fail=1
@@ -451,6 +482,11 @@ else
     echo 'PASS: failed start cleans generated policy files'
   else
     echo 'FAIL: failed start left policy files'; fail=1
+  fi
+  if grep -q 'COMPOSE_NOISE_MARKER' "$TMP/err"; then
+    echo 'PASS: failed start shows captured Docker output'
+  else
+    echo "FAIL: failed start hid Docker output: $(cat "$TMP/err")"; fail=1
   fi
 fi
 

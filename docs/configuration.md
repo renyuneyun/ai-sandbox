@@ -421,7 +421,11 @@ The endpoint is bound to `127.0.0.1` on the host. Because the container uses hos
 
 ## Startup progress
 
-The launcher shows a self-erasing progress line (a spinner with elapsed time on a terminal, a static `<command>: ...` line — `ai-sandbox` or `oc-sandbox` — otherwise) during preparation: config resolution, host version detection, and mount detection. It then names the selected tool package and shows Docker and npm fetch diagnostics during the non-interactive warm-up run. The warm-up fetches the package into the npm cache inside the persistent `ai-agent-home` volume before the interactive session starts. If warm-up fails, the launcher reports the failure and the interactive run retries.
+The launcher shows a self-erasing progress line (a spinner with elapsed time on a terminal, a static `<command>: ...` line — `ai-sandbox` or `oc-sandbox` — otherwise). Every phase carries a counter such as `[2/4]`; the total counts only the phases that apply to this launch, so bwrap (no warm-up) and a disabled browser probe produce a smaller number.
+
+The phases advance as the work happens: checking the tool and version, preparing host mounts, preparing git protection, checking the browser service when `browser.enabled` is true, and preparing the tool package (Docker only). Each phase shows its own elapsed time, so a slow mount scan or package download is distinguishable from a stalled launcher.
+
+The warm-up fetches the package into the npm cache inside the persistent `ai-agent-home` volume before the interactive session starts. Its short elapsed-time step line keeps a slow first download visibly progressing; Docker and npm diagnostics are captured and printed only if the warm-up fails. On failure the launcher prints a warning with the exit code and the interactive run retries as before.
 
 The warm-up container runs on **every** enabled launch — with a cached package it is quick, but it still costs one extra short-lived container start (roughly a second); the actual package download only happens on first launch or when the pinned version changes.
 

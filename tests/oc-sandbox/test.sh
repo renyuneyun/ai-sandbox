@@ -145,8 +145,8 @@ chmod +x "$GRID/bin/docker"
 lout="$( cd "$GRID" && PATH="$GRID/bin:$PATH" XDG_STATE_HOME="$GRID/empty" \
   HOME="$GRID/home" XDG_CONFIG_HOME="$GRID/home/.config" \
   SANDBOX_UID=1234 SANDBOX_PROGRESS=false bash "$LAUNCHER" list 2>&1 )" && dcode=0 || dcode=$?
-[[ $dcode -eq 0 && "$lout" == *"no servers"* ]] \
-  && ok "list: empty prints no servers and exits 0" || bad "list: empty (code=$dcode out=$lout)"
+[[ $dcode -eq 0 && "$lout" == *"no servers or OpenChamber UIs"* ]] \
+  && ok "list: empty prints no servers or UIs and exits 0" || bad "list: empty (code=$dcode out=$lout)"
 rm -rf "$GRID"
 
 # --- bash completions ---

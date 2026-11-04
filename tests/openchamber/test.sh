@@ -176,6 +176,16 @@ if run_launcher openchamber start --tool opencode@2.0.0 --hostname 10.44.55.66 -
   else
     echo "FAIL: UI URL not printed: $(cat "$TMP/out")"; fail=1
   fi
+  ok=1
+  grep -qF 'oc-sandbox: OpenChamber ready' "$TMP/out" || ok=0
+  grep -qF '  UI:      http://127.0.0.1:3000 (all interfaces)' "$TMP/out" || ok=0
+  grep -qF '  Server:  http://10.44.55.66:4096' "$TMP/out" || ok=0
+  grep -qF "  Stop:    oc-sandbox openchamber stop $TMP/project" "$TMP/out" || ok=0
+  if [[ "$ok" == 1 ]]; then
+    echo 'PASS: start prints one compact ready block for UI and server'
+  else
+    echo "FAIL: OpenChamber ready block: $(cat "$TMP/out")"; fail=1
+  fi
   if [[ "$(state_port)" == "3000" ]]; then
     echo 'PASS: resolved UI port is recorded for stop'
   else
@@ -359,6 +369,14 @@ if run_launcher openchamber stop --tool opencode@2.0.0 "$TMP/project"; then
   else
     echo "FAIL: stop server removal: $(dcalls)"; fail=1
   fi
+  ok=1
+  grep -qF 'oc-sandbox: OpenChamber UI stopped (port 3000)' "$TMP/out" || ok=0
+  grep -qF "oc-sandbox: OpenCode server stopped ($TMP/project)" "$TMP/out" || ok=0
+  if [[ "$ok" == 1 ]]; then
+    echo 'PASS: stop prints one short line per stopped component'
+  else
+    echo "FAIL: stop output: $(cat "$TMP/out")"; fail=1
+  fi
 else
   echo "FAIL: openchamber stop rejected: $(cat "$TMP/err")"; fail=1
 fi
@@ -400,7 +418,7 @@ sleep 0.3
   echo "pgid=$(cat "$TMP/oc.pgid")"; echo "pw_var=OPENCODE_PASSWORD"
 } > "$sf"
 if run_bwrap openchamber start --runtime bwrap --tool opencode "$TMP/project"; then
-  if grep -q 'OpenChamber UI started' "$TMP/out"; then
+  if grep -q 'OpenChamber ready' "$TMP/out"; then
     echo 'PASS: openchamber start under bwrap reuses the running server'
   else echo "FAIL: openchamber reuse output: $(cat "$TMP/out") $(cat "$TMP/err")"; fail=1; fi
 else
