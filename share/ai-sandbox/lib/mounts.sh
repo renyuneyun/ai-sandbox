@@ -3,13 +3,16 @@
 # git-worktree and symlink mounts). Sourced by both entry scripts.
 
 
-# Parse one extra-mount spec (HOST[:CONTAINER[:FLAGS]]) and append the matching
+# Parse one extra-mount spec (HOST[:SANDBOX_PATH[:MODE]]) and append the matching
 # "-v ARG" pair to EXTRA_MOUNT_VOLUME_ARGS. Shared by configure_extra_mounts
 # (config/env) and configure_cli_mounts (--mount), so a CLI flag and a config
 # entry accept identical syntax:
-#   - CONTAINER defaults to the expanded HOST path (handy when the sandbox home
-#     mirrors the host home, e.g. CC Switch's own directory).
-#   - FLAGS defaults to "ro" (read-only safety default); use ":rw" to opt in.
+#   - SANDBOX_PATH defaults to the expanded HOST path (handy when the sandbox
+#     home mirrors the host home, e.g. CC Switch's own directory).
+#   - MODE defaults to "ro" (read-only safety default); use ":rw" to opt in.
+#     MODE is comma-separated like Docker volume options; a "symlinks=N"
+#     pseudo-flag sets that mount's symlink scan depth (0 = off) and is removed
+#     before the -v argument is built.
 #   - A leading "~" / "~/" in either path expands to the host $HOME.
 # A spec whose path is empty after expansion is skipped with a warning.
 _add_extra_mount_spec() {  # SPEC
@@ -24,9 +27,10 @@ _add_extra_mount_spec() {  # SPEC
     host="${spec%%:*}"
     rest="${spec#*:}"
     if [[ "$rest" != *:* ]]; then
-      # Single token after host: "ro"/"rw" is a flag (container == host);
+      # Single token after host: "ro"/"rw" (optionally with more comma-
+      # separated flags, e.g. "rw,symlinks=2") is a flag (container == host);
       # anything else is an explicit container path.
-      if [[ "$rest" == "ro" || "$rest" == "rw" ]]; then
+      if [[ "$rest" == "ro" || "$rest" == "rw" || "$rest" == ro,* || "$rest" == rw,* ]]; then
         cont="$host"; flags="$rest"
       else
         cont="$rest"; flags="ro"
@@ -44,31 +48,65 @@ _add_extra_mount_spec() {  # SPEC
   fi
 
   flags="$(echo "$flags" | tr -d '[:space:]')"
+  local depth="" part
+  local kept=()
+  if [[ -n "$flags" ]]; then
+    IFS=',' read -ra parts <<< "$flags"
+    for part in "${parts[@]}"; do
+      case "$part" in
+        symlinks=*) depth="${part#symlinks=}" ;;
+        '') ;;
+        *) kept+=("$part") ;;
+      esac
+    done
+    flags="$(IFS=,; echo "${kept[*]}")"
+  fi
+  if [[ -n "$depth" ]]; then
+    case "$depth" in
+      true)  depth="" ;;
+      false|off) depth=0 ;;
+      *)
+        if [[ ! "$depth" =~ ^[0-9]+$ ]]; then
+          warn_msg "ignoring invalid symlinks depth '$depth' in spec '$spec'"
+          depth=""
+        fi
+        ;;
+    esac
+  fi
+
   local vol_arg="$host:$cont"
   [[ -n "$flags" ]] && vol_arg="$vol_arg:$flags"
   EXTRA_MOUNT_VOLUME_ARGS+=(-v "$vol_arg")
-  [[ -d "$host" ]] && _record_extra_mount_host "$host"
+  [[ -d "$host" ]] && _record_extra_mount_host "$host" "$depth"
   return 0
 }
 
-# Record one extra-mount host dir (dedup) for the symlink scan below. Only the
-# host side matters: a symlink inside the extra mount points at its host path,
-# so the target must be mounted at that same path.
-_record_extra_mount_host() {  # HOST
-  local h
+# Record one extra-mount host dir (dedup) and its optional per-mount symlink
+# depth for the scan below. Only the host side matters: a symlink inside the
+# extra mount points at its host path, so the target must be mounted at that
+# same path. A later duplicate updates the depth (last entry wins, matching
+# mount precedence).
+_record_extra_mount_host() {  # HOST [DEPTH]
+  local h i=0
   for h in "${EXTRA_MOUNT_HOSTS[@]:-}"; do
-    [[ "$h" == "$1" ]] && return 0
+    if [[ -n "$h" && "$h" == "$1" ]]; then
+      EXTRA_MOUNT_DEPTHS[i]="${2:-}"
+      return 0
+    fi
+    i=$((i+1))
   done
   EXTRA_MOUNT_HOSTS+=("$1")
+  EXTRA_MOUNT_DEPTHS+=("${2:-}")
   return 0
 }
 
 # Build Docker volume arguments for user-defined extra passthrough mounts.
-# Each line of $SANDBOX_EXTRA_MOUNTS is a spec: HOST[:CONTAINER[:FLAGS]]
+# Each line of $SANDBOX_EXTRA_MOUNTS is a spec: HOST[:SANDBOX_PATH[:MODE]]
 # (parsed by _add_extra_mount_spec).
 configure_extra_mounts() {
   EXTRA_MOUNT_VOLUME_ARGS=()
   EXTRA_MOUNT_HOSTS=()
+  EXTRA_MOUNT_DEPTHS=()
   [[ "$SANDBOX_EXTRA_MOUNTS_ENABLED" == "true" ]] || return 0
 
   local spec
@@ -242,11 +280,17 @@ detect_workspace_symlink_mounts() {  # DEPTH
 # Extra mounts (`mounts.extra` / --mount) get the same treatment: a link inside
 # an extra host dir can point at a path that is not itself mounted (e.g. a
 # project symlink under a broadly mounted parent dir), so scan each recorded
-# host dir to the same depth and mount outside targets read-only.
-detect_extra_symlink_mounts() {  # DEPTH
-  local root
-  for root in "${EXTRA_MOUNT_HOSTS[@]:-}"; do
-    [[ -n "$root" ]] && _mount_symlink_targets "$root" "$1"
+# host dir and mount outside targets read-only. Each root uses its own
+# `symlinks:` depth when set; otherwise it inherits FALLBACK_DEPTH.
+detect_extra_symlink_mounts() {  # FALLBACK_DEPTH
+  local fallback="${1:-0}" h d i=0
+  for h in "${EXTRA_MOUNT_HOSTS[@]:-}"; do
+    if [[ -n "$h" ]]; then
+      d="${EXTRA_MOUNT_DEPTHS[i]:-}"
+      [[ -n "$d" ]] || d="$fallback"
+      _mount_symlink_targets "$h" "$d"
+    fi
+    i=$((i+1))
   done
   return 0
 }
@@ -280,8 +324,11 @@ _init_symlink_roots() {
 
 # Resolve the polymorphic mounts.auto.symlinks knob into two normalized globals:
 #   SYMLINKS_CONFIG_ENABLED   (true|false) — config-dir / skills symlink detection
-#   SYMLINKS_WORKSPACE_DEPTH  (integer)    — find -maxdepth for workspace and
-#                                            mounts.extra symlinks; 0 = off
+#   SYMLINKS_WORKSPACE_DEPTH  (integer)    — default find -maxdepth for the
+#                                            workspace scan and for extra mounts
+#                                            without their own `symlinks:` depth;
+#                                            0 = off for those (an extra entry can
+#                                            still set its own depth)
 # The YAML node may be a bool (shorthand for both knobs), an int (workspace depth,
 # config stays on), or a {config, workspace} map. Env overrides, most-specific-wins:
 #   SANDBOX_AUTO_SYMLINKS          bool|int shorthand (keeps the old bool's meaning)
@@ -379,8 +426,10 @@ configure_auto_mounts() {
   fi
   if [[ "${SYMLINKS_WORKSPACE_DEPTH:-0}" != "0" ]]; then
     detect_workspace_symlink_mounts "$SYMLINKS_WORKSPACE_DEPTH"
-    detect_extra_symlink_mounts "$SYMLINKS_WORKSPACE_DEPTH"
   fi
+  # Extra mounts are scanned even when the global workspace depth is 0, because
+  # an entry may set its own `symlinks:` depth.
+  detect_extra_symlink_mounts "${SYMLINKS_WORKSPACE_DEPTH:-0}"
   if ((${#manual_args[@]})); then
     EXTRA_MOUNT_VOLUME_ARGS+=("${manual_args[@]}")
   fi

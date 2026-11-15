@@ -44,11 +44,13 @@ OPTIONS:
   --read-home                      bwrap only: make the whole real home
                                    readable (writes still go to a per-workspace
                                    layer). Default: off.
-  --mount <HOST[:CONTAINER[:FLAGS]]>
+  --mount <HOST[:SANDBOX_PATH[:MODE]]>
                                    Extra host path to make available in the
-                                   sandbox (repeatable). FLAGS defaults to ro;
-                                   use :rw to allow writes. Same grammar as
-                                   mounts.extra in the config.
+                                   sandbox (repeatable). MODE defaults to ro;
+                                   use :rw to allow writes. A ",symlinks=N"
+                                   suffix sets that mount's symlink scan depth
+                                   (0 = off). Same grammar as mounts.extra in
+                                   the config.
   -h, --help                       Show this help and exit.
   -V, --version                    Show the version and exit.
 
@@ -143,7 +145,7 @@ parse_launcher_args() {
         shift
         ;;
       --mount)
-        (($# >= 2)) || { launcher_error "--mount requires HOST[:CONTAINER[:FLAGS]]"; return; }
+        (($# >= 2)) || { launcher_error "--mount requires HOST[:SANDBOX_PATH[:MODE]]"; return; }
         CLI_MOUNTS+=("$2")
         shift 2
         ;;

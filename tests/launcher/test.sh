@@ -801,6 +801,29 @@ configure_extra_mounts
 assert_eq "extra: host dir recorded once for symlink scan" "1" "${#EXTRA_MOUNT_HOSTS[@]}"
 assert_eq "extra: recorded host dir" "$EXTRA_HOSTS_DIR" "${EXTRA_MOUNT_HOSTS[0]}"
 
+# A "symlinks=N" pseudo-flag sets that mount's scan depth and is stripped from
+# the Docker -v flags.
+EXTRA_DEPTH_DIR="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$EXTRA_DEPTH_DIR")
+reset_extra_mounts
+SANDBOX_EXTRA_MOUNTS="$EXTRA_DEPTH_DIR:rw,symlinks=2"
+configure_extra_mounts
+assert_eq "extra: symlinks pseudo-flag stripped from -v" "$EXTRA_DEPTH_DIR:$EXTRA_DEPTH_DIR:rw" "${EXTRA_MOUNT_VOLUME_ARGS[1]}"
+assert_eq "extra: per-host symlink depth recorded" "2" "${EXTRA_MOUNT_DEPTHS[0]}"
+
+# Duplicate host dirs are recorded once and the last depth wins.
+reset_extra_mounts
+SANDBOX_EXTRA_MOUNTS="$EXTRA_DEPTH_DIR:rw,symlinks=2"$'\n'"$EXTRA_DEPTH_DIR:ro,symlinks=0"
+configure_extra_mounts
+assert_eq "extra: duplicate host recorded once" "1" "${#EXTRA_MOUNT_HOSTS[@]}"
+assert_eq "extra: duplicate host keeps last depth" "0" "${EXTRA_MOUNT_DEPTHS[0]}"
+
+# An invalid depth warns and falls back to the inherited global depth.
+reset_extra_mounts
+SANDBOX_EXTRA_MOUNTS="$EXTRA_DEPTH_DIR:rw,symlinks=deep"
+configure_extra_mounts 2>/dev/null
+assert_eq "extra: invalid symlinks depth ignored" "" "${EXTRA_MOUNT_DEPTHS[0]:-}"
+
 # --- CLI --mount (configure_cli_mounts) tests ---
 # CLI entries reuse the exact mounts.extra grammar and ro/rw default.
 HOME="/host/alice"
@@ -879,6 +902,7 @@ reset_auto_mounts() {
     AUTO_MOUNTED_CONTS=()
     AUTO_SYMLINK_ROOTS=()
     EXTRA_MOUNT_HOSTS=()
+    EXTRA_MOUNT_DEPTHS=()
     EXTRA_MOUNT_VOLUME_ARGS=()
 }
 
@@ -1060,6 +1084,33 @@ AUTO_X_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
   ok "auto extra: target inside another extra root skipped" ||
   bad "auto extra: target inside another extra root skipped ($AUTO_X_JOINED)"
 assert_eq "auto extra: two extra mounts + two detected links" "8" "${#EXTRA_MOUNT_VOLUME_ARGS[@]}"
+unset SANDBOX_AUTO_SYMLINKS_DEPTH SANDBOX_EXTRA_MOUNTS
+
+# Each extra mount can override the shared scan depth; 0 disables that root.
+AUTO_PD_DIR="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$AUTO_PD_DIR")
+mkdir -p "$AUTO_PD_DIR/a/sub" "$AUTO_PD_DIR/b/sub" "$AUTO_PD_DIR/c" \
+         "$AUTO_PD_DIR/targets/out-a" "$AUTO_PD_DIR/targets/out-b" \
+         "$AUTO_PD_DIR/targets/out-c" "$AUTO_PD_DIR/ws"
+WORKSPACE_DIR="$AUTO_PD_DIR/ws"
+ln -s "$AUTO_PD_DIR/targets/out-a" "$AUTO_PD_DIR/a/sub/link-a"   # depth 2
+ln -s "$AUTO_PD_DIR/targets/out-b" "$AUTO_PD_DIR/b/sub/link-b"   # depth 2
+ln -s "$AUTO_PD_DIR/targets/out-c" "$AUTO_PD_DIR/c/link-c"       # depth 1
+reset_auto_mounts
+SANDBOX_EXTRA_MOUNTS="$AUTO_PD_DIR/a:rw,symlinks=2"$'\n'"$AUTO_PD_DIR/b:rw"$'\n'"$AUTO_PD_DIR/c:rw,symlinks=0"
+configure_extra_mounts
+SANDBOX_AUTO_SYMLINKS_DEPTH=1
+configure_auto_mounts
+AUTO_PD_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$AUTO_PD_JOINED" == *"<-v><$AUTO_PD_DIR/targets/out-a:$AUTO_PD_DIR/targets/out-a:ro>"* ]] &&
+  ok "auto extra depth: per-mount depth overrides the global depth" ||
+  bad "auto extra depth: per-mount depth overrides the global depth ($AUTO_PD_JOINED)"
+[[ "$AUTO_PD_JOINED" != *"out-b"* ]] &&
+  ok "auto extra depth: omitted depth inherits the global depth" ||
+  bad "auto extra depth: omitted depth inherits the global depth ($AUTO_PD_JOINED)"
+[[ "$AUTO_PD_JOINED" != *"out-c"* ]] &&
+  ok "auto extra depth: explicit 0 disables that root" ||
+  bad "auto extra depth: explicit 0 disables that root ($AUTO_PD_JOINED)"
 unset SANDBOX_AUTO_SYMLINKS_DEPTH SANDBOX_EXTRA_MOUNTS
 
 # Explicit mounts are replayed after auto-detected ones, so they win on overlap

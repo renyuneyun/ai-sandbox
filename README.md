@@ -67,7 +67,7 @@ oc-sandbox list                              # list this user's servers
 oc-sandbox serve --help
 ```
 
-Run `ai-sandbox --help` and `oc-sandbox --help` for the full references. In short, `ai-sandbox` takes `--tool <claude|codex|opencode>` (with an optional `@version` pin), `--allow-local-git`, `--git-preset <strict|daily|relaxed>`, `--runtime <docker|bwrap>`, `--read-home`, `--mount <HOST[:CONTAINER[:FLAGS]]>`, one optional `WORKSPACE`, and everything after `--` (passed unchanged to the selected tool). `oc-sandbox` takes `serve start|stop|attach` / `openchamber start|stop` plus `--tool opencode`, `--hostname`, `--port`, `--headless`, `--ui-port`, `--ui-host`, `--keep-server`, and the same `--runtime`/`--mount`/git options. Both accept `-h/--help` and `-V/--version` (also after their subcommand/action, e.g. `oc-sandbox openchamber start --help`).
+Run `ai-sandbox --help` and `oc-sandbox --help` for the full references. In short, `ai-sandbox` takes `--tool <claude|codex|opencode>` (with an optional `@version` pin), `--allow-local-git`, `--git-preset <strict|daily|relaxed>`, `--runtime <docker|bwrap>`, `--read-home`, `--mount <HOST[:SANDBOX_PATH[:MODE]]>`, one optional `WORKSPACE`, and everything after `--` (passed unchanged to the selected tool). `oc-sandbox` takes `serve start|stop|attach` / `openchamber start|stop` plus `--tool opencode`, `--hostname`, `--port`, `--headless`, `--ui-port`, `--ui-host`, `--keep-server`, and the same `--runtime`/`--mount`/git options. Both accept `-h/--help` and `-V/--version` (also after their subcommand/action, e.g. `oc-sandbox openchamber start --help`).
 
 Claude is the default. Tool selection precedence is CLI `--tool` (or the invoked `asb-claude`/`asb-codex`/`asb-opencode` name) > `SANDBOX_TOOL` > workspace `tool` > user `tool` > Claude. Supported tools: `claude`, `codex`, `opencode`. Arguments after `--` are passed unchanged to the selected tool.
 
@@ -252,7 +252,7 @@ fpath+=(<prefix>/share/ai-sandbox/completions)
     - [x] **Proxy environment passthrough** - standard uppercase and lowercase proxy variables are forwarded by default, with a global or per-workspace opt-out
     - [x] **Automatic cleanup** - the container is removed on exit
     - [x] **Additional mountpoints** - Additional paths to mount into the container
-        - [x] Manual list (`mounts.extra`, or a repeatable `--mount SPEC` on the CLI; read-only by default, `:rw` to allow writes, e.g. CC Switch's own settings directory)
+        - [x] Manual list (`mounts.extra`, or a repeatable `--mount SPEC` on the CLI; read-only by default, `:rw` to allow writes, e.g. CC Switch's own settings directory; map entries set the destination, mode, and a per-mount symlink scan depth)
         - [x] Automatic-sensing for known cases: linked git worktree / submodule git-dir and its common git dir (objects/refs) (`mounts.auto.git_worktree`) and config-dir, workspace, or extra-mount symlinks that point outside their mounted roots (`mounts.auto.symlinks`)
         - [ ] General intelligent-sensing beyond those cases
     - [ ] **Safe passthrough** - safely passthrough files and folders between host and sandbox, such as package caches
@@ -273,7 +273,7 @@ fpath+=(<prefix>/share/ai-sandbox/completions)
     - [x] **Claude version** - pin Claude Code version via `claude.version`
     - [x] **Claude config passthrough** - toggle `~/.claude` mount via `claude.config_passthrough`
     - [x] **Cleanup** - toggle cleanup container via `sandbox.cleanup`
-    - [x] **Additional paths** - mount arbitrary host paths via `mounts.extra` (or a repeatable `--mount SPEC` flag) and auto-detect a linked worktree's git-dir + common git dir and out-of-tree config/workspace/extra-mount symlinks via `mounts.auto`
+    - [x] **Additional paths** - mount arbitrary host paths via `mounts.extra` (or a repeatable `--mount SPEC` flag) with per-mount destination, mode, and symlink scan depth, and auto-detect a linked worktree's git-dir + common git dir and out-of-tree config/workspace/extra-mount symlinks via `mounts.auto`
 - [x] **Alternative Claude config and env** - use dedicated Claude config paths, disable config passthrough, or authenticate with `ANTHROPIC_API_KEY`
 - [ ] **Network isolation** - container has its own network, isolated from the host
 - [x] **More tools** - first-class Claude Code, Codex CLI, and OpenCode profiles

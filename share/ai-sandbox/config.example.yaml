@@ -149,13 +149,24 @@ mounts:
   # see it - for example CC Switch's settings directory so a switched Claude
   # profile resolves its configs inside the sandbox.
   #
-  # Each entry is a spec: HOST[:CONTAINER[:FLAGS]]
-  #   - CONTAINER defaults to the (same) expanded HOST path, which lines up
+  # Each entry is a spec: HOST[:SANDBOX_PATH[:MODE]]
+  #   - SANDBOX_PATH defaults to the (same) expanded HOST path, which lines up
   #     when the sandbox home mirrors the host home (the default). Set it
   #     explicitly to mount somewhere else.
-  #   - FLAGS defaults to "ro" (read-only safety default); use ":rw" to allow
+  #   - MODE defaults to "ro" (read-only safety default); use ":rw" to allow
   #     writes from inside the sandbox.
   #   - A leading "~" / "~/" in either path expands to the host $HOME.
+  #
+  # An entry may instead be a map with the same knobs plus a per-mount symlink
+  # scan depth:
+  #   - path:       required host path
+  #   - sandbox_path: optional destination, default: path
+  #   - mode:       ro | rw, default: ro
+  #   - symlinks:   find -maxdepth for this host dir's symlink scan; default:
+  #                 inherit mounts.auto.symlinks.workspace (normally 3).
+  #                 `0` / false disables the scan for this mount; true inherits.
+  # Maps serialize to the spec form with a ",symlinks=N" suffix, so the same
+  # suffix works in SANDBOX_EXTRA_MOUNTS and --mount.
   #
   # Env override: SANDBOX_EXTRA_MOUNTS (newline-separated specs).
   # CLI equivalent: a repeatable --mount SPEC flag (same grammar).
@@ -166,6 +177,9 @@ mounts:
   #   - "~/.config/cc-switch"                                 # read-only, same path
   #   - "~/.cache/npm:/home/user/.cache/npm:rw"               # explicit dest + rw
   #   - "/shared/creds:/opt/creds:ro"
+  #   - path: "~/workspaces/ac/Misc"                          # map form
+  #     mode: rw
+  #     symlinks: 2                                           # per-mount depth
   #
   # Automatic mount detection (only triggers when the situation exists):
   #   git_worktree: when the workspace is a linked git worktree or submodule,
@@ -184,7 +198,8 @@ mounts:
   #                  lies OUTSIDE all mounted roots; targets inside a mounted
   #                  root resolve already and are skipped. The scan descends
   #                  find -maxdepth <depth> levels. Default: 3. `0` (or false)
-  #                  disables it; true = default depth.
+  #                  disables it; true = default depth. A mounts.extra map's
+  #                  own `symlinks:` overrides the depth for that host dir.
   #   The symlinks node is polymorphic — these all mean the same two knobs:
   #     symlinks: true | false        # both on (depth 3) | both off
   #     symlinks: N                   # config on + workspace depth N (0 = off)

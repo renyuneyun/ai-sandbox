@@ -644,6 +644,77 @@ else
     bad "resolve_list: mounts.extra empty when nothing set (got '$result')"
 fi
 
+# --- resolve_extra_mounts tests (mixed scalar/map mounts.extra) ---
+# Scalars keep the old spec grammar; maps add sandbox_path/mode/symlinks and
+# serialize to the same spec form with a "symlinks=N" pseudo-flag.
+
+cat > "$TMPDIR/extra-mixed.yaml" <<'YAML'
+mounts:
+  extra:
+    - "~/.config/cc-switch"
+    - path: "/tmp/x"
+      sandbox_path: "/opt/x"
+      mode: rw
+      symlinks: 2
+    - path: "/tmp/y"
+      symlinks: true
+    - path: "/tmp/z"
+      symlinks: false
+YAML
+
+unset SANDBOX_EXTRA_MOUNTS
+WORKSPACE_CONFIG="$TMPDIR/extra-mixed.yaml"
+USER_CONFIG="$TMPDIR/nonexistent.yaml"
+WORKSPACE_CONFIG_VALID=true
+USER_CONFIG_VALID=false
+result=$(resolve_extra_mounts)
+expected=$'~/.config/cc-switch\n/tmp/x:/opt/x:rw,symlinks=2\n/tmp/y:/tmp/y:ro\n/tmp/z:/tmp/z:ro,symlinks=0'
+if [[ "$result" == "$expected" ]]; then
+    ok "resolve_extra_mounts: mixed list serialized to specs"
+else
+    bad "resolve_extra_mounts: mixed list (got '$result')"
+fi
+
+# User config is used when the workspace has no extra mounts.
+WORKSPACE_CONFIG="$TMPDIR/nonexistent.yaml"
+USER_CONFIG="$TMPDIR/extra-mixed.yaml"
+WORKSPACE_CONFIG_VALID=false
+USER_CONFIG_VALID=true
+result=$(resolve_extra_mounts)
+if [[ "$result" == "$expected" ]]; then
+    ok "resolve_extra_mounts: user config fallback"
+else
+    bad "resolve_extra_mounts: user config fallback (got '$result')"
+fi
+
+# Env override wins and is passed through verbatim (specs may carry the suffix).
+SANDBOX_EXTRA_MOUNTS=$'/tmp/a:rw,symlinks=1\n/tmp/b'
+result=$(resolve_extra_mounts)
+if [[ "$result" == "$SANDBOX_EXTRA_MOUNTS" ]]; then
+    ok "resolve_extra_mounts: env override passed through"
+else
+    bad "resolve_extra_mounts: env override (got '$result')"
+fi
+unset SANDBOX_EXTRA_MOUNTS
+
+# A map without a path is skipped with a warning.
+cat > "$TMPDIR/extra-invalid.yaml" <<'YAML'
+mounts:
+  extra:
+    - path: "/tmp/ok"
+    - sandbox_path: "/opt/bad"
+YAML
+WORKSPACE_CONFIG="$TMPDIR/extra-invalid.yaml"
+WORKSPACE_CONFIG_VALID=true
+USER_CONFIG_VALID=false
+err=$(resolve_extra_mounts 2>&1 >/dev/null)
+result=$(resolve_extra_mounts 2>/dev/null)
+if [[ "$result" == "/tmp/ok:/tmp/ok:ro" && "$err" == *"missing path"* ]]; then
+    ok "resolve_extra_mounts: path-less map skipped with a warning"
+else
+    bad "resolve_extra_mounts: path-less map (result '$result', err '$err')"
+fi
+
 # Test: resolve - mounts.enabled default true
 unset SANDBOX_EXTRA_MOUNTS_ENABLED
 result=$(resolve SANDBOX_EXTRA_MOUNTS_ENABLED .mounts.enabled true)
