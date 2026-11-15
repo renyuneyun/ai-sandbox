@@ -500,10 +500,11 @@ launcher_init() {
   POLICY_FILE=""
   MCP_CONFIG_FILE=""
   BWRAP_GITCONFIG=""
+  SEATBELT_TMP_DIR=""
   SERVE_STARTED=false
   SERVE_STATE_DIR=""
   GENERATED_DIR=""
-  trap 'progress_stop; if [[ "$SERVE_STARTED" != true ]]; then if [[ -n "$POLICY_FILE" ]]; then rm -f -- "$POLICY_FILE"; fi; if [[ -n "$MCP_CONFIG_FILE" ]]; then rm -f -- "$MCP_CONFIG_FILE"; fi; if [[ -n "${BWRAP_GITCONFIG:-}" ]]; then rm -f -- "$BWRAP_GITCONFIG"; fi; if [[ -n "$SERVE_STATE_DIR" ]]; then rmdir -- "$SERVE_STATE_DIR" 2>/dev/null || true; fi; fi' EXIT
+  trap 'progress_stop; if [[ "$SERVE_STARTED" != true ]]; then if [[ -n "$POLICY_FILE" ]]; then rm -f -- "$POLICY_FILE"; fi; if [[ -n "$MCP_CONFIG_FILE" ]]; then rm -f -- "$MCP_CONFIG_FILE"; fi; if [[ -n "${BWRAP_GITCONFIG:-}" ]]; then rm -f -- "$BWRAP_GITCONFIG"; fi; if [[ -n "${SEATBELT_TMP_DIR:-}" ]]; then rm -rf -- "$SEATBELT_TMP_DIR"; fi; if [[ -n "$SERVE_STATE_DIR" ]]; then rmdir -- "$SERVE_STATE_DIR" 2>/dev/null || true; fi; fi' EXIT
 
   # Resolve the tool name, runtime, and browser toggle before planning the
   # progress steps. These are cheap config lookups; configure_tool (which may

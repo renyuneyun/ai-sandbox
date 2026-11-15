@@ -1,0 +1,293 @@
+#!/bin/bash
+# Structural tests for the Seatbelt backend, plus a Darwin-only real-sandbox
+# integration test that skips on Linux.
+set -u
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+LAUNCHER="$ROOT/bin/ai-sandbox"
+# shellcheck source=/dev/null
+source "$LAUNCHER"
+
+pass=0; fail=0; skip=0
+ok() { echo "PASS: $1"; pass=$((pass+1)); }
+bad() { echo "FAIL: $1"; fail=$((fail+1)); }
+skipmsg() { echo "SKIP: $1"; skip=$((skip+1)); }
+assert_eq() { local n="$1" e="$2" a="$3"; if [[ "$a" == "$e" ]]; then ok "$n"; else bad "$n (expected '$e', got '$a')"; fi; }
+
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+WS="$TMP/ws"; HOME_DIR="$TMP/home"; STATE="$TMP/state"
+mkdir -p "$WS" "$HOME_DIR/.claude" "$HOME_DIR/.ssh" "$STATE" "$TMP/bin" "$TMP/ro"
+printf '{}\n' > "$HOME_DIR/.claude.json"
+
+# Minimal fixture so profile assembly never depends on the real user's home.
+export HOME="$HOME_DIR"
+export WORKSPACE_DIR="$WS"
+export SANDBOX_COMPOSE_DIR="$ROOT/share/ai-sandbox"
+export PLATFORM=macos
+export SEATBELT_EXEC="$TMP/bin/sandbox-exec"
+export SANDBOX_UID=501 SANDBOX_GID=20 SANDBOX_USERNAME=tester SANDBOX_HOME=/Users/tester
+export GENERATED_DIR="$TMP/gen"; mkdir -p "$GENERATED_DIR"
+export TMPDIR="$TMP/tmpdir"; mkdir -p "$TMPDIR"
+export POLICY_FILE="" MCP_CONFIG_FILE="" SANDBOX_SEATBELT_DENY=""
+# Empty specification arrays (the launcher normally fills these).
+TOOL_VOLUME_ARGS=(); GIT_VOLUME_ARGS=(); EXTRA_MOUNT_VOLUME_ARGS=()
+TOOL_ENV_ARGS=(); GIT_ENV_ARGS=(); GIT_MODE_ENV_ARGS=()
+PROXY_ENV_ARGS=(); HOST_SETTINGS_ENV_ARGS=(); BROWSER_ENV_ARGS=()
+TOOL_DEFAULT_ARGS=(); TOOL_USER_ARGS=()
+WS_CANON="$(host_canonicalize_path "$WS")"
+HOME_CANON="$(host_canonicalize_path "$HOME_DIR")"
+
+# A fake sandbox-exec: probes succeed, and launcher runs record argv + env
+# then execute the requested tool.
+cat > "$SEATBELT_EXEC" <<'EOF'
+#!/bin/bash
+if [[ "$1" == "-p" ]]; then
+  case "$2" in
+    *"(deny default)"*) exit 1 ;;
+    *) exit 0 ;;
+  esac
+fi
+if [[ "$1" == "-f" ]]; then
+  printf '%s\0' "$@" > "$SEATBELT_CAPTURE"
+  env > "$SEATBELT_ENV_CAPTURE"
+  shift 2
+  exec "$@"
+fi
+exit 0
+EOF
+chmod +x "$SEATBELT_EXEC"
+
+# --- Profile structure: base + generated order, grants, denies last ---
+SEATBELT_DENY_PATHS=()
+seatbelt_collect_denies
+seatbelt_collect_grants \
+  -v "$HOME_DIR/.claude:/Users/tester/.claude" \
+  -v "$HOME_DIR/.claude.json:/Users/tester/.claude.json" \
+  -v "$TMP/ro:/opt/ro:ro" \
+  -v "$WS:/opt/ws:rw"
+seatbelt_generate_profile "$TMP/profile.sb"
+
+profile="$(cat "$TMP/profile.sb")"
+[[ "$profile" == "(version 1)"* ]] && ok "seatbelt profile starts with (version 1)" || bad "seatbelt profile header"
+grep -q '^(deny default' "$TMP/profile.sb" &&
+  ok "seatbelt profile denies by default" || bad "seatbelt profile deny default"
+# Reads are broadened before writes; denies come last.
+read_line="$(grep -n '^(allow file-read\* file-test-existence)' "$TMP/profile.sb" | head -1 | cut -d: -f1)"
+write_line="$(grep -n '^; File write' "$TMP/profile.sb" | head -1 | cut -d: -f1)"
+deny_line="$(grep -n '^; Secret denies' "$TMP/profile.sb" | head -1 | cut -d: -f1)"
+[[ -n "$read_line" && -n "$write_line" && -n "$deny_line" && "$read_line" -lt "$write_line" && "$write_line" -lt "$deny_line" ]] &&
+  ok "seatbelt profile order: read < write < deny" ||
+  bad "seatbelt profile order ($read_line/$write_line/$deny_line)"
+
+grep -qF "(subpath \"$WS_CANON\")" "$TMP/profile.sb" &&
+  ok "seatbelt profile makes the workspace writable" || bad "seatbelt profile workspace grant"
+grep -qF "(subpath \"$HOME_CANON/.claude\")" "$TMP/profile.sb" &&
+  ok "seatbelt profile makes tool config writable" || bad "seatbelt profile tool-config grant"
+! grep -qF "(subpath \"$TMP/ro\")" "$TMP/profile.sb" &&
+  ok "seatbelt profile gives no write grant to :ro mounts" || bad "seatbelt profile ro grant leaked"
+grep -qF "(literal \"$HOME_CANON/.claude.json\")" "$TMP/profile.sb" &&
+  ok "seatbelt profile grants a writable file literally" || bad "seatbelt profile file grant"
+expected_sibling_regex="(regex #\"^$(seatbelt_regex_quote "$HOME_CANON/.claude.json")\\.[^/]+$\")"
+grep -qF "$expected_sibling_regex" "$TMP/profile.sb" &&
+  ok "seatbelt profile allows adjacent lock/temp files" || bad "seatbelt profile sibling regex"
+grep -qF "(deny file-read* (subpath \"$HOME_CANON/.ssh\"))" "$TMP/profile.sb" &&
+  ok "seatbelt profile denies secret reads last" || bad "seatbelt profile secret deny"
+grep -qF "(deny file-write-unlink (subpath \"$HOME_CANON/.ssh\"))" "$TMP/profile.sb" &&
+  ok "seatbelt profile denies moving secrets out" || bad "seatbelt profile secret unlink deny"
+
+# Paths with spaces and quotes must round-trip through SBPL quoting.
+QUOTED_DIR="$TMP/dir with \"quote\""
+mkdir -p "$QUOTED_DIR"
+seatbelt_collect_grants -v "$QUOTED_DIR:/opt/quoted:rw"
+seatbelt_generate_profile "$TMP/quoted.sb"
+quoted_filter="(subpath $(seatbelt_sbpl_quote "$(host_canonicalize_path "$QUOTED_DIR")"))"
+grep -qF "$quoted_filter" "$TMP/quoted.sb" &&
+  ok "seatbelt profile quotes paths with spaces and quotes" || bad "seatbelt profile path quoting"
+awk '
+  BEGIN { depth = 0; instr = 0; esc = 0; bad = 0 }
+  {
+    n = length($0)
+    for (i = 1; i <= n; i++) {
+      c = substr($0, i, 1)
+      if (instr) {
+        if (esc) esc = 0
+        else if (c == "\\") esc = 1
+        else if (c == "\"") instr = 0
+        continue
+      }
+      if (c == ";") break
+      if (c == "\"") { instr = 1; continue }
+      if (c == "(") depth++
+      else if (c == ")") { depth--; if (depth < 0) bad = 1 }
+    }
+  }
+  END { exit (depth != 0 || instr || bad) }
+' "$TMP/quoted.sb" && ok "seatbelt profile stays balanced with quoted paths" ||
+  bad "seatbelt profile balance with quoted paths"
+
+# S-expression sanity: balanced parens, no unclosed string. `;` starts an
+# SBPL comment; `#"..."` raw strings are treated as strings too.
+awk '
+  BEGIN { depth = 0; instr = 0; esc = 0; bad = 0 }
+  {
+    n = length($0)
+    for (i = 1; i <= n; i++) {
+      c = substr($0, i, 1)
+      if (instr) {
+        if (esc) esc = 0
+        else if (c == "\\") esc = 1
+        else if (c == "\"") instr = 0
+        continue
+      }
+      if (c == ";") break
+      if (c == "\"") { instr = 1; continue }
+      if (c == "(") depth++
+      else if (c == ")") { depth--; if (depth < 0) bad = 1 }
+    }
+  }
+  END { exit (depth != 0 || instr || bad) }
+' "$TMP/profile.sb" && ok "seatbelt profile is balanced SBPL" || bad "seatbelt profile balance"
+
+# A newline in a path is rejected rather than corrupting the profile.
+if ( seatbelt_deny_add $'bad\npath' ) 2>/dev/null; then
+  bad "seatbelt profile rejects newline in a path"
+else
+  ok "seatbelt profile rejects newline in a path"
+fi
+
+# --- argv/env assembly: pinned binary, profile file, no secrets in argv ---
+SEATBELT_WRITE_DIRS=(); SEATBELT_WRITE_FILES=(); SEATBELT_DENY_PATHS=()
+seatbelt_collect_denies
+seatbelt_prepare_git
+SEATBELT_ENV_ASSIGNMENTS=()
+seatbelt_prepare_env
+seatbelt_assemble "/usr/local/bin/claude" --dangerously-skip-permissions
+
+assert_eq "seatbelt argv executable" "$SEATBELT_EXEC" "${SEATBELT_ALL_ARGS[0]}"
+assert_eq "seatbelt argv profile flag" "-f" "${SEATBELT_ALL_ARGS[1]}"
+assert_eq "seatbelt argv profile path" "$GENERATED_DIR/profile.sb" "${SEATBELT_ALL_ARGS[2]}"
+assert_eq "seatbelt argv tool path" "/usr/local/bin/claude" "${SEATBELT_ALL_ARGS[3]}"
+env_joined="$(printf '<%s>' "${SEATBELT_ENV_ASSIGNMENTS[@]}")"
+[[ "$env_joined" == *"<IS_SANDBOX=1>"* ]] && ok "seatbelt env sets IS_SANDBOX" || bad "seatbelt env IS_SANDBOX"
+[[ "$env_joined" == *"<GIT_CONFIG_SYSTEM=$GENERATED_DIR/gitconfig>"* ]] &&
+  ok "seatbelt env sets the generated system gitconfig" || bad "seatbelt env gitconfig"
+[[ "$env_joined" == *"<PATH=$GENERATED_DIR/bin:"* ]] &&
+  ok "seatbelt env puts the wrapper first on PATH" || bad "seatbelt env PATH"
+SANDBOX_GIT_HOST_CONFIG_PASSTHROUGH=false
+seatbelt_prepare_env
+env_joined="$(printf '<%s>' "${SEATBELT_ENV_ASSIGNMENTS[@]}")"
+[[ "$env_joined" == *"<GIT_CONFIG_GLOBAL=/dev/null>"* ]] &&
+  ok "seatbelt env disables host git config when passthrough is off" ||
+  bad "seatbelt env git config passthrough off"
+SANDBOX_GIT_HOST_CONFIG_PASSTHROUGH=true
+seatbelt_prepare_env
+[[ -x "$GENERATED_DIR/bin/git" ]] && ok "seatbelt installs the git wrapper" || bad "seatbelt git wrapper"
+[[ "$(cat "$GENERATED_DIR/gitconfig")" == *"sshCommand"* ]] &&
+  ok "seatbelt gitconfig blocks SSH pushes" || bad "seatbelt gitconfig"
+
+# Secrets stay out of argv even when forwarded as environment.
+TOOL_ENV_ARGS=(-e 'ANTHROPIC_API_KEY=sk-secret')
+PROXY_ENV_ARGS=(-e 'HTTPS_PROXY=http://user:secret@proxy')
+seatbelt_env_from_specs "${TOOL_ENV_ARGS[@]}" "${PROXY_ENV_ARGS[@]}"
+argv_joined="$(printf '<%s>' "${SEATBELT_ALL_ARGS[@]}")"
+[[ "$argv_joined" != *"sk-secret"* && "$argv_joined" != *"secret@proxy"* ]] &&
+  ok "seatbelt argv never contains credentials" || bad "seatbelt argv leaked credentials"
+env_joined="$(printf '<%s>' "${SEATBELT_ENV_ASSIGNMENTS[@]}")"
+[[ "$env_joined" == *"<ANTHROPIC_API_KEY=sk-secret>"* ]] &&
+  ok "seatbelt forwards tool env in-process" || bad "seatbelt tool env forwarding"
+
+unset TOOL_ENV_ARGS PROXY_ENV_ARGS
+
+# --- availability ---
+cat > "$SEATBELT_EXEC" <<'EOF'
+#!/bin/bash
+for a in "$@"; do
+  case "$a" in
+    *"(deny default)"*) exit 1 ;;
+    *"(allow default)"*) exit 0 ;;
+  esac
+done
+exit 0
+EOF
+chmod +x "$SEATBELT_EXEC"
+seatbelt_available && ok "seatbelt: available when the probe passes" || bad "seatbelt: probe pass"
+printf '#!/bin/bash\nexit 0\n' > "$SEATBELT_EXEC"; chmod +x "$SEATBELT_EXEC"
+seatbelt_available 2>/dev/null && bad "seatbelt: a non-enforcing sandbox-exec is rejected" ||
+  ok "seatbelt: a non-enforcing sandbox-exec is rejected"
+rm -f "$SEATBELT_EXEC"
+seatbelt_available 2>/dev/null && bad "seatbelt: missing binary is rejected" ||
+  ok "seatbelt: missing binary is rejected"
+
+# --- End-to-end dispatch: on a macOS platform, the launcher runs the host tool
+# inside the assembled Seatbelt sandbox and never touches Docker ---
+cat > "$SEATBELT_EXEC" <<'EOF'
+#!/bin/bash
+if [[ "$1" == "-p" ]]; then
+  case "$2" in
+    *"(deny default)"*) exit 1 ;;
+    *) exit 0 ;;
+  esac
+fi
+if [[ "$1" == "-f" ]]; then
+  printf '%s\0' "$@" > "$SEATBELT_CAPTURE"
+  env > "$SEATBELT_ENV_CAPTURE"
+  shift 2
+  exec "$@"
+fi
+exit 0
+EOF
+chmod +x "$SEATBELT_EXEC"
+cat > "$TMP/bin/claude" <<'EOF'
+#!/bin/sh
+printf 'IS_SANDBOX=%s PWD=%s GIT_CONFIG_SYSTEM=%s\n' "$IS_SANDBOX" "$PWD" "$GIT_CONFIG_SYSTEM"
+EOF
+chmod +x "$TMP/bin/claude"
+E2E_HOME="$TMP/e2e-home"; mkdir -p "$E2E_HOME"
+out="$(HOME="$E2E_HOME" XDG_CONFIG_HOME="$E2E_HOME/.config" \
+  PATH="$TMP/bin:$PATH" SEATBELT_CAPTURE="$TMP/e2e-argv" SEATBELT_ENV_CAPTURE="$TMP/e2e-env" \
+  AI_SANDBOX_PLATFORM=macos AI_SANDBOX_DIR="$ROOT/share/ai-sandbox" \
+  SANDBOX_RUNTIME=seatbelt SANDBOX_PROGRESS=false SANDBOX_CLEANUP=false \
+  SANDBOX_UID=501 SANDBOX_GID=20 SANDBOX_USERNAME=tester SANDBOX_HOME=/Users/tester \
+  SANDBOX_PROXY_ENV_PASSTHROUGH=false \
+  bash "$LAUNCHER" --runtime seatbelt --tool claude "$WS" -- 2>&1 || true)"
+[[ "$out" == *"IS_SANDBOX=1"* && "$out" == *"PWD=$WS"* ]] &&
+  ok "seatbelt e2e: host tool runs inside the sandbox with IS_SANDBOX and cwd" ||
+  bad "seatbelt e2e: sandbox run ($out)"
+printf '%s\n' "$out" | grep -qE 'GIT_CONFIG_SYSTEM=/.+' &&
+  ok "seatbelt e2e: generated gitconfig reaches the tool" || bad "seatbelt e2e: gitconfig env ($out)"
+tr '\0' ' ' < "$TMP/e2e-argv" | grep -qE -- '-f /[^ ]*/profile\.sb' &&
+  ok "seatbelt e2e: profile lives in a generated directory" ||
+  bad "seatbelt e2e: profile path ($(tr '\0' ' ' < "$TMP/e2e-argv" 2>/dev/null))"
+
+# --- Darwin-only integration (skipped elsewhere) ---
+if [[ "$(uname -s)" == Darwin && -x /usr/bin/sandbox-exec ]]; then
+  REAL_HOME="$HOME"; export HOME="$TMP/realhome"; mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"
+  printf 'secret\n' > "$HOME/.ssh/id_test"
+  export WORKSPACE_DIR="$WS"
+  SEATBELT_WRITE_DIRS=(); SEATBELT_WRITE_FILES=(); SEATBELT_DENY_PATHS=()
+  seatbelt_collect_denies
+  seatbelt_collect_grants
+  seatbelt_generate_profile "$TMP/real.sb"
+  if /usr/bin/sandbox-exec -f "$TMP/real.sb" /bin/sh -c \
+      "printf ok > '$WS/probe'; touch '$TMP/escape' 2>/dev/null"; then
+    :
+  fi
+  [[ -f "$WS/probe" ]] && ok "seatbelt integration: workspace writable" || bad "seatbelt integration: workspace writable"
+  [[ ! -e "$TMP/escape" ]] && ok "seatbelt integration: outside write blocked" || bad "seatbelt integration: outside write blocked"
+  ln -sfn "$TMP" "$WS/escape-link"
+  /usr/bin/sandbox-exec -f "$TMP/real.sb" /bin/sh -c \
+    "printf x > '$WS/escape-link/escape-through-link' 2>/dev/null" || true
+  [[ ! -e "$TMP/escape-through-link" ]] &&
+    ok "seatbelt integration: symlinked outside write blocked" ||
+    bad "seatbelt integration: symlink escape"
+  if /usr/bin/sandbox-exec -f "$TMP/real.sb" /bin/cat "$HOME/.ssh/id_test" >/dev/null 2>&1; then
+    bad "seatbelt integration: secret readable"
+  else
+    ok "seatbelt integration: secret unreadable"
+  fi
+  export HOME="$REAL_HOME"
+else
+  skipmsg "real Seatbelt integration (not macOS)"
+fi
+
+echo "$pass passed, $fail failed, $skip skipped"
+(( fail == 0 ))

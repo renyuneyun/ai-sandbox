@@ -20,6 +20,7 @@ host_platform() {
 runtime_priority() {
   case "$PLATFORM" in
     linux) printf 'bwrap docker' ;;
+    macos) printf 'seatbelt' ;;
     *)     printf 'docker' ;;
   esac
 }
@@ -29,13 +30,14 @@ runtime_supported() {  # RUNTIME
   case "$1" in
     auto|docker) return 0 ;;
     bwrap)       [[ "$PLATFORM" == linux ]] ;;
+    seatbelt)    [[ "$PLATFORM" == macos ]] ;;
     *)           return 1 ;;
   esac
 }
 
 # Human-readable list used in errors; names every accepted value.
 runtime_choices_text() {
-  printf 'auto docker bwrap'
+  printf 'auto docker bwrap seatbelt'
 }
 
 # True for backends that run the host tool in a host-native sandbox (share the

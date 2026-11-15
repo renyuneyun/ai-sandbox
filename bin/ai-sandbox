@@ -11,7 +11,7 @@ if [[ ! -f "$SANDBOX_COMPOSE_DIR/lib/common.sh" ]]; then
   echo "$PROG: error: cannot find the shared library under $SANDBOX_COMPOSE_DIR/lib; set AI_SANDBOX_DIR to a full install/data directory (docker-compose.yml + lib/)" >&2
   exit 2
 fi
-for _mod in common mounts docker bwrap host; do
+for _mod in common mounts docker bwrap host seatbelt; do
   # shellcheck source=/dev/null
   source "$SANDBOX_COMPOSE_DIR/lib/$_mod.sh"
 done
@@ -134,7 +134,7 @@ parse_launcher_args() {
         shift 2
         ;;
       --runtime)
-        (($# >= 2)) || { launcher_error "--runtime requires auto, docker or bwrap"; return; }
+        (($# >= 2)) || { launcher_error "--runtime requires auto, docker, bwrap or seatbelt"; return; }
         CLI_RUNTIME="$2"
         shift 2
         ;;
@@ -228,21 +228,32 @@ launcher_init
 launcher_prepare_run
 
 # Run the selected coding agent.
-#   docker: a one-shot container; the named ai-agent-home volume persists across runs.
-#   bwrap:  the host-installed tool in an unprivileged namespace sandbox.
-if [[ "$RUNTIME" == bwrap ]]; then
-  bwrap_available || exit 2
-  SANDBOX_BWRAP_PASSTHROUGH="$(resolve_list SANDBOX_BWRAP_PASSTHROUGH .bwrap.passthrough)"
-  SANDBOX_BWRAP_DENY="$(resolve_list SANDBOX_BWRAP_DENY .bwrap.deny)"
+#   docker:   a one-shot container; the named ai-agent-home volume persists.
+#   bwrap:    the host-installed tool in an unprivileged namespace sandbox.
+#   seatbelt: the host-installed tool under a macOS Seatbelt profile.
+if runtime_is_host "$RUNTIME"; then
+  if [[ "$RUNTIME" == bwrap ]]; then
+    bwrap_available || exit 2
+    SANDBOX_BWRAP_PASSTHROUGH="$(resolve_list SANDBOX_BWRAP_PASSTHROUGH .bwrap.passthrough)"
+    SANDBOX_BWRAP_DENY="$(resolve_list SANDBOX_BWRAP_DENY .bwrap.deny)"
+    progress_stop
+    info_block "Launching $(tool_display_name "$SELECTED_TOOL")" \
+      "Sandbox:   bwrap (host binary, private home layer)" \
+      "Workspace: $WORKSPACE_DIR" >&2
+  else
+    seatbelt_available || exit 2
+    SANDBOX_SEATBELT_DENY="$(resolve_list SANDBOX_SEATBELT_DENY .seatbelt.deny)"
+    progress_stop
+    info_block "Launching $(tool_display_name "$SELECTED_TOOL")" \
+      "Sandbox:   seatbelt (host binary, workspace write lockdown)" \
+      "Workspace: $WORKSPACE_DIR" >&2
+  fi
   warn_ignored_version_pins
-  progress_stop
-  info_block "Launching $(tool_display_name "$SELECTED_TOOL")" \
-    "Sandbox:   bwrap (host binary, private home layer)" \
-    "Workspace: $WORKSPACE_DIR" >&2
 fi
 case "$RUNTIME" in
-  docker) run_docker_agent ;;
-  bwrap)  run_bwrap_agent ;;
+  docker)   run_docker_agent ;;
+  bwrap)    run_bwrap_agent ;;
+  seatbelt) run_seatbelt_agent ;;
 esac
 
 # Clean up empty stub directories that Docker created inside the ai-agent-home volume
