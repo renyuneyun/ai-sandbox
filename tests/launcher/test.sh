@@ -792,6 +792,15 @@ assert_eq "extra: whitespace trimmed third" "/host/alice/.cache/npm:/host/alice/
 # A single trailing-token "host:ro" is treated as a flag, container == host
 assert_eq "extra: host:flag keeps same path" "/host/alice/.cache/npm:/host/alice/.cache/npm:ro" "${EXTRA_MOUNT_VOLUME_ARGS[3]}"
 
+# Existing host dirs are recorded (deduped) for the extra-mount symlink scan.
+EXTRA_HOSTS_DIR="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$EXTRA_HOSTS_DIR")
+reset_extra_mounts
+SANDBOX_EXTRA_MOUNTS="$EXTRA_HOSTS_DIR:rw"$'\n'"$EXTRA_HOSTS_DIR:ro"
+configure_extra_mounts
+assert_eq "extra: host dir recorded once for symlink scan" "1" "${#EXTRA_MOUNT_HOSTS[@]}"
+assert_eq "extra: recorded host dir" "$EXTRA_HOSTS_DIR" "${EXTRA_MOUNT_HOSTS[0]}"
+
 # --- CLI --mount (configure_cli_mounts) tests ---
 # CLI entries reuse the exact mounts.extra grammar and ro/rw default.
 HOME="/host/alice"
@@ -869,6 +878,7 @@ reset_auto_mounts() {
     unset SANDBOX_AUTO_SYMLINKS_CONFIG SANDBOX_AUTO_SYMLINKS_DEPTH
     AUTO_MOUNTED_CONTS=()
     AUTO_SYMLINK_ROOTS=()
+    EXTRA_MOUNT_HOSTS=()
     EXTRA_MOUNT_VOLUME_ARGS=()
 }
 
@@ -1016,6 +1026,56 @@ ln -s "$AUTO_WS_BROKEN/does-not-exist" "$WORKSPACE_DIR/broken-link"
 reset_auto_mounts
 configure_auto_mounts
 assert_eq "auto ws: dangling target skipped" "0" "${#EXTRA_MOUNT_VOLUME_ARGS[@]}"
+
+# extra mounts get the same symlink scan as the workspace: a link inside a
+# mounts.extra host dir pointing outside every mounted root is mounted ro;
+# links to another extra root or beyond the depth stay untouched.
+AUTO_X_DIR="$(mktemp -d)"
+AUTO_X_SIB="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$AUTO_X_DIR" "$AUTO_X_SIB")
+EXTRA_ROOT="$AUTO_X_DIR/extra"
+mkdir -p "$EXTRA_ROOT/a/b/c" "$AUTO_X_DIR/out1" "$AUTO_X_DIR/out2" "$AUTO_X_DIR/out4" "$AUTO_X_SIB/target"
+mkdir -p "$AUTO_X_DIR/ws"
+WORKSPACE_DIR="$AUTO_X_DIR/ws"
+ln -s "$AUTO_X_DIR/out1"        "$EXTRA_ROOT/link1"        # depth 1
+ln -s "$AUTO_X_DIR/out2"        "$EXTRA_ROOT/a/b/link2"    # depth 3
+ln -s "$AUTO_X_DIR/out4"        "$EXTRA_ROOT/a/b/c/link4"  # depth 4
+ln -s "$AUTO_X_SIB/target"      "$EXTRA_ROOT/to-sibling"   # already-mounted extra root
+reset_auto_mounts
+SANDBOX_EXTRA_MOUNTS="$EXTRA_ROOT:rw"$'\n'"$AUTO_X_SIB:rw"
+configure_extra_mounts
+SANDBOX_AUTO_SYMLINKS_DEPTH=3
+configure_auto_mounts
+AUTO_X_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$AUTO_X_JOINED" == *"<-v><$AUTO_X_DIR/out1:$AUTO_X_DIR/out1:ro>"* ]] &&
+  ok "auto extra: depth-1 external target mounted ro" ||
+  bad "auto extra: depth-1 external target mounted ro ($AUTO_X_JOINED)"
+[[ "$AUTO_X_JOINED" == *"<-v><$AUTO_X_DIR/out2:$AUTO_X_DIR/out2:ro>"* ]] &&
+  ok "auto extra: depth-3 external target mounted ro" ||
+  bad "auto extra: depth-3 external target mounted ro ($AUTO_X_JOINED)"
+[[ "$AUTO_X_JOINED" != *"out4"* ]] &&
+  ok "auto extra: beyond-depth target skipped" ||
+  bad "auto extra: beyond-depth target skipped ($AUTO_X_JOINED)"
+[[ "$AUTO_X_JOINED" != *"to-sibling"* && "$AUTO_X_JOINED" != *"$AUTO_X_SIB/target"* ]] &&
+  ok "auto extra: target inside another extra root skipped" ||
+  bad "auto extra: target inside another extra root skipped ($AUTO_X_JOINED)"
+assert_eq "auto extra: two extra mounts + two detected links" "8" "${#EXTRA_MOUNT_VOLUME_ARGS[@]}"
+unset SANDBOX_AUTO_SYMLINKS_DEPTH SANDBOX_EXTRA_MOUNTS
+
+# Explicit mounts are replayed after auto-detected ones, so they win on overlap
+# (and a broad auto ro bind cannot shadow an explicitly mounted rw child).
+AUTO_ORDER_DIR="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$AUTO_ORDER_DIR")
+mkdir -p "$AUTO_ORDER_DIR/common-git" "$AUTO_ORDER_DIR/wt" "$AUTO_ORDER_DIR/extra"
+printf 'gitdir: %s\n' "$AUTO_ORDER_DIR/common-git" > "$AUTO_ORDER_DIR/wt/.git"
+WORKSPACE_DIR="$AUTO_ORDER_DIR/wt"
+reset_auto_mounts
+SANDBOX_EXTRA_MOUNTS="$AUTO_ORDER_DIR/extra:rw"
+configure_extra_mounts
+configure_auto_mounts
+assert_eq "auto order: explicit extra mount comes last" "$AUTO_ORDER_DIR/extra:$AUTO_ORDER_DIR/extra:rw" "${EXTRA_MOUNT_VOLUME_ARGS[${#EXTRA_MOUNT_VOLUME_ARGS[@]}-1]}"
+assert_eq "auto order: auto git-dir comes first" "$AUTO_ORDER_DIR/common-git:$AUTO_ORDER_DIR/common-git" "${EXTRA_MOUNT_VOLUME_ARGS[1]}"
+unset SANDBOX_EXTRA_MOUNTS
 
 # auto disabled entirely via global switch
 AUTO_OFF_DIR="$(mktemp -d)"

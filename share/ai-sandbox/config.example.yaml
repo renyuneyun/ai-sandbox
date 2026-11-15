@@ -180,10 +180,11 @@ mounts:
   #                  ~/.codex, ~/.config/opencode, ~/.local/share/opencode; only
   #                  those whose passthrough is enabled). Default: true.
   #       workspace: scan the workspace itself (the dir bound at $WORKSPACE_DIR)
-  #                  for symlinks whose target lies OUTSIDE it; those resolve
-  #                  inside already (workspace is mounted whole) and are
-  #                  skipped. The scan descends find -maxdepth <depth> levels.
-  #                  Default: 3. `0` (or false) disables it; true = default depth.
+  #                  and every mounts.extra host dir for symlinks whose target
+  #                  lies OUTSIDE all mounted roots; targets inside a mounted
+  #                  root resolve already and are skipped. The scan descends
+  #                  find -maxdepth <depth> levels. Default: 3. `0` (or false)
+  #                  disables it; true = default depth.
   #   The symlinks node is polymorphic — these all mean the same two knobs:
   #     symlinks: true | false        # both on (depth 3) | both off
   #     symlinks: N                   # config on + workspace depth N (0 = off)

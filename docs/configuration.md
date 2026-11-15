@@ -346,7 +346,7 @@ ai-sandbox --mount ~/.config/cc-switch --mount ~/.cache/npm:rw ~/my-project
 
 ## Automatic mount detection
 
-Beyond the explicit `mounts.extra` list, the launcher can **auto-detect** paths the selected agent needs and mount them too. These only trigger when the situation actually exists, so the result mirrors how the agent would run on the host. `git_worktree` defaults to `true`; `symlinks` defaults to on (both of its sub-scans).
+Beyond the explicit `mounts.extra` list, the launcher can **auto-detect** paths the selected agent needs and mount them too. These only trigger when the situation actually exists, so the result mirrors how the agent would run on the host. `git_worktree` defaults to `true`; `symlinks` defaults to on (both of its sub-scans). Explicit `mounts.extra` / `--mount` entries are applied **after** auto-detected mounts, so they win when the same path is mounted twice (e.g. a symlink's read-only target and an explicitly writable subdirectory).
 
 ```yaml
 mounts:
@@ -359,7 +359,7 @@ mounts:
 - **`symlinks`** — A bind mount keeps any symlink it contains as an *unresolved* symlink inside the container, so a link whose target lies outside the mounted root dangles. The launcher mounts each such out-of-root target read-only at its own path so the link resolves as on the host. Two sub-scans share this behavior and are gated independently:
 
   - **`config`** *(default `true`)* — the original behavior. Scans the selected tool's mounted config dir(s) (`~/.claude`, `~/.codex`, `~/.config/opencode`, `~/.local/share/opencode` — only those whose passthrough is enabled) for symlinks whose canonical target lies outside those roots, so e.g. a skill shared from `~/code/myskill` (not under `~/.claude`) resolves instead of dangling.
-  - **`workspace`** *(default depth `3`)* — scans the workspace itself (the dir bound at `$WORKSPACE_DIR`, already mounted whole) for symlinks whose canonical target lies **outside** it (a sibling repo, `/mnt/...`, a caches dir, …). A link pointing *inside* the workspace is skipped because the whole-workspace bind already makes it resolve. The scan descends only `find -maxdepth <depth>` levels for cost; `depth 0` is off, matching `find -maxdepth 0` exactly (nothing is scanned).
+  - **`workspace`** *(default depth `3`)* — scans the workspace itself (the dir bound at `$WORKSPACE_DIR`) **and every `mounts.extra` host directory** for symlinks whose canonical target lies **outside every mounted root** (a sibling repo, `/mnt/...`, a caches dir, …). A link pointing *inside* the workspace, a tool config root, or another extra mount is skipped because that root is already mounted whole, so it resolves. The scan descends only `find -maxdepth <depth>` levels for cost; `depth 0` is off, matching `find -maxdepth 0` exactly (nothing is scanned).
 
   The `symlinks:` node is polymorphic; every form normalizes to the same two knobs:
 

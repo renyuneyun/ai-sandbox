@@ -47,6 +47,19 @@ _add_extra_mount_spec() {  # SPEC
   local vol_arg="$host:$cont"
   [[ -n "$flags" ]] && vol_arg="$vol_arg:$flags"
   EXTRA_MOUNT_VOLUME_ARGS+=(-v "$vol_arg")
+  [[ -d "$host" ]] && _record_extra_mount_host "$host"
+  return 0
+}
+
+# Record one extra-mount host dir (dedup) for the symlink scan below. Only the
+# host side matters: a symlink inside the extra mount points at its host path,
+# so the target must be mounted at that same path.
+_record_extra_mount_host() {  # HOST
+  local h
+  for h in "${EXTRA_MOUNT_HOSTS[@]:-}"; do
+    [[ "$h" == "$1" ]] && return 0
+  done
+  EXTRA_MOUNT_HOSTS+=("$1")
   return 0
 }
 
@@ -55,6 +68,7 @@ _add_extra_mount_spec() {  # SPEC
 # (parsed by _add_extra_mount_spec).
 configure_extra_mounts() {
   EXTRA_MOUNT_VOLUME_ARGS=()
+  EXTRA_MOUNT_HOSTS=()
   [[ "$SANDBOX_EXTRA_MOUNTS_ENABLED" == "true" ]] || return 0
 
   local spec
@@ -83,7 +97,9 @@ configure_cli_mounts() {
 
 # Add a host:container[:flags] mount to the auto-detect pool unless the
 # container path was already mounted by an earlier auto detector (dedup).
-# Extra mounts are appended before auto mounts, so they win on overlap.
+# Auto mounts are ordered before the explicit extra mounts (configure_auto_mounts
+# replays the latter afterwards), so an explicit mount wins on overlap and a
+# broad auto ro bind cannot shadow an explicitly mounted rw subdir.
 _auto_add_mount() {
   local host="$1" cont="$2" flags="$3" m
   for m in "${AUTO_MOUNTED_CONTS[@]:-}"; do
@@ -178,14 +194,31 @@ detect_symlink_mounts() {
   return 0
 }
 
-# Workspace symlink auto-detect. The workspace is bind-mounted whole, so a
-# symlink inside it that points WITHIN the workspace already resolves; but one
-# pointing OUTSIDE it (a sibling repo, /mnt/...) dangles inside the sandbox.
-# Mount such targets read-only at their own path, mirroring detect_symlink_mounts.
-# Scans only to -maxdepth <depth>; depth 0 => off.
-detect_workspace_symlink_mounts() {  # DEPTH
-  local depth="$1" link target t
-  [[ "$depth" =~ ^[0-9]+$ && "$depth" -gt 0 ]] || return 0
+# Workspace / extra-mount symlink auto-detect. A mounted directory is bound
+# whole, so a symlink inside it that points WITHIN another mounted root already
+# resolves; but one pointing OUTSIDE every mounted root (a sibling repo, /mnt/...,
+# a cache dir) dangles inside the sandbox. Mount such targets read-only at their
+# own path, mirroring detect_symlink_mounts. Scans only to -maxdepth <depth>;
+# depth 0 => off.
+
+# True when TARGET lies inside (or equals) a root that is already mounted whole:
+# the workspace, a tool config dir, or a mounts.extra host dir.
+_inside_mounted_root() {  # TARGET
+  local t="$1" root
+  for root in "${WORKSPACE_DIR:-}" "${AUTO_SYMLINK_ROOTS[@]:-}" "${EXTRA_MOUNT_HOSTS[@]:-}"; do
+    [[ -n "$root" ]] || continue
+    case "$t" in
+      "$root"|"$root"/*) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# Scan ROOT to DEPTH levels for symlinks whose canonical target is outside every
+# mounted root, and mount each such target read-only at its own path.
+_mount_symlink_targets() {  # ROOT DEPTH
+  local root="$1" depth="$2" link target t
+  [[ "$depth" =~ ^[0-9]+$ && "$depth" -gt 0 && -d "$root" ]] || return 0
   while IFS= read -r -d '' link; do
     target="$(readlink "$link")" || continue
     if [[ "$target" == /* ]]; then
@@ -195,21 +228,26 @@ detect_workspace_symlink_mounts() {  # DEPTH
     fi
     t="$(canonicalize "$t")"
     [[ -e "$t" ]] || continue
-    # Skip targets already inside the workspace (resolved by the workspace mount).
-    case "$t" in
-      "$WORKSPACE_DIR"|"$WORKSPACE_DIR"/*) continue ;;
-    esac
-    # Skip targets inside a mounted config root (mounted rw by the tool profile).
-    local inside=0 other
-    for other in "${AUTO_SYMLINK_ROOTS[@]:-}"; do
-      [[ -n "$other" ]] || continue
-      case "$t" in
-        "$other"|"$other"/*) inside=1; break ;;
-      esac
-    done
-    [[ "$inside" -eq 1 ]] && continue
+    _inside_mounted_root "$t" && continue
     _auto_add_mount "$t" "$t" "ro"
-  done < <(find "$WORKSPACE_DIR" -maxdepth "$depth" -type l -print0 2>/dev/null)
+  done < <(find "$root" -maxdepth "$depth" -type l -print0 2>/dev/null)
+  return 0
+}
+
+detect_workspace_symlink_mounts() {  # DEPTH
+  _mount_symlink_targets "${WORKSPACE_DIR:-}" "$1"
+  return 0
+}
+
+# Extra mounts (`mounts.extra` / --mount) get the same treatment: a link inside
+# an extra host dir can point at a path that is not itself mounted (e.g. a
+# project symlink under a broadly mounted parent dir), so scan each recorded
+# host dir to the same depth and mount outside targets read-only.
+detect_extra_symlink_mounts() {  # DEPTH
+  local root
+  for root in "${EXTRA_MOUNT_HOSTS[@]:-}"; do
+    [[ -n "$root" ]] && _mount_symlink_targets "$root" "$1"
+  done
   return 0
 }
 
@@ -242,7 +280,8 @@ _init_symlink_roots() {
 
 # Resolve the polymorphic mounts.auto.symlinks knob into two normalized globals:
 #   SYMLINKS_CONFIG_ENABLED   (true|false) — config-dir / skills symlink detection
-#   SYMLINKS_WORKSPACE_DEPTH  (integer)    — find -maxdepth for workspace symlinks; 0 = off
+#   SYMLINKS_WORKSPACE_DEPTH  (integer)    — find -maxdepth for workspace and
+#                                            mounts.extra symlinks; 0 = off
 # The YAML node may be a bool (shorthand for both knobs), an int (workspace depth,
 # config stays on), or a {config, workspace} map. Env overrides, most-specific-wins:
 #   SANDBOX_AUTO_SYMLINKS          bool|int shorthand (keeps the old bool's meaning)
@@ -321,6 +360,15 @@ configure_auto_mounts() {
   AUTO_SYMLINK_ROOTS=()
   [[ "$SANDBOX_EXTRA_MOUNTS_ENABLED" == "true" ]] || return 0  # global mounts.enabled
 
+  # Hold the explicit extra mounts aside while auto detection appends its own:
+  # replaying them afterwards keeps them last, so they win on overlap. That also
+  # matters for bwrap, where a later bind on a parent path would shadow an
+  # earlier one on a nested rw child (e.g. a symlink's ro parent vs. an
+  # explicitly mounted rw sub-project).
+  local manual_args=()
+  ((${#EXTRA_MOUNT_VOLUME_ARGS[@]})) && manual_args=("${EXTRA_MOUNT_VOLUME_ARGS[@]}")
+  EXTRA_MOUNT_VOLUME_ARGS=()
+
   if [[ "$SANDBOX_AUTO_GIT_WORKTREE" == "true" ]]; then
     detect_git_worktree_mount
   fi
@@ -331,6 +379,10 @@ configure_auto_mounts() {
   fi
   if [[ "${SYMLINKS_WORKSPACE_DEPTH:-0}" != "0" ]]; then
     detect_workspace_symlink_mounts "$SYMLINKS_WORKSPACE_DEPTH"
+    detect_extra_symlink_mounts "$SYMLINKS_WORKSPACE_DEPTH"
+  fi
+  if ((${#manual_args[@]})); then
+    EXTRA_MOUNT_VOLUME_ARGS+=("${manual_args[@]}")
   fi
   return 0
 }
