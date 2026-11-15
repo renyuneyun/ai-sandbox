@@ -131,6 +131,22 @@ _grant_add_file() {  # PATH
   GRANT_WRITE_FILES+=("$1")
 }
 
+# Start a detached process in its own process group and record that PGID.
+# macOS has no setsid(1); bash's monitor mode gives the background job its own
+# process group, so the recorded PID doubles as the PGID.
+host_detach() {  # PGIDFILE LOGFILE ARGV...
+  local pgidfile="$1" logfile="$2"
+  shift 2
+  if command -v setsid >/dev/null 2>&1; then
+    setsid sh -c 'echo $$ > "$1"; shift; exec "$@"' _ "$pgidfile" "$@" \
+      </dev/null >>"$logfile" 2>&1 &
+  else
+    bash -c 'pgidfile="$1"; shift; set -m; "$@" & printf "%s\n" "$!" > "$pgidfile"; wait' \
+      _ "$pgidfile" "$@" </dev/null >>"$logfile" 2>&1 &
+  fi
+  return 0
+}
+
 docker_probe() {
   RUNTIME_PROBE_REASON=""
   command -v docker >/dev/null 2>&1 ||

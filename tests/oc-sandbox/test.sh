@@ -60,7 +60,7 @@ out="$(bash "$AI_LAUNCHER" openchamber bogus 2>&1)" && code=0 || code=$?
 [[ $code -ne 0 && "$out" == *"openchamber requires start or stop"* ]] && ok "ai-sandbox openchamber forwards errors" || bad "ai-sandbox openchamber bogus (code=$code) -> '$out'"
 
 # --- sourcing oc-sandbox defines the shared engine ---
-declare -F serve_start_bwrap >/dev/null && declare -F resolve >/dev/null && declare -F launcher_init >/dev/null \
+declare -F serve_start_host >/dev/null && declare -F resolve >/dev/null && declare -F launcher_init >/dev/null \
   && ok "sourcing oc-sandbox defines shared functions" || bad "sourcing oc-sandbox functions"
 
 # --- AI_SANDBOX_DIR must point at a full data dir (compose + lib/) ---
@@ -93,6 +93,16 @@ port=3000
 host=all
 workspace=/tmp/ws-bwrap
 server=ai-sandbox-serve-1234-bwraprec
+EOF
+mkdir -p "$LSTATE/ai-sandbox/serve/ai-sandbox-serve-1234-sbrec"
+cat > "$LSTATE/ai-sandbox/serve/ai-sandbox-serve-1234-sbrec/serve.state" <<'EOF'
+runtime=seatbelt
+package=@opencode/cli@2.0.26
+port=4717
+hostname=127.0.0.1
+pgid=99999998
+pw_var=OPENCODE_PASSWORD
+workspace=/tmp/ws-seatbelt
 EOF
 mkdir -p "$GRID/bin"
 cat > "$GRID/bin/docker" <<'EOF'
@@ -135,6 +145,8 @@ ui_line="$(printf '%s\n' "$lout" | grep -m1 '^openchamber' || true)"
 srv_line="$(printf '%s\n' "$lout" | grep -m1 '^server' || true)"
 [[ "$srv_line" == */tmp/ws-bwrap* && "$srv_line" == *openchamber* ]] \
   && ok "list: server row links to its OpenChamber UI" || bad "list: server link row ($srv_line)"
+[[ "$lout" == *seatbelt* && "$lout" == */tmp/ws-seatbelt* && "$lout" == *4717* ]] \
+  && ok "list: shows the seatbelt backend row" || bad "list: seatbelt row ($lout)"
 
 # Empty listing.
 cat > "$GRID/bin/docker" <<'EOF'

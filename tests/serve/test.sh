@@ -121,6 +121,110 @@ cleanup_bwrap() {
   rm -rf "$TMP/home/.local/state"
 }
 
+# --- seatbelt serve stubs ---
+# shellcheck source=/dev/null
+source "$LAUNCHER"
+
+cat > "$TMP/bin/sandbox-exec" <<'EOF'
+#!/usr/bin/env bash
+for a in "$@"; do
+  case "$a" in
+    *"(deny default)"*) exit 1 ;;
+    *"(allow default)"*) exit 0 ;;
+  esac
+done
+printf '%s\0' "$@" >> "$SEATBELT_CALLS"; printf '\n' >> "$SEATBELT_CALLS"
+case " $* " in
+  *" serve "*) exec sleep 60 ;;
+esac
+exit 0
+EOF
+chmod +x "$TMP/bin/sandbox-exec"
+
+run_seatbelt() {  # ARGS...
+  : > "$TMP/sbcalls"
+  env HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" \
+    PATH="$TMP/bin:$PATH" SEATBELT_CALLS="$TMP/sbcalls" \
+    SANDBOX_PROGRESS=false SANDBOX_CLEANUP=false SANDBOX_UID=1234 SANDBOX_GID=20 \
+    SANDBOX_USERNAME=tester SANDBOX_HOME=/Users/tester \
+    OPENCODE_STUB_VERSION="${OPENCODE_STUB_VERSION:-2.0.26}" \
+    NODE_STUB_RC="${NODE_STUB_RC:-0}" \
+    OPENCODE_SERVER_PASSWORD="${TEST_SERVER_PASSWORD-test password}" \
+    OPENCODE_PASSWORD="${TEST_PASSWORD-}" \
+    SANDBOX_RUNTIME=seatbelt AI_SANDBOX_PLATFORM=macos \
+    SEATBELT_EXEC="$TMP/bin/sandbox-exec" \
+    AI_SANDBOX_DIR="$ROOT/share/ai-sandbox" \
+    bash "$LAUNCHER" "$@" >"$TMP/out" 2>"$TMP/err"
+}
+
+cleanup_seatbelt() {
+  local sf pgid
+  sf="$(serve_state_path)"
+  pgid="$(sed -n 's/^pgid=//p' "$sf" 2>/dev/null)"
+  [[ -n "$pgid" ]] && kill -KILL -- "-$pgid" 2>/dev/null || true
+  rm -rf "$TMP/home/.local/state"
+}
+
+# --- seatbelt serve start: detached, state records runtime=seatbelt ---
+if run_seatbelt serve start --runtime seatbelt --tool opencode --hostname lo --port 4096 "$TMP/project"; then
+  sf="$(serve_state_path)"; ok=1
+  grep -qx 'runtime=seatbelt' "$sf" 2>/dev/null || ok=0
+  grep -q '^pgid=' "$sf" 2>/dev/null || ok=0
+  tr '\0' ' ' < "$TMP/sbcalls" | grep -q -- '-f ' || ok=0
+  tr '\0' ' ' < "$TMP/sbcalls" | grep -q -- 'serve --hostname 127.0.0.1 --port 4096' || ok=0
+  if [[ "$ok" == 1 ]]; then echo 'PASS: seatbelt serve start is detached with state'
+  else echo "FAIL: seatbelt serve argv/state: $(tr '\0' ' ' < "$TMP/sbcalls") | $(cat "$sf" 2>/dev/null)"; fail=1; fi
+else
+  echo "FAIL: seatbelt serve start failed: $(cat "$TMP/err")"; fail=1
+fi
+
+if tr '\0' '\n' < "$TMP/sbcalls" | grep -q 'test password'; then
+  echo 'FAIL: seatbelt server password leaked into argv'; fail=1
+else
+  echo 'PASS: seatbelt serve password is absent from argv'
+fi
+cleanup_seatbelt
+
+# seatbelt attach uses the recorded backend without --runtime.
+if run_seatbelt serve start --runtime seatbelt --tool opencode "$TMP/project"; then
+  : > "$TMP/sbcalls"
+  if run_seatbelt serve attach --tool opencode "$TMP/project"; then
+    tr '\0' ' ' < "$TMP/sbcalls" | grep -q -- '--server http://127.0.0.1:4096' &&
+      echo 'PASS: seatbelt attach builds an interactive sandbox' ||
+      { echo "FAIL: seatbelt attach argv: $(tr '\0' ' ' < "$TMP/sbcalls")"; fail=1; }
+  else
+    echo "FAIL: seatbelt attach failed: $(cat "$TMP/err")"; fail=1
+  fi
+else
+  echo "FAIL: seatbelt attach setup failed: $(cat "$TMP/err")"; fail=1
+fi
+cleanup_seatbelt
+
+# stop after the recorded process is already gone is a successful no-op.
+if run_seatbelt serve start --runtime seatbelt --tool opencode "$TMP/project"; then
+  state_dir="$(dirname "$(serve_state_path)")"
+  cleanup_seatbelt
+  mkdir -p "$state_dir"
+  printf 'runtime=seatbelt\npgid=999999\n' > "$state_dir/serve.state"
+  run_seatbelt serve stop --tool opencode "$TMP/project" ||
+    { echo "FAIL: seatbelt stop of a dead server failed: $(cat "$TMP/err")"; fail=1; }
+fi
+
+# --- host_detach fallback (macOS has no setsid) ---
+mkdir -p "$TMP/nosetsid"
+ln -sf "$(command -v bash)" "$TMP/nosetsid/bash"
+ln -sf /bin/sh "$TMP/nosetsid/sh"
+pgfile="$TMP/hd.pgid"; logfile="$TMP/hd.log"
+PATH="$TMP/nosetsid" host_detach "$pgfile" "$logfile" /bin/sleep 30
+for i in 1 2 3 4 5 6 7 8 9 10; do [[ -s "$pgfile" ]] && break; sleep 0.1; done
+hd_pg="$(cat "$pgfile" 2>/dev/null)"
+if [[ -n "$hd_pg" ]] && kill -0 -- "-$hd_pg" 2>/dev/null; then
+  echo 'PASS: host_detach fallback records a live process group'
+  kill -TERM -- "-$hd_pg" 2>/dev/null || true
+else
+  echo 'FAIL: host_detach fallback did not record a live process group'; fail=1
+fi
+
 # --- serve start --runtime bwrap: detached, no --die-with-parent, state written ---
 if run_bwrap serve start --runtime bwrap --tool opencode --hostname 0.0.0.0 --port 4096 "$TMP/project"; then
   sf="$(serve_state_path)"; ok=1

@@ -286,7 +286,7 @@ openchamber_prepare_start() {
   command -v "$OC_BIN" >/dev/null 2>&1 ||
     { launcher_error "openchamber binary '$OC_BIN' not found; install it with 'npm install -g @openchamber/web', put it on PATH, or set openchamber.bin"; return 1; }
   local effective="${TOOL_PACKAGE}"
-  if [[ "$RUNTIME" == bwrap ]]; then
+  if runtime_is_host "$RUNTIME"; then
     local hv; hv="$(detect_host_version opencode)"
     case "${hv#v}" in
       ''|1|1.*) effective="opencode-ai${hv:+@$hv}" ;;
@@ -296,8 +296,8 @@ openchamber_prepare_start() {
   case "$effective" in
     @opencode/cli*) ;;
     *)
-      if [[ "$RUNTIME" == bwrap ]]; then
-        launcher_error "openchamber requires OpenCode 2.0.20+; the host OpenCode is too old for --runtime bwrap; install OpenCode 2.0.20+"
+      if runtime_is_host "$RUNTIME"; then
+        launcher_error "openchamber requires OpenCode 2.0.20+; the host OpenCode is too old for --runtime $RUNTIME; install OpenCode 2.0.20+"
       else
         launcher_error "openchamber requires OpenCode 2.0.20+; use --tool opencode@2.x"
       fi
@@ -440,11 +440,11 @@ serve_state_get() {  # KEY
 }
 
 # Populate SERVER_PACKAGE, SERVER_COMMAND, and SERVE_HEALTH_PATH for the
-# resolved runtime. Docker uses the requested package; bwrap uses the host
-# OpenCode version (pins are ignored, matching interactive bwrap).
+# resolved runtime. Docker uses the requested package; host-native backends
+# (bwrap, seatbelt) use the host OpenCode version (pins are ignored).
 serve_resolve_shape() {
   case "$RUNTIME" in
-    bwrap)
+    bwrap|seatbelt)
       local hv; hv="$(detect_host_version opencode)"
       case "${hv#v}" in
         ''|1|1.*)
@@ -480,16 +480,16 @@ serve_resolve_shape() {
 # The env var the sandboxed server reads its password from (mirrors Docker's
 # choice): v1 uses OPENCODE_SERVER_PASSWORD; v2 uses OPENCODE_SERVER_PASSWORD
 # when the user set that, else OPENCODE_PASSWORD.
-serve_bwrap_pw_var() {  # PACKAGE
+serve_pw_var() {  # PACKAGE
   case "$1" in
     opencode-ai*) printf '%s' OPENCODE_SERVER_PASSWORD ;;
     *) if [[ -n "${OPENCODE_SERVER_PASSWORD:-}" ]]; then printf '%s' OPENCODE_SERVER_PASSWORD; else printf '%s' OPENCODE_PASSWORD; fi ;;
   esac
 }
 
-# Probe a detached bwrap server on loopback until it answers or the process
+# Probe a detached host server on loopback until it answers or the process
 # dies. PW is supplied through the environment, never argv. Returns 0 when ready.
-serve_probe_bwrap() {  # PW
+serve_probe_host() {  # PW
   local pw="$1" url_host="$SERVE_HOSTNAME"
   case "$url_host" in ""|0.0.0.0) url_host=127.0.0.1 ;; "::") url_host="::1" ;; esac
   local attempt
@@ -527,10 +527,12 @@ serve_probe_bwrap() {  # PW
   return 1
 }
 
-# Start a detached OpenCode server under bwrap. Returns 0 when ready.
-serve_start_bwrap() {
-  bwrap_available || return 1
-  local tool_path; tool_path="$(bwrap_resolve_host_tool opencode)" || return 1
+# Start a detached OpenCode server under a host-native backend. Returns 0 when ready.
+serve_start_host() {
+  [[ "$RUNTIME" == bwrap ]] && { bwrap_available || return 1; }
+  [[ "$RUNTIME" == seatbelt ]] && { seatbelt_available || return 1; }
+  local tool_path
+  tool_path="$(host_resolve_tool opencode "$RUNTIME")" || return 1
   serve_resolve_shape
 
   local pwfile="$SERVE_STATE_DIR/server-password" pw
@@ -540,26 +542,51 @@ serve_start_bwrap() {
   esac
   printf '%s' "$pw" > "$pwfile"
   chmod 600 "$pwfile"
-  local pw_var; pw_var="$(serve_bwrap_pw_var "$SERVER_PACKAGE")"
+  local pw_var; pw_var="$(serve_pw_var "$SERVER_PACKAGE")"
 
-  SANDBOX_BWRAP_PASSTHROUGH="$(resolve_list SANDBOX_BWRAP_PASSTHROUGH .bwrap.passthrough)"
-  SANDBOX_BWRAP_DENY="$(resolve_list SANDBOX_BWRAP_DENY .bwrap.deny)"
-  BWRAP_DETACHED=true
-  BWRAP_GENERATED_DIR="$SERVE_STATE_DIR"
-  BWRAP_SERVER_PASSWORD_FILE="$pwfile"
-  bwrap_assemble /bin/sh -c \
-    "export $pw_var=\"\$(cat /run/ai-sandbox/server-password)\"; exec \"\$0\" \"\$@\"" \
-    "$tool_path" "$SERVER_COMMAND" --hostname "$SERVE_HOSTNAME" --port "$SERVE_PORT"
+  local -a host_args=() host_env=()
+  case "$RUNTIME" in
+    bwrap)
+      SANDBOX_BWRAP_PASSTHROUGH="$(resolve_list SANDBOX_BWRAP_PASSTHROUGH .bwrap.passthrough)"
+      SANDBOX_BWRAP_DENY="$(resolve_list SANDBOX_BWRAP_DENY .bwrap.deny)"
+      BWRAP_DETACHED=true
+      BWRAP_GENERATED_DIR="$SERVE_STATE_DIR"
+      BWRAP_SERVER_PASSWORD_FILE="$pwfile"
+      bwrap_assemble /bin/sh -c \
+        "export $pw_var=\"\$(cat /run/ai-sandbox/server-password)\"; exec \"\$0\" \"\$@\"" \
+        "$tool_path" "$SERVER_COMMAND" --hostname "$SERVE_HOSTNAME" --port "$SERVE_PORT" ||
+        return 1
+      host_args=(bwrap "${BWRAP_ALL_ARGS[@]}")
+      ;;
+    seatbelt)
+      SANDBOX_SEATBELT_DENY="$(resolve_list SANDBOX_SEATBELT_DENY .seatbelt.deny)"
+      seatbelt_assemble /bin/sh -c \
+        "pwfile=\"\$1\"; shift; export $pw_var=\"\$(cat \"\$pwfile\")\"; exec \"\$@\"" \
+        _ "$pwfile" \
+        "$tool_path" "$SERVER_COMMAND" --hostname "$SERVE_HOSTNAME" --port "$SERVE_PORT" ||
+        return 1
+      host_args=("${SEATBELT_ALL_ARGS[@]}")
+      host_env=("${SEATBELT_ENV_ASSIGNMENTS[@]}")
+      ;;
+    *)
+      launcher_error "serve_start_host: unsupported runtime $RUNTIME"
+      return 1
+      ;;
+  esac
 
   local log="$SERVE_STATE_DIR/server.log" pgidfile="$SERVE_STATE_DIR/server.pgid"
   rm -f "$pgidfile"
-  setsid sh -c 'echo $$ > "$1"; shift; exec "$@"' _ "$pgidfile" bwrap "${BWRAP_ALL_ARGS[@]}" \
-    </dev/null >>"$log" 2>&1 &
+  local assignment
+  (
+    cd "$WORKSPACE_DIR" || exit 1
+    for assignment in "${host_env[@]}"; do export "$assignment"; done
+    host_detach "$pgidfile" "$log" "${host_args[@]}"
+  )
   local i
   for ((i=0; i<100; i++)); do [[ -s "$pgidfile" ]] && break; sleep 0.02; done
   SERVE_PGID="$(cat "$pgidfile" 2>/dev/null || true)"
   if [[ -z "$SERVE_PGID" ]]; then
-    launcher_error "failed to start the bwrap server; see $log"
+    launcher_error "failed to start the $RUNTIME server; see $log"
     return 1
   fi
   SERVE_STARTED=true
@@ -567,7 +594,7 @@ serve_start_bwrap() {
   # Record the server before probing so a never-ready server is still
   # recognizable and removable with 'serve stop'.
   if ! serve_state_write \
-    "runtime=bwrap" \
+    "runtime=$RUNTIME" \
     "package=$SERVER_PACKAGE" \
     "port=$SERVE_PORT" \
     "hostname=$SERVE_HOSTNAME" \
@@ -578,7 +605,7 @@ serve_start_bwrap() {
     return 1
   fi
 
-  if ! serve_probe_bwrap "$pw"; then
+  if ! serve_probe_host "$pw"; then
     launcher_error "OpenCode server did not become ready; see the OpenCode log and $log, then use 'oc-sandbox serve stop'"
     return 1
   fi
@@ -602,9 +629,9 @@ serve_running_url() {
   printf 'http://%s:%s' "$host" "$port"
 }
 
-# Stop a detached bwrap server: signal its recorded process group, escalate to
+# Stop a detached host server: signal its recorded process group, escalate to
 # SIGKILL if it lingers, then remove the state directory.
-serve_stop_bwrap() {
+serve_stop_host() {
   local pgid; pgid="$(serve_state_get pgid 2>/dev/null || true)"
   SERVE_STOP_WAS_RUNNING=false
   if [[ -n "$pgid" ]] && kill -0 -- "-$pgid" 2>/dev/null; then
@@ -630,14 +657,9 @@ serve_stop_bwrap() {
   return 0
 }
 
-# Open a TUI against a running bwrap server, in a second interactive sandbox
-# that shares the workspace and home layer.
-serve_attach_bwrap() {
-  bwrap_available || return 2
-  local tool_path; tool_path="$(bwrap_resolve_host_tool opencode)" || return 2
-  SANDBOX_BWRAP_PASSTHROUGH="$(resolve_list SANDBOX_BWRAP_PASSTHROUGH .bwrap.passthrough)"
-  SANDBOX_BWRAP_DENY="$(resolve_list SANDBOX_BWRAP_DENY .bwrap.deny)"
-
+# Open a TUI against a running host server, in a second interactive sandbox
+# that shares the workspace (and, for bwrap, the home layer).
+serve_attach_host() {
   local attach_host="$SERVE_HOSTNAME"
   [[ "$attach_host" == "0.0.0.0" ]] && attach_host=127.0.0.1
   local -a attach_args
@@ -647,18 +669,47 @@ serve_attach_bwrap() {
     *) launcher_error "server package metadata is missing"; return 2 ;;
   esac
 
-  BWRAP_DETACHED=false
-  local pwfile="$SERVE_STATE_DIR/server-password"
-  if [[ -n "${SERVE_PW_VAR:-}" && -f "$pwfile" ]]; then
-    BWRAP_SERVER_PASSWORD_FILE="$pwfile"
-    bwrap_assemble /bin/sh -c \
-      "export ${SERVE_PW_VAR}=\"\$(cat /run/ai-sandbox/server-password)\"; exec \"\$0\" \"\$@\"" \
-      "$tool_path" "${attach_args[@]}"
-  else
-    bwrap_assemble "$tool_path" "${attach_args[@]}"
-  fi
-  progress_stop
-  exec bwrap "${BWRAP_ALL_ARGS[@]}"
+  local tool_path pwfile="$SERVE_STATE_DIR/server-password"
+  tool_path="$(host_resolve_tool opencode "$SERVE_RUNTIME")" || return 2
+
+  case "$SERVE_RUNTIME" in
+    bwrap)
+      bwrap_available || return 2
+      SANDBOX_BWRAP_PASSTHROUGH="$(resolve_list SANDBOX_BWRAP_PASSTHROUGH .bwrap.passthrough)"
+      SANDBOX_BWRAP_DENY="$(resolve_list SANDBOX_BWRAP_DENY .bwrap.deny)"
+      BWRAP_DETACHED=false
+      if [[ -n "${SERVE_PW_VAR:-}" && -f "$pwfile" ]]; then
+        BWRAP_SERVER_PASSWORD_FILE="$pwfile"
+        bwrap_assemble /bin/sh -c \
+          "export ${SERVE_PW_VAR}=\"\$(cat /run/ai-sandbox/server-password)\"; exec \"\$0\" \"\$@\"" \
+          "$tool_path" "${attach_args[@]}"
+      else
+        bwrap_assemble "$tool_path" "${attach_args[@]}"
+      fi
+      progress_stop
+      exec bwrap "${BWRAP_ALL_ARGS[@]}"
+      ;;
+    seatbelt)
+      seatbelt_available || return 2
+      SANDBOX_SEATBELT_DENY="$(resolve_list SANDBOX_SEATBELT_DENY .seatbelt.deny)"
+      GENERATED_DIR="$SERVE_STATE_DIR"
+      if [[ -n "${SERVE_PW_VAR:-}" && -f "$pwfile" ]]; then
+        seatbelt_assemble /bin/sh -c \
+          "pwfile=\"\$1\"; shift; export ${SERVE_PW_VAR}=\"\$(cat \"\$pwfile\")\"; exec \"\$@\"" \
+          _ "$pwfile" "$tool_path" "${attach_args[@]}"
+      else
+        seatbelt_assemble "$tool_path" "${attach_args[@]}"
+      fi
+      seatbelt_export_env
+      progress_stop
+      cd "$WORKSPACE_DIR" || exit 2
+      exec "${SEATBELT_ALL_ARGS[@]}"
+      ;;
+    *)
+      launcher_error "unknown host server runtime '$SERVE_RUNTIME'"
+      return 2
+      ;;
+  esac
 }
 
 # True when NAME is already in the given list. Portable replacement for an
@@ -680,7 +731,7 @@ oc_sandbox_list() {
   local name_prefix="ai-sandbox-serve-${SANDBOX_UID}-"
   local -a srv_rows=() ui_rows=() out_rows=()
   local -a server_names=() ui_names=()
-  local d st ust ws pkg bind port st_status pgid n r name a b c e f g h
+  local d st ust ws pkg bind port be st_status pgid n r name a b c e f g h
 
   # Servers: bwrap records.
   if [[ -d "$state_root" ]]; then
@@ -699,7 +750,9 @@ oc_sandbox_list() {
         st_status=stale
       fi
       [[ -n "$ws" ]] || ws="unknown"
-      srv_rows+=("${name}|server|${ws}|bwrap|${pkg:--}|${bind:--}|${port:--}|${st_status}")
+      be="$(_state_get "$st" runtime 2>/dev/null || true)"
+      [[ -n "$be" ]] || be=bwrap
+      srv_rows+=("${name}|server|${ws}|${be}|${pkg:--}|${bind:--}|${port:--}|${st_status}")
       _name_in "$name" "${server_names[@]}" || server_names+=("$name")
     done
   fi
@@ -830,6 +883,9 @@ if [[ "$LIST_ACTION" == true ]]; then
   oc_sandbox_list
   exit $?
 fi
+if [[ "$SERVE_ACTION" == stop || "$SERVE_ACTION" == attach ]]; then
+  SANDBOX_RUNTIME_OPTIONAL=true
+fi
 launcher_init
 [[ "$SELECTED_TOOL" == opencode ]] || { launcher_error "oc-sandbox manages OpenCode only"; exit 2; }
 
@@ -869,9 +925,9 @@ if [[ "$SERVE_ACTION" == stop ]]; then
   fi
   progress_start "Stopping OpenCode server"
   if [[ -f "$SERVE_STATE_DIR/serve.state" ]]; then
-    if ! serve_stop_bwrap; then
+    if ! serve_stop_host; then
       progress_stop
-      printf '%s: error: could not stop the bwrap OpenCode server; state kept in %s\n' \
+      printf '%s: error: could not stop the host OpenCode server; state kept in %s\n' \
         "$PROG" "$SERVE_STATE_DIR" >&2
       exit 2
     fi
@@ -926,6 +982,8 @@ fi
 if [[ "$SERVE_ACTION" == attach ]]; then
   if [[ -f "$SERVE_STATE_DIR/serve.state" ]]; then
     SERVE_PACKAGE="$(serve_state_get package || true)"
+    SERVE_RUNTIME="$(serve_state_get runtime 2>/dev/null || true)"
+    [[ -n "$SERVE_RUNTIME" ]] || SERVE_RUNTIME=bwrap
     SERVE_PORT="$(serve_state_get port || true)"
     SERVE_HOSTNAME="$(serve_state_get hostname || true)"
     SERVE_PGID="$(serve_state_get pgid || true)"
@@ -934,7 +992,7 @@ if [[ "$SERVE_ACTION" == attach ]]; then
     if [[ -z "$SERVE_PGID" ]] || ! kill -0 -- "-$SERVE_PGID" 2>/dev/null; then
       launcher_error "server is not running for $WORKSPACE_DIR"; exit 2
     fi
-    serve_attach_bwrap
+    serve_attach_host
     exit $?
   fi
   SERVE_PORT="$(docker inspect -f '{{ index .Config.Labels "ai-sandbox.serve.port" }}' "$SERVE_NAME")" || { launcher_error "server is not running for $WORKSPACE_DIR"; exit 2; }
@@ -961,8 +1019,8 @@ if [[ "$SERVE_ACTION" == start ]]; then
     openchamber_prepare_start || exit 2
   fi
   serve_resolve_shape
-  if [[ "$RUNTIME" == bwrap && ( -n "${OPENCODE_VERSION:-}" || -n "${CLI_TOOL_VERSION:-}" ) ]]; then
-    warn_msg "version pins are ignored under --runtime bwrap; the host opencode is used."
+  if runtime_is_host "$RUNTIME"; then
+    warn_ignored_version_pins
   fi
   case "$SERVER_PACKAGE" in
     opencode-ai*)
@@ -1025,8 +1083,8 @@ launcher_prepare_run
 
 if [[ "$SERVE_ACTION" == start ]]; then
   if [[ "${SERVE_REUSE:-false}" != true ]]; then
-    if [[ "$RUNTIME" == bwrap ]]; then
-      serve_start_bwrap || exit 2
+    if runtime_is_host "$RUNTIME"; then
+      serve_start_host || exit 2
     else
   case "$SERVER_PACKAGE" in
     opencode-ai*)
