@@ -307,7 +307,7 @@ bwrap_prepare_git() {
   if [[ -n "${BWRAP_GENERATED_DIR:-}" ]]; then
     BWRAP_GITCONFIG="$(mktemp "$BWRAP_GENERATED_DIR/gitconfig.XXXXXX")"
   else
-    BWRAP_GITCONFIG="$(mktemp)"
+    BWRAP_GITCONFIG="$(mktemp "${TMPDIR:-/tmp}/ai-sandbox-gitconfig.XXXXXX")"
   fi
   cat > "$BWRAP_GITCONFIG" <<'EOF'
 [core]

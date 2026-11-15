@@ -661,14 +661,25 @@ serve_attach_bwrap() {
   exec bwrap "${BWRAP_ALL_ARGS[@]}"
 }
 
-# List the OpenCode servers and OpenChamber UIs oc-sandbox can find for this
+# True when NAME is already in the given list. Portable replacement for an
+# associative-array membership test (bash 3.2 has no `local -A`).
+_name_in() {  # NAME VALUE...
+  local needle="$1" value
+  shift
+  for value in "$@"; do
+    [[ "$value" == "$needle" ]] && return 0
+  done
+  return 1
+}
+
+# Print the OpenCode servers and OpenChamber UIs oc-sandbox can find for this
 # user, across both backends. Read-only.
 oc_sandbox_list() {
   progress_stop
   local state_root="${XDG_STATE_HOME:-$HOME/.local/state}/ai-sandbox/serve"
   local name_prefix="ai-sandbox-serve-${SANDBOX_UID}-"
   local -a srv_rows=() ui_rows=() out_rows=()
-  local -A server_names=() ui_names=()
+  local -a server_names=() ui_names=()
   local d st ust ws pkg bind port st_status pgid n r name a b c e f g h
 
   # Servers: bwrap records.
@@ -689,7 +700,7 @@ oc_sandbox_list() {
       fi
       [[ -n "$ws" ]] || ws="unknown"
       srv_rows+=("${name}|server|${ws}|bwrap|${pkg:--}|${bind:--}|${port:--}|${st_status}")
-      server_names[$name]=1
+      _name_in "$name" "${server_names[@]}" || server_names+=("$name")
     done
   fi
 
@@ -705,7 +716,7 @@ oc_sandbox_list() {
       st_status="$(docker inspect -f '{{.State.Status}}' "$n" 2>/dev/null || true)"
       [[ -n "$ws" ]] || ws="unknown"
       srv_rows+=("${n}|server|${ws}|docker|${pkg:--}|${bind:--}|${port:--}|${st_status:--}")
-      server_names[$n]=1
+      _name_in "$n" "${server_names[@]}" || server_names+=("$n")
     done < <(docker container ls -a --format '{{.Names}}' 2>/dev/null | grep -E "^${name_prefix}" || true)
   fi
 
@@ -722,18 +733,18 @@ oc_sandbox_list() {
       if _port_reachable "$bind" "$port"; then st_status=running; else st_status=stale; fi
       [[ -n "$ws" ]] || ws="unknown"
       ui_rows+=("${name}|openchamber|${ws}|host|-|${bind:--}|${port:--}|${st_status}")
-      ui_names[$name]=1
+      _name_in "$name" "${ui_names[@]}" || ui_names+=("$name")
     done
   fi
 
   for r in "${srv_rows[@]}"; do
     IFS='|' read -r name _ ws be pkg bind port st <<< "$r"
-    if [[ -n "${ui_names[$name]:-}" ]]; then link=openchamber; else link="-"; fi
+    if _name_in "$name" "${ui_names[@]}"; then link=openchamber; else link="-"; fi
     out_rows+=("server|${ws}|${be}|${pkg}|${bind}|${port}|${link}|${st}")
   done
   for r in "${ui_rows[@]}"; do
     IFS='|' read -r name _ ws be pkg bind port st <<< "$r"
-    if [[ -n "${server_names[$name]:-}" ]]; then link=server; else link="-"; fi
+    if _name_in "$name" "${server_names[@]}"; then link=server; else link="-"; fi
     out_rows+=("openchamber|${ws}|${be}|${pkg}|${bind}|${port}|${link}|${st}")
   done
 
@@ -742,7 +753,12 @@ oc_sandbox_list() {
     return 0
   fi
 
-  mapfile -t out_rows < <(printf '%s\n' "${out_rows[@]}" | sort)
+  local sorted_rows
+  sorted_rows="$(printf '%s\n' "${out_rows[@]}" | sort)"
+  out_rows=()
+  while IFS= read -r r; do
+    [[ -n "$r" ]] && out_rows+=("$r")
+  done <<< "$sorted_rows"
 
   local w_type=6 w_ws=9 w_be=7 w_pkg=7 w_bind=4 w_port=4 w_link=6 w_st=6
   for r in "${out_rows[@]}"; do

@@ -622,7 +622,7 @@ if [[ "${SERVE_REUSE:-false}" != true && ( -n "$SANDBOX_GIT_POLICY_ALLOW" || -n 
     if [[ -n "$GENERATED_DIR" ]]; then
         POLICY_FILE="$(mktemp "$GENERATED_DIR/policy.XXXXXX")"
     else
-        POLICY_FILE="$(mktemp)"
+        POLICY_FILE="$(mktemp "${TMPDIR:-/tmp}/ai-sandbox-policy.XXXXXX")"
     fi
     {
         echo "[allow]"
@@ -670,7 +670,7 @@ if [[ "$SANDBOX_BROWSER_ENABLED" == "true" ]]; then
     if [[ -n "$GENERATED_DIR" ]]; then
         MCP_CONFIG_FILE="$(mktemp "$GENERATED_DIR/mcp.XXXXXX")"
     else
-        MCP_CONFIG_FILE="$(mktemp)"
+        MCP_CONFIG_FILE="$(mktemp "${TMPDIR:-/tmp}/ai-sandbox-mcp.XXXXXX")"
     fi
     cat > "$MCP_CONFIG_FILE" <<EOF
 {
