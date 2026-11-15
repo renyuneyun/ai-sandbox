@@ -149,7 +149,7 @@ if parse_launcher_args --read-home=true >/dev/null 2>&1; then bad "parse: read-h
 WORKSPACE_CONFIG_VALID=false
 USER_CONFIG_VALID=false
 unset SANDBOX_RUNTIME SANDBOX_BWRAP_READ_HOME
-assert_eq "resolve_runtime: default docker" "docker" "$(resolve_runtime "")"
+assert_eq "resolve_runtime: default auto" "auto" "$(resolve_runtime "")"
 assert_eq "resolve_runtime: CLI wins" "bwrap" "$(resolve_runtime bwrap)"
 SANDBOX_RUNTIME=bwrap
 assert_eq "resolve_runtime: env" "bwrap" "$(resolve_runtime "")"
@@ -593,12 +593,13 @@ run_captured_launcher() {
     # custom stub (warm-up failure / SIGINT) may pre-create bin/docker; the
     # default capturing stub is only installed when none exists yet.
     if [[ ! -x "$capture_dir/bin/docker" ]]; then
-        printf '#!/bin/sh\nn=$(($(cat "$DOCKER_CAPTURE.count" 2>/dev/null || echo 0) + 1))\nprintf "%%s\\0" "$@" > "$DOCKER_CAPTURE.$n"\necho "$n" > "$DOCKER_CAPTURE.count"\ncp "$DOCKER_CAPTURE.$n" "$DOCKER_CAPTURE"\n' > "$capture_dir/bin/docker"
+        printf '#!/bin/sh\nif [ "$1" = "info" ]; then exit 0; fi\nn=$(($(cat "$DOCKER_CAPTURE.count" 2>/dev/null || echo 0) + 1))\nprintf "%%s\\0" "$@" > "$DOCKER_CAPTURE.$n"\necho "$n" > "$DOCKER_CAPTURE.count"\ncp "$DOCKER_CAPTURE.$n" "$DOCKER_CAPTURE"\n' > "$capture_dir/bin/docker"
         chmod +x "$capture_dir/bin/docker"
     fi
     DOCKER_CAPTURE="$capture_dir/docker.args" \
     HOME="$capture_dir/home" \
     XDG_CONFIG_HOME="$capture_dir/home/.config" \
+    SANDBOX_RUNTIME=docker \
     SANDBOX_UID=1234 \
     SANDBOX_GID=1234 \
     SANDBOX_USERNAME=tester \
@@ -1097,6 +1098,7 @@ run_launcher_stderr() {
     chmod +x "$capture_dir/bin/docker"
     HOME="$capture_dir/home" \
     XDG_CONFIG_HOME="$capture_dir/home/.config" \
+    SANDBOX_RUNTIME=docker \
     SANDBOX_UID=1234 \
     SANDBOX_GID=1234 \
     SANDBOX_USERNAME=tester \
@@ -1163,12 +1165,13 @@ run_entrypoint() {
     local edir; edir="$(mktemp -d)"
     PROFILE_TMP_DIRS+=("$edir")
     mkdir -p "$edir/bin" "$edir/home"
-    printf '#!/bin/sh\nprintf "%%s\\0" "$@" > "$DOCKER_CAPTURE"\n' > "$edir/bin/docker"
+    printf '#!/bin/sh\nif [ "$1" = "info" ]; then exit 0; fi\nprintf "%%s\\0" "$@" > "$DOCKER_CAPTURE"\n' > "$edir/bin/docker"
     chmod +x "$edir/bin/docker"
     ln -s "$LAUNCHER" "$edir/$name"
     DOCKER_CAPTURE="$edir/docker.args" \
     HOME="$edir/home" \
     XDG_CONFIG_HOME="$edir/home/.config" \
+    SANDBOX_RUNTIME=docker \
     SANDBOX_UID=1234 SANDBOX_GID=1234 SANDBOX_USERNAME=tester SANDBOX_HOME=/home/tester \
     SANDBOX_CLEANUP=false \
     CLAUDE_VERSION=entry-test CODEX_VERSION=entry-test OPENCODE_VERSION=entry-test \
@@ -1418,6 +1421,7 @@ PROFILE_TMP_DIRS+=("$CAPTURE_DIR_WARMFAIL")
 mkdir -p "$CAPTURE_DIR_WARMFAIL/bin"
 cat > "$CAPTURE_DIR_WARMFAIL/bin/docker" <<'EOF'
 #!/bin/sh
+if [ "$1" = "info" ]; then exit 0; fi
 n=$(($(cat "$DOCKER_CAPTURE.count" 2>/dev/null || echo 0) + 1))
 printf '%s\0' "$@" > "$DOCKER_CAPTURE.$n"
 echo "$n" > "$DOCKER_CAPTURE.count"
@@ -1470,6 +1474,7 @@ PROFILE_TMP_DIRS+=("$CAPTURE_DIR_WARM_QUIET")
 mkdir -p "$CAPTURE_DIR_WARM_QUIET/bin"
 cat > "$CAPTURE_DIR_WARM_QUIET/bin/docker" <<'EOF'
 #!/bin/sh
+if [ "$1" = "info" ]; then exit 0; fi
 n=$(($(cat "$DOCKER_CAPTURE.count" 2>/dev/null || echo 0) + 1))
 printf '%s\0' "$@" > "$DOCKER_CAPTURE.$n"
 echo "$n" > "$DOCKER_CAPTURE.count"
@@ -1505,6 +1510,7 @@ PROFILE_TMP_DIRS+=("$CAPTURE_DIR_WARMSIG")
 mkdir -p "$CAPTURE_DIR_WARMSIG/bin"
 cat > "$CAPTURE_DIR_WARMSIG/bin/docker" <<'EOF'
 #!/bin/sh
+if [ "$1" = "info" ]; then exit 0; fi
 n=$(($(cat "$DOCKER_CAPTURE.count" 2>/dev/null || echo 0) + 1))
 printf '%s\0' "$@" > "$DOCKER_CAPTURE.$n"
 echo "$n" > "$DOCKER_CAPTURE.count"
@@ -1804,6 +1810,7 @@ PROFILE_TMP_DIRS+=("$CAPTURE_DIR_CLEANUP")
 mkdir -p "$CAPTURE_DIR_CLEANUP/bin" "$CAPTURE_DIR_CLEANUP/home/tester/project"
 cat > "$CAPTURE_DIR_CLEANUP/bin/docker" <<'EOF'
 #!/bin/sh
+if [ "$1" = "info" ]; then exit 0; fi
 n=$(($(cat "$DOCKER_CAPTURE.count" 2>/dev/null || echo 0) + 1))
 printf '%s\0' "$@" > "$DOCKER_CAPTURE.$n"
 echo "$n" > "$DOCKER_CAPTURE.count"
@@ -1838,6 +1845,7 @@ PROFILE_TMP_DIRS+=("$CAPTURE_DIR_CLEANUP_FAIL")
 mkdir -p "$CAPTURE_DIR_CLEANUP_FAIL/bin" "$CAPTURE_DIR_CLEANUP_FAIL/home/tester/project"
 cat > "$CAPTURE_DIR_CLEANUP_FAIL/bin/docker" <<'EOF'
 #!/bin/sh
+if [ "$1" = "info" ]; then exit 0; fi
 n=$(($(cat "$DOCKER_CAPTURE.count" 2>/dev/null || echo 0) + 1))
 printf '%s\0' "$@" > "$DOCKER_CAPTURE.$n"
 echo "$n" > "$DOCKER_CAPTURE.count"
@@ -1899,6 +1907,60 @@ if [[ -s "$COMPLETION_FILE" ]]; then
 else
     bad "completion: bash completion file exists"
 fi
+
+# --- Runtime selection: platform-aware auto and explicit validation ---
+# Probe stubs: a directory whose bwrap/docker behave as requested.
+make_probe_path() {  # DIR BWRAP_RC DOCKER_RC
+    local dir="$1" brc="$2" drc="$3"
+    mkdir -p "$dir"
+    printf '#!/bin/sh\nexit %s\n' "$brc" > "$dir/bwrap"
+    printf '#!/bin/sh\nexit %s\n' "$drc" > "$dir/docker"
+    chmod +x "$dir/bwrap" "$dir/docker"
+}
+
+OLD_PATH="$PATH"
+TMP_PROBE_OK="$(mktemp -d)"; PROFILE_TMP_DIRS+=("$TMP_PROBE_OK")
+TMP_PROBE_FALLBACK="$(mktemp -d)"; PROFILE_TMP_DIRS+=("$TMP_PROBE_FALLBACK")
+TMP_PROBE_NONE="$(mktemp -d)"; PROFILE_TMP_DIRS+=("$TMP_PROBE_NONE")
+TMP_PROBE_OTHER="$(mktemp -d)"; PROFILE_TMP_DIRS+=("$TMP_PROBE_OTHER")
+
+PLATFORM=linux
+RUNTIME=""
+make_probe_path "$TMP_PROBE_OK" 0 0
+PATH="$TMP_PROBE_OK:$OLD_PATH"
+select_runtime auto >/dev/null 2>&1 && code=0 || code=$?
+assert_eq "runtime: linux auto prefers bwrap" "0:${RUNTIME}" "$code:bwrap"
+
+make_probe_path "$TMP_PROBE_FALLBACK" 1 0
+PATH="$TMP_PROBE_FALLBACK:$OLD_PATH"
+FALLBACK_ERR_FILE="$(mktemp)"; PROFILE_TMP_DIRS+=("$FALLBACK_ERR_FILE")
+select_runtime auto >/dev/null 2>"$FALLBACK_ERR_FILE" && code=0 || code=$?
+fallback_err="$(cat "$FALLBACK_ERR_FILE")"
+assert_eq "runtime: linux auto falls back to docker" "0:docker" "$code:$RUNTIME"
+[[ "$fallback_err" == *"bwrap is not installed"* || "$fallback_err" == *"cannot create a sandbox"* ]] &&
+  ok "runtime: fallback names the skipped backend" ||
+  bad "runtime: fallback warning ($fallback_err)"
+
+make_probe_path "$TMP_PROBE_NONE" 1 1
+PATH="$TMP_PROBE_NONE:$OLD_PATH"
+none_err="$(select_runtime auto 2>&1)" && code=0 || code=$?
+assert_eq "runtime: auto with no backend fails closed" "2" "$code"
+[[ "$none_err" == *"bwrap"* && "$none_err" == *"docker"* ]] &&
+  ok "runtime: fail-closed error lists every candidate" ||
+  bad "runtime: fail-closed error ($none_err)"
+
+PLATFORM=linux
+cross_err="$(select_runtime seatbelt 2>&1)" && code=0 || code=$?
+assert_eq "runtime: seatbelt is rejected on linux" "2" "$code"
+[[ "$cross_err" == *"macOS"* ]] && ok "runtime: cross-platform error names macOS" ||
+  bad "runtime: cross-platform error ($cross_err)"
+
+PLATFORM=other
+make_probe_path "$TMP_PROBE_OTHER" 0 0
+PATH="$TMP_PROBE_OTHER:$OLD_PATH"
+select_runtime auto >/dev/null 2>&1 && code=0 || code=$?
+assert_eq "runtime: other platforms use docker" "0:docker" "$code:$RUNTIME"
+PATH="$OLD_PATH"
 
 echo "$pass passed, $fail failed"
 [[ $fail -eq 0 ]]

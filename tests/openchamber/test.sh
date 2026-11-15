@@ -16,6 +16,7 @@ mkdir -p "$TMP/dockerbin" "$TMP/ocbin" "$TMP/home" "$TMP/project"
 # --- stub docker (mirrors tests/serve/test.sh) ---
 cat > "$TMP/dockerbin/docker" <<'EOF'
 #!/usr/bin/env bash
+if [ "$1" = "info" ]; then exit 0; fi
 printf '%s\0' "$@" >> "$DOCKER_CALLS"
 printf '\n' >> "$DOCKER_CALLS"
 case " $* " in
@@ -74,6 +75,7 @@ run_launcher() {
     PATH="${TEST_PATH_PREFIX:-$TMP/dockerbin:$TMP/ocbin}:$PATH" \
     DOCKER_CALLS="$TMP/dcalls" OPENCHAMBER_ARGV="$TMP/oargv" OPENCHAMBER_ENV="$TMP/oenv" \
     SANDBOX_PROGRESS="${TEST_SANDBOX_PROGRESS:-false}" SANDBOX_CLEANUP=false \
+    SANDBOX_RUNTIME=${TEST_SANDBOX_RUNTIME:-docker} \
     SANDBOX_UID=1234 SANDBOX_GID=1234 SANDBOX_USERNAME=tester SANDBOX_HOME=/home/tester \
     OPENCODE_VERSION=1.18.31 \
     OPENCODE_SERVER_PASSWORD="${TEST_SERVER_PASSWORD-test password}" \
@@ -122,6 +124,7 @@ run_bwrap() {  # ARGS...
     PATH="$TMP/bwrapbin:$TMP/dockerbin:$TMP/ocbin:$PATH" BWRAP_CALLS="$TMP/bwcalls" \
     DOCKER_CALLS="$TMP/dcalls" OPENCHAMBER_ARGV="$TMP/oargv" OPENCHAMBER_ENV="$TMP/oenv" \
     SANDBOX_PROGRESS="${TEST_SANDBOX_PROGRESS:-false}" SANDBOX_CLEANUP=false \
+    SANDBOX_RUNTIME=${TEST_SANDBOX_RUNTIME:-docker} \
     SANDBOX_UID=1234 SANDBOX_GID=1234 SANDBOX_USERNAME=tester SANDBOX_HOME=/home/tester \
     OPENCODE_STUB_VERSION="${OPENCODE_STUB_VERSION:-2.0.26}" \
     OPENCODE_SERVER_PASSWORD="${TEST_SERVER_PASSWORD-test password}" \

@@ -9,6 +9,7 @@ mkdir -p "$TMP/bin" "$TMP/home" "$TMP/project"
 
 cat > "$TMP/bin/docker" <<'EOF'
 #!/usr/bin/env bash
+if [ "$1" = "info" ]; then exit 0; fi
 printf '%s\0' "$@" >> "$DOCKER_CALLS"
 printf '\n' >> "$DOCKER_CALLS"
 case " $* " in
@@ -47,6 +48,7 @@ run_launcher() {
   env HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" \
     PATH="$TMP/bin:$PATH" DOCKER_CALLS="$TMP/calls" \
     SANDBOX_PROGRESS=false SANDBOX_CLEANUP=false \
+    SANDBOX_RUNTIME=${TEST_SANDBOX_RUNTIME:-docker} \
     SANDBOX_UID=1234 SANDBOX_GID=1234 SANDBOX_USERNAME=tester SANDBOX_HOME=/home/tester \
     OPENCODE_VERSION=1.18.31 OPENCODE_SERVER_PASSWORD="${TEST_SERVER_PASSWORD-test password}" \
     OPENCODE_PASSWORD="${TEST_OPENCODE_PASSWORD-}" \
@@ -94,6 +96,7 @@ run_bwrap() {  # ARGS...
   env HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" \
     PATH="$TMP/bin:$PATH" BWRAP_CALLS="$TMP/bwcalls" \
     SANDBOX_PROGRESS=false SANDBOX_CLEANUP=false \
+    SANDBOX_RUNTIME=${TEST_SANDBOX_RUNTIME:-docker} \
     SANDBOX_UID=1234 SANDBOX_GID=1234 SANDBOX_USERNAME=tester SANDBOX_HOME=/home/tester \
     OPENCODE_STUB_VERSION="${OPENCODE_STUB_VERSION:-2.0.26}" \
     NODE_STUB_RC="${NODE_STUB_RC:-0}" \

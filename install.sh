@@ -32,7 +32,7 @@ install -m755 "$SCRIPT_DIR/share/ai-sandbox/playwright-mcp" "$DATA_DIR/playwrigh
 
 # Shared shell library sourced by bin/ai-sandbox and bin/oc-sandbox.
 mkdir -p "$DATA_DIR/lib"
-for _lib in common mounts docker bwrap; do
+for _lib in common mounts docker bwrap host; do
     install -m644 "$SCRIPT_DIR/share/ai-sandbox/lib/$_lib.sh" "$DATA_DIR/lib/$_lib.sh"
 done
 

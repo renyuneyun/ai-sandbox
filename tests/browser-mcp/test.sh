@@ -50,7 +50,7 @@ unset SANDBOX_BROWSER_MCP_URL
 CAPTURE_DIR="$(mktemp -d)"
 TMPDIRS+=("$CAPTURE_DIR")
 mkdir -p "$CAPTURE_DIR/bin" "$CAPTURE_DIR/home"
-printf '#!/bin/sh\nprintf "%%s\\0" "$@" > "$DOCKER_CAPTURE"\n' > "$CAPTURE_DIR/bin/docker"
+printf '#!/bin/sh\nif [ "$1" = "info" ]; then exit 0; fi\nprintf "%%s\\0" "$@" > "$DOCKER_CAPTURE"\n' > "$CAPTURE_DIR/bin/docker"
 chmod +x "$CAPTURE_DIR/bin/docker"
 DOCKER_CAPTURE="$CAPTURE_DIR/docker.args" \
 HOME="$CAPTURE_DIR/home" \
@@ -60,6 +60,7 @@ SANDBOX_GID=1234 \
 SANDBOX_USERNAME=tester \
 SANDBOX_HOME=/home/tester \
 SANDBOX_CLEANUP=false \
+SANDBOX_RUNTIME=docker \
 CLAUDE_VERSION=integration-test \
 CODEX_VERSION=integration-test \
 OPENCODE_VERSION=integration-test \

@@ -268,14 +268,15 @@ resolve_git_preset() {
   echo "$selected"
 }
 
-# Resolve the runtime backend name. CLI --runtime wins, else env > workspace >
-# user > default (docker). Validation against the supported set happens in main.
+# Resolve the runtime backend setting. CLI --runtime wins, else env > workspace
+# > user > default (auto). Validation and availability probing happen in
+# select_runtime during launcher_init.
 resolve_runtime() {  # CLI_VALUE
   local cli_value="$1" selected
   if [[ -n "$cli_value" ]]; then
     selected="$cli_value"
   else
-    selected="$(resolve SANDBOX_RUNTIME .runtime docker)"
+    selected="$(resolve SANDBOX_RUNTIME .runtime auto)"
   fi
   echo "$selected"
 }
@@ -468,6 +469,20 @@ resolve_workspace() {
   return 0
 }
 
+# Warn once when a version pin cannot apply to a host-native backend.
+warn_ignored_version_pins() {
+  local pins=""
+  case "$SELECTED_TOOL" in
+    claude)   pins="${CLAUDE_VERSION:-}${CLI_TOOL_VERSION:-}" ;;
+    codex)    pins="${CODEX_VERSION:-}${CLI_TOOL_VERSION:-}" ;;
+    opencode) pins="${OPENCODE_VERSION:-}${CLI_TOOL_VERSION:-}" ;;
+  esac
+  if [[ -n "$pins" && "$RUNTIME" != docker ]]; then
+    warn_msg "version pins are ignored under --runtime $RUNTIME; the host $SELECTED_TOOL is used."
+  fi
+  return 0
+}
+
 # One-time launcher setup shared by both commands. Consumes the CLI_*
 # globals set by the entry script's parser. Returns 2 on a bad runtime.
 launcher_init() {
@@ -496,11 +511,19 @@ launcher_init() {
   # in the current shell so a bundled @version lands in CLI_TOOL_VERSION.
   resolve_tool "$CLI_TOOL" >/dev/null || return 2
   SELECTED_TOOL="$CLI_RESOLVED_TOOL"
-  RUNTIME="$(resolve_runtime "$CLI_RUNTIME")"
-  case "$RUNTIME" in
-    docker|bwrap) ;;
-    *) launcher_error "unsupported runtime '$RUNTIME'; supported runtimes: docker, bwrap"; return 2 ;;
-  esac
+  CONFIGURED_RUNTIME="$(resolve_runtime "$CLI_RUNTIME")"
+  PLATFORM="$(host_platform)"
+  if [[ "${SANDBOX_RUNTIME_OPTIONAL:-false}" == "true" ]]; then
+    # stop/attach do not start a sandbox (attach uses the recorded backend), so
+    # an unusable backend must not block cleanup or attaching.
+    RUNTIME="$CONFIGURED_RUNTIME"
+    [[ "$RUNTIME" == "auto" ]] && RUNTIME=docker
+  else
+    select_runtime "$CONFIGURED_RUNTIME" || return 2
+  fi
+  if [[ "$PLATFORM" == macos && "$RUNTIME" == docker ]]; then
+    warn_msg "Docker on macOS requires Docker Desktop; host networking is opt-in and cannot bind host IPs, and the browser service is Linux-only."
+  fi
   # Browser integration. Resolved here so the progress plan knows whether the
   # reachability probe is part of this launch.
   SANDBOX_BROWSER_ENABLED="$(resolve SANDBOX_BROWSER_ENABLED .browser.enabled false)"
@@ -526,8 +549,8 @@ launcher_init() {
 
   configure_tool "$SELECTED_TOOL"
   READ_HOME="$(resolve_read_home "$CLI_READ_HOME")"
-  if [[ "$RUNTIME" == docker && "$CLI_READ_HOME" == true ]]; then
-    warn_msg "--read-home has no effect with --runtime docker (it is ignored)."
+  if [[ "$RUNTIME" != bwrap && "$CLI_READ_HOME" == true ]]; then
+    warn_msg "--read-home has no effect with --runtime $RUNTIME (it is ignored)."
   fi
   # Proxy environment passthrough applies to npx and every tool profile.
   SANDBOX_PROXY_ENV_PASSTHROUGH="$(resolve SANDBOX_PROXY_ENV_PASSTHROUGH .proxy.env_passthrough true)"
@@ -692,8 +715,12 @@ EOF
     # Hint how to start the on-host browser service when it is not reachable.
     if ! browser_endpoint_reachable "$SANDBOX_BROWSER_MCP_URL"; then
         warn_msg "browser MCP endpoint $SANDBOX_BROWSER_MCP_URL is not reachable."
-        warn_msg "to use the on-host browser, start the service with:"
-        warn_msg "  systemctl --user enable --now ai-sandbox-playwright"
+        warn_msg "to use the on-host browser:"
+        if [[ "${PLATFORM:-linux}" == macos ]]; then
+            warn_msg "  start a Playwright MCP HTTP server on the host (see README) and point browser.mcp_url at it"
+        else
+            warn_msg "  systemctl --user enable --now ai-sandbox-playwright"
+        fi
     fi
 fi
 

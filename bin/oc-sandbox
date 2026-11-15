@@ -11,7 +11,7 @@ if [[ ! -f "$SANDBOX_COMPOSE_DIR/lib/common.sh" ]]; then
   echo "$PROG: error: cannot find the shared library under $SANDBOX_COMPOSE_DIR/lib; set AI_SANDBOX_DIR to a full install/data directory (docker-compose.yml + lib/)" >&2
   exit 2
 fi
-for _mod in common mounts docker bwrap; do
+for _mod in common mounts docker bwrap host; do
   # shellcheck source=/dev/null
   source "$SANDBOX_COMPOSE_DIR/lib/$_mod.sh"
 done
@@ -152,7 +152,7 @@ parse_oc_args() {
         shift 2
         ;;
       --runtime)
-        (($# >= 2)) || { launcher_error "--runtime requires docker or bwrap"; return; }
+        (($# >= 2)) || { launcher_error "--runtime requires auto, docker or bwrap"; return; }
         CLI_RUNTIME="$2"
         shift 2
         ;;
