@@ -124,6 +124,32 @@ awk '
 ' "$TMP/quoted.sb" && ok "seatbelt profile stays balanced with quoted paths" ||
   bad "seatbelt profile balance with quoted paths"
 
+# Configured tool paths are granted even before the tool creates them.
+CLAUDE_CONFIG_PASSTHROUGH=true
+CLAUDE_CONFIG_DIR="$HOME_DIR/.claude-fresh"
+CLAUDE_CONFIG_FILE="$HOME_DIR/.claude-fresh.json"
+CODEX_CONFIG_PASSTHROUGH=true
+CODEX_CONFIG_DIR="$HOME_DIR/.codex-fresh"
+OPENCODE_CONFIG_PASSTHROUGH=true
+OPENCODE_DATA_PASSTHROUGH=true
+OPENCODE_CACHE_PASSTHROUGH=true
+OPENCODE_CONFIG_DIR="$HOME_DIR/.config-fresh/opencode"
+OPENCODE_DATA_DIR="$HOME_DIR/.data-fresh/opencode"
+OPENCODE_CACHE_DIR="$HOME_DIR/.cache-fresh/opencode"
+seatbelt_collect_grants
+seatbelt_grant_configured_tool_paths
+seatbelt_generate_profile "$TMP/fresh.sb"
+grep -qF "(subpath \"$(host_canonicalize_path "$CLAUDE_CONFIG_DIR")\")" "$TMP/fresh.sb" &&
+  ok "seatbelt profile grants an absent tool config dir" || bad "seatbelt profile absent config dir"
+grep -qF "(literal \"$(host_canonicalize_path "$CLAUDE_CONFIG_FILE")\")" "$TMP/fresh.sb" &&
+  ok "seatbelt profile grants an absent tool config file" || bad "seatbelt profile absent config file"
+grep -qF "(subpath \"$(host_canonicalize_path "$OPENCODE_CACHE_DIR")\")" "$TMP/fresh.sb" &&
+  ok "seatbelt profile grants absent tool cache dirs" || bad "seatbelt profile absent cache dir"
+unset CLAUDE_CONFIG_PASSTHROUGH CLAUDE_CONFIG_DIR CLAUDE_CONFIG_FILE \
+  CODEX_CONFIG_PASSTHROUGH CODEX_CONFIG_DIR \
+  OPENCODE_CONFIG_PASSTHROUGH OPENCODE_DATA_PASSTHROUGH OPENCODE_CACHE_PASSTHROUGH \
+  OPENCODE_CONFIG_DIR OPENCODE_DATA_DIR OPENCODE_CACHE_DIR
+
 # S-expression sanity: balanced parens, no unclosed string. `;` starts an
 # SBPL comment; `#"..."` raw strings are treated as strings too.
 awk '
@@ -152,6 +178,11 @@ if ( seatbelt_deny_add $'bad\npath' ) 2>/dev/null; then
   bad "seatbelt profile rejects newline in a path"
 else
   ok "seatbelt profile rejects newline in a path"
+fi
+if ( seatbelt_deny_add $'bad\rpath' ) 2>/dev/null; then
+  bad "seatbelt profile rejects control bytes in a path"
+else
+  ok "seatbelt profile rejects control bytes in a path"
 fi
 
 # --- argv/env assembly: pinned binary, profile file, no secrets in argv ---
@@ -194,6 +225,17 @@ argv_joined="$(printf '<%s>' "${SEATBELT_ALL_ARGS[@]}")"
 env_joined="$(printf '<%s>' "${SEATBELT_ENV_ASSIGNMENTS[@]}")"
 [[ "$env_joined" == *"<ANTHROPIC_API_KEY=sk-secret>"* ]] &&
   ok "seatbelt forwards tool env in-process" || bad "seatbelt tool env forwarding"
+
+# The full assemble path keeps credentials out of argv too.
+TOOL_ENV_ARGS=(-e 'ANTHROPIC_API_KEY=sk-assemble-secret')
+PROXY_ENV_ARGS=(-e 'HTTPS_PROXY=http://user:assemble-secret@proxy')
+seatbelt_assemble "/usr/local/bin/claude"
+argv_joined="$(printf '<%s>' "${SEATBELT_ALL_ARGS[@]}")"
+[[ "$argv_joined" != *"sk-assemble-secret"* && "$argv_joined" != *"assemble-secret@proxy"* ]] &&
+  ok "seatbelt assemble never puts credentials in argv" || bad "seatbelt assemble leaked credentials"
+env_joined="$(printf '<%s>' "${SEATBELT_ENV_ASSIGNMENTS[@]}")"
+[[ "$env_joined" == *"<ANTHROPIC_API_KEY=sk-assemble-secret>"* ]] &&
+  ok "seatbelt assemble forwards credentials via env" || bad "seatbelt assemble env forwarding"
 
 unset TOOL_ENV_ARGS PROXY_ENV_ARGS
 

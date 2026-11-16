@@ -27,11 +27,17 @@ seatbelt_regex_quote() {  # STR
   printf '%s' "$out"
 }
 
-# Reject paths SBPL cannot represent safely.
+# Reject paths SBPL cannot represent safely (any ASCII control byte).
 _seatbelt_check_path() {  # PATH
-  case "$1" in
-    *$'\n'*) launcher_error "cannot represent a path containing a newline in the Seatbelt profile: $1"; return 1 ;;
-  esac
+  local i n c
+  for ((i = 0; i < ${#1}; i++)); do
+    c="${1:i:1}"
+    n="$(printf '%d' "'$c" 2>/dev/null)" || n=0
+    if (( n < 32 || n == 127 )); then
+      launcher_error "cannot represent a path containing a control character in the Seatbelt profile: $1"
+      return 1
+    fi
+  done
   return 0
 }
 
@@ -80,6 +86,49 @@ seatbelt_collect_grants() {  # ARGS...
   _seatbelt_add_builtin_write_roots
   SEATBELT_WRITE_DIRS=("${GRANT_WRITE_DIRS[@]}")
   SEATBELT_WRITE_FILES=("${GRANT_WRITE_FILES[@]}")
+  return 0
+}
+
+_seatbelt_add_dir() {  # PATH
+  local existing
+  for existing in "${SEATBELT_WRITE_DIRS[@]}"; do
+    [[ "$existing" == "$1" ]] && return 0
+  done
+  SEATBELT_WRITE_DIRS+=("$1")
+}
+
+_seatbelt_add_file() {  # PATH
+  local existing
+  for existing in "${SEATBELT_WRITE_FILES[@]}"; do
+    [[ "$existing" == "$1" ]] && return 0
+  done
+  SEATBELT_WRITE_FILES+=("$1")
+}
+
+# Grant the configured tool config/data/cache paths even when they do not exist
+# yet: on a fresh macOS account the tool must be able to create its own config.
+# The *_PASSTHROUGH/…_DIR/…_FILE globals are set by configure_tool for the
+# selected tool only; an unset tool simply contributes nothing.
+seatbelt_grant_configured_tool_paths() {
+  local p
+  if [[ "${CLAUDE_CONFIG_PASSTHROUGH:-}" == "true" ]]; then
+    [[ -n "${CLAUDE_CONFIG_DIR:-}" ]] &&
+      _seatbelt_add_dir "$(host_canonicalize_path "$CLAUDE_CONFIG_DIR")"
+    [[ -n "${CLAUDE_CONFIG_FILE:-}" ]] &&
+      _seatbelt_add_file "$(host_canonicalize_path "$CLAUDE_CONFIG_FILE")"
+  fi
+  if [[ "${CODEX_CONFIG_PASSTHROUGH:-}" == "true" && -n "${CODEX_CONFIG_DIR:-}" ]]; then
+    _seatbelt_add_dir "$(host_canonicalize_path "$CODEX_CONFIG_DIR")"
+  fi
+  if [[ "${OPENCODE_CONFIG_PASSTHROUGH:-}" == "true" && -n "${OPENCODE_CONFIG_DIR:-}" ]]; then
+    _seatbelt_add_dir "$(host_canonicalize_path "$OPENCODE_CONFIG_DIR")"
+  fi
+  if [[ "${OPENCODE_DATA_PASSTHROUGH:-}" == "true" && -n "${OPENCODE_DATA_DIR:-}" ]]; then
+    _seatbelt_add_dir "$(host_canonicalize_path "$OPENCODE_DATA_DIR")"
+  fi
+  if [[ "${OPENCODE_CACHE_PASSTHROUGH:-}" == "true" && -n "${OPENCODE_CACHE_DIR:-}" ]]; then
+    _seatbelt_add_dir "$(host_canonicalize_path "$OPENCODE_CACHE_DIR")"
+  fi
   return 0
 }
 
@@ -205,6 +254,7 @@ seatbelt_assemble() {  # TOOL_PATH ARGS...
   seatbelt_collect_grants \
     "${TOOL_VOLUME_ARGS[@]}" "${GIT_VOLUME_ARGS[@]}" \
     "${EXTRA_MOUNT_VOLUME_ARGS[@]}"
+  seatbelt_grant_configured_tool_paths
   seatbelt_generate_profile "$SEATBELT_PROFILE_FILE" || return 1
   seatbelt_prepare_git || return 1
   seatbelt_prepare_env
