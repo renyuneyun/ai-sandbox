@@ -1645,8 +1645,11 @@ if declare -F bwrap_prepare_base >/dev/null; then
   # when the host uses such a symlink; static or missing resolv.conf is a no-op.
   RESOLV_REAL="$(readlink -f /etc/resolv.conf 2>/dev/null)" || RESOLV_REAL=""
   if [[ -n "$RESOLV_REAL" && -f "$RESOLV_REAL" && "$RESOLV_REAL" != "/etc/resolv.conf" ]]; then
-    [[ "$BASE_JOINED" == *"<--ro-bind><$RESOLV_REAL><$RESOLV_REAL>"* ]] &&
-      ok "bwrap base: symlinked resolv.conf target is bound" ||
+    # The directory is bound (not the file) because a file bind over a
+    # destination that does not exist yet fails inside the namespace.
+    RESOLV_DIR="$(dirname "$RESOLV_REAL")"
+    [[ "$BASE_JOINED" == *"<--ro-bind><$RESOLV_DIR><$RESOLV_DIR>"* ]] &&
+      ok "bwrap base: symlinked resolv.conf directory is bound" ||
       bad "bwrap base: resolv.conf target not bound ($BASE_JOINED)"
   fi
 
@@ -1961,6 +1964,17 @@ PATH="$TMP_PROBE_OTHER:$OLD_PATH"
 select_runtime auto >/dev/null 2>&1 && code=0 || code=$?
 assert_eq "runtime: other platforms use docker" "0:docker" "$code:$RUNTIME"
 PATH="$OLD_PATH"
+
+# --- CLI surface: help and completions document auto/seatbelt ---
+ai_help="$(bash "$LAUNCHER" --help 2>&1)"
+[[ "$ai_help" == *"auto|docker|bwrap|seatbelt"* ]] &&
+  ok "help: ai-sandbox lists every runtime" || bad "help: ai-sandbox runtime list"
+for comp in "$SCRIPT_DIR/../../share/ai-sandbox/completions/ai-sandbox.bash" \
+            "$SCRIPT_DIR/../../share/ai-sandbox/completions/_ai-sandbox"; do
+  grep -q 'seatbelt' "$comp" && grep -q 'auto' "$comp" &&
+    ok "completion: $(basename "$comp") lists every runtime" ||
+    bad "completion: $(basename "$comp") runtime list"
+done
 
 echo "$pass passed, $fail failed"
 [[ $fail -eq 0 ]]

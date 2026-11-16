@@ -223,7 +223,22 @@ bwrap_prepare_base() {
   local resolv_real
   resolv_real="$(readlink -f /etc/resolv.conf 2>/dev/null)" || resolv_real=""
   if [[ -n "$resolv_real" && -f "$resolv_real" && "$resolv_real" != "/etc/resolv.conf" ]]; then
-    BWRAP_BASE_ARGS+=(--ro-bind "$resolv_real" "$resolv_real")
+    # The target may live under a directory the sandbox does not bind (e.g.
+    # /run/systemd/resolve). Bind the resolver's directory read-only (a file
+    # bind over a not-yet-existing destination fails) and create each ancestor
+    # first, so /etc/resolv.conf's symlink resolves inside the sandbox.
+    local resolv_dir d
+    resolv_dir="$(dirname "$resolv_real")"
+    local -a resolv_dirs=()
+    d="$resolv_dir"
+    while [[ "$d" != "/" && "$d" != "." ]]; do
+      resolv_dirs=("$d" "${resolv_dirs[@]}")
+      d="$(dirname "$d")"
+    done
+    for d in "${resolv_dirs[@]}"; do
+      BWRAP_BASE_ARGS+=(--dir "$d")
+    done
+    BWRAP_BASE_ARGS+=(--ro-bind "$resolv_dir" "$resolv_dir")
   fi
 
   # 2. Runtime directories.
