@@ -1,0 +1,80 @@
+---
+title: AI Sandbox
+description: 在 Docker 或 bubblewrap 沙箱中运行 Claude Code、Codex CLI 与 OpenCode：只挂载工作区，并用脚本确定性地拦截危险的 git 操作。
+template: splash
+editUrl: https://github.com/renyuneyun/ai-sandbox/edit/main/website/src/content/docs/zh-cn/index.mdx
+sidebar:
+  hidden: true
+hero:
+  title: 让编码代理待在沙箱里。
+  tagline: 在 Docker 或 bubblewrap 中运行 Claude Code、Codex CLI 或 OpenCode。宿主机只挂载目标工作区，危险的 git 操作由策略脚本拦截，而不是交给分类器去猜。
+  image:
+    file: ../../../assets/logo.svg
+    alt: 盾牌中的终端提示符
+  actions:
+    - text: 快速开始
+      link: '#安装与运行'
+      icon: right-arrow
+    - text: 在 GitHub 上查看
+      link: https://github.com/renyuneyun/ai-sandbox
+      icon: external
+      variant: minimal
+---
+
+import { Aside, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+export const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+
+## 代理能碰到的东西，都在沙箱里
+
+一条命令即可启动代理：工作区读写挂载、独立的持久 home 卷，宿主机的其余部分不可见。
+这里没有需要你信任的授权提示：挂载、用户身份和 git 操作都由启动器和 git 包装脚本强制执行。
+
+<CardGrid>
+  <LinkCard
+    title="只挂载工作区"
+    description="只有目标项目可见。Docker 容器不共享其他宿主机路径；bubblewrap 则在只读系统之上叠加私有 home。"
+    href={`${base}zh-cn/architecture/#overview`}
+  />
+  <LinkCard
+    title="确定性的 git 策略"
+    description="push、reset --hard、rebase 和改写历史的底层命令由包装脚本拒绝；commit、add、fetch、merge 等操作照常可用。"
+    href={`${base}zh-cn/configuration/#git-policy`}
+  />
+  <LinkCard
+    title="三种代理 CLI"
+    description="Claude Code（默认）、Codex CLI 和 OpenCode v1/v2，另有 oc-sandbox 提供服务器模式与 OpenChamber UI。"
+    href={`${base}zh-cn/quickstart/#运行`}
+  />
+  <LinkCard
+    title="两种运行时"
+    description="默认使用 Docker 与 Compose；也可用 bubblewrap 复用宿主机工具链，获得无需 root 的沙箱。"
+    href={`${base}zh-cn/quickstart/#其他运行时`}
+  />
+</CardGrid>
+
+## 安装与运行
+
+```sh title="安装"
+git clone https://github.com/renyuneyun/ai-sandbox.git
+cd ai-sandbox
+sudo ./install.sh   # 或：PREFIX=~/.local ./install.sh
+```
+
+```sh title="运行"
+asb ~/projects/my-app                  # Claude Code
+asb --tool codex ~/projects/my-app     # Codex CLI
+asb --tool opencode ~/projects/my-app  # OpenCode
+```
+
+<Aside type="note" title="为什么用白盒沙箱？">
+  分类器只能估计代理可能会做什么；挂载表和 git 包装脚本能确切说明它被允许做什么。
+  ai-sandbox 选择可问责性：策略是写下来的、可审阅的、可复现的。
+</Aside>
+
+先读 <a href={`${base}zh-cn/quickstart/`}>快速开始</a>了解中文上手指南，或直接查看
+<a href={`${base}zh-cn/configuration/#git-policy`}>git 策略</a>与
+<a href={`${base}zh-cn/configuration/`}>完整配置参考</a>。
+未翻译的页面会以英文显示，并给出提示。
+
+本项目以 <a href="https://github.com/renyuneyun/ai-sandbox/blob/main/LICENSE">Apache-2.0 许可</a>发布。
