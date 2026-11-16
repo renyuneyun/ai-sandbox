@@ -1750,8 +1750,11 @@ if declare -F bwrap_prepare_base >/dev/null; then
   # when the host uses such a symlink; static or missing resolv.conf is a no-op.
   RESOLV_REAL="$(readlink -f /etc/resolv.conf 2>/dev/null)" || RESOLV_REAL=""
   if [[ -n "$RESOLV_REAL" && -f "$RESOLV_REAL" && "$RESOLV_REAL" != "/etc/resolv.conf" ]]; then
-    [[ "$BASE_JOINED" == *"<--ro-bind><$RESOLV_REAL><$RESOLV_REAL>"* ]] &&
-      ok "bwrap base: symlinked resolv.conf target is bound" ||
+    # The directory is bound (not the file) because a file bind over a
+    # destination that does not exist yet fails inside the namespace.
+    RESOLV_DIR="$(dirname "$RESOLV_REAL")"
+    [[ "$BASE_JOINED" == *"<--ro-bind><$RESOLV_DIR><$RESOLV_DIR>"* ]] &&
+      ok "bwrap base: symlinked resolv.conf directory is bound" ||
       bad "bwrap base: resolv.conf target not bound ($BASE_JOINED)"
   fi
 
