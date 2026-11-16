@@ -32,9 +32,13 @@ install -m755 "$SCRIPT_DIR/share/ai-sandbox/playwright-mcp" "$DATA_DIR/playwrigh
 
 # Shared shell library sourced by bin/ai-sandbox and bin/oc-sandbox.
 mkdir -p "$DATA_DIR/lib"
-for _lib in common mounts docker bwrap host; do
+for _lib in common mounts docker bwrap host seatbelt; do
     install -m644 "$SCRIPT_DIR/share/ai-sandbox/lib/$_lib.sh" "$DATA_DIR/lib/$_lib.sh"
 done
+
+# Fixed Seatbelt baseline profile (macOS backend).
+mkdir -p "$DATA_DIR/seatbelt"
+install -m644 "$SCRIPT_DIR/share/ai-sandbox/seatbelt/base.sbpl" "$DATA_DIR/seatbelt/base.sbpl"
 
 # Shell completions (bash + zsh). Authoritative copies live in the data dir;
 # the shell-specific dirs place them where bash-completion / zsh compinit look
@@ -66,18 +70,23 @@ install -m644 "$SCRIPT_DIR/share/ai-sandbox/completions/_oc-sandbox" "$PREFIX/sh
 # the old `default.target` enablement). Fill in the launcher's absolute path
 # (the unit's @PLAYWRIGHT_MCP_BIN@ marker) at install time, since the data dir
 # differs per PREFIX.
-USER_UNIT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/systemd/user"
-mkdir -p "$USER_UNIT_DIR"
-sed "s|@PLAYWRIGHT_MCP_BIN@|$DATA_DIR/playwright-mcp|g" \
-    "$SCRIPT_DIR/share/ai-sandbox/systemd/ai-sandbox-playwright.service" \
-    > "$USER_UNIT_DIR/ai-sandbox-playwright.service"
-chmod 644 "$USER_UNIT_DIR/ai-sandbox-playwright.service"
-echo "Installed systemd user unit to $USER_UNIT_DIR"
-echo "Enable the browser service (optional, once):"
-echo "  systemctl --user daemon-reload && systemctl --user reenable --now ai-sandbox-playwright"
-echo "  (reenable also migrates an older default.target enablement)"
-echo "  This copy shadows a package-installed unit; remove $USER_UNIT_DIR/ai-sandbox-playwright.service"
-echo "  if you switch to the package-managed one."
+if [[ "$(uname -s)" == Linux ]] && command -v systemctl >/dev/null 2>&1; then
+    USER_UNIT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/systemd/user"
+    mkdir -p "$USER_UNIT_DIR"
+    sed "s|@PLAYWRIGHT_MCP_BIN@|$DATA_DIR/playwright-mcp|g" \
+        "$SCRIPT_DIR/share/ai-sandbox/systemd/ai-sandbox-playwright.service" \
+        > "$USER_UNIT_DIR/ai-sandbox-playwright.service"
+    chmod 644 "$USER_UNIT_DIR/ai-sandbox-playwright.service"
+    echo "Installed systemd user unit to $USER_UNIT_DIR"
+    echo "Enable the browser service (optional, once):"
+    echo "  systemctl --user daemon-reload && systemctl --user reenable --now ai-sandbox-playwright"
+    echo "  (reenable also migrates an older default.target enablement)"
+    echo "  This copy shadows a package-installed unit; remove $USER_UNIT_DIR/ai-sandbox-playwright.service"
+    echo "  if you switch to the package-managed one."
+else
+    echo "Skipping the systemd browser-service unit (not a systemd Linux host)."
+    echo "On macOS the browser service must be started manually; see README."
+fi
 
 echo "Done. Make sure $BIN_DIR is in your PATH."
 echo "Shell completion: bash-completion/zsh pick up the files in"
