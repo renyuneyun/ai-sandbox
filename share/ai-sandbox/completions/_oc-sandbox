@@ -9,7 +9,7 @@ _oc-sandbox() {
             '(-h --help)'{-h,--help}'[Show help]' \
             '--tool=[Select the tool]:tool:(opencode)' \
             '--git-preset=[Git policy preset]:preset:(strict daily relaxed)' \
-            '--runtime=[Sandbox backend]:backend:(docker bwrap)' \
+            '--runtime=[Sandbox backend]:backend:(auto docker bwrap seatbelt)' \
             '--read-home[Make the whole real home readable (bwrap only)]' \
             '--hostname=[Server listen address]:address:(all lo)' \
             '--port=[Server port]:port:' \
@@ -25,7 +25,7 @@ _oc-sandbox() {
             '(-h --help)'{-h,--help}'[Show help]' \
             '--tool=[Select the tool]:tool:(opencode)' \
             '--git-preset=[Git policy preset]:preset:(strict daily relaxed)' \
-            '--runtime=[Sandbox backend]:backend:(docker bwrap)' \
+            '--runtime=[Sandbox backend]:backend:(auto docker bwrap seatbelt)' \
             '--read-home[Make the whole real home readable (bwrap only)]' \
             '--hostname=[Server listen address]:address:(all lo)' \
             '--port=[Server port]:port:' \

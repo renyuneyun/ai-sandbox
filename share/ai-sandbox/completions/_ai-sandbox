@@ -11,7 +11,7 @@ _ai-sandbox() {
         '(-V --version)'{-V,--version}'[Show version]'
         '--tool=[Select the tool]:tool:(claude codex opencode)'
         '--git-preset=[Git policy preset]:preset:(strict daily relaxed)'
-        '--runtime=[Sandbox backend]:backend:(docker bwrap)'
+        '--runtime=[Sandbox backend]:backend:(auto docker bwrap seatbelt)'
         '--read-home[Make the whole real home readable (bwrap only)]'
         '--mount=[Extra host path mount (HOST[:CONTAINER[:FLAGS]])]:spec:'
         '--allow-local-git[Block only git push; allow other local git operations]'

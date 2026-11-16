@@ -16,12 +16,21 @@
 # Default: claude.
 # tool: opencode
 
-# Sandbox backend. docker (default) runs the agent in an image container and
-# re-acquires its toolchain; bwrap runs the host's own toolchain in an
-# unprivileged user-namespace sandbox, with writes confined to the workspace and
-# a persistent per-workspace home layer. Supported: docker, bwrap.
+# Sandbox backend: auto | docker | bwrap | seatbelt. auto (default) uses
+# seatbelt on macOS and bwrap, then docker, on Linux. seatbelt runs the host's
+# own toolchain under a macOS Seatbelt profile with workspace write lockdown;
+# bwrap runs the host's toolchain in an unprivileged user-namespace sandbox
+# with a persistent per-workspace home layer; docker re-acquires the toolchain
+# in an image container.
 # Env override: SANDBOX_RUNTIME. CLI: --runtime.
-# runtime: docker
+# runtime: auto
+
+seatbelt:
+  # Extra host paths to deny (read and write) inside the macOS Seatbelt
+  # sandbox. Entries are ADDED to the built-in secret list (~/.ssh, ~/.aws,
+  # ~/.gnupg, ~/.config/gh, ~/.netrc, ~/.docker). macOS only.
+  # Env override: SANDBOX_SEATBELT_DENY.
+  # deny: []
 
 bwrap:
   # Extra host paths to make visible inside the sandbox, read-only by default.

@@ -38,9 +38,11 @@ OPTIONS:
                                    commit --amend; strict blocks them; relaxed
                                    additionally allows branch/tag force-delete,
                                    stash drop, clean, rm.
-  --runtime <docker|bwrap>         Sandbox backend (default: docker). bwrap
-                                   runs the host's own toolchain in a user
-                                   namespace; Docker re-acquires it in an image.
+  --runtime <auto|docker|bwrap|seatbelt>
+                                   Sandbox backend (default: auto). auto uses
+                                   seatbelt on macOS and bwrap, then docker, on
+                                   Linux. bwrap and seatbelt run the host's own
+                                   toolchain; Docker re-acquires it in an image.
   --read-home                      bwrap only: make the whole real home
                                    readable (writes still go to a per-workspace
                                    layer). Default: off.

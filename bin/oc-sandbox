@@ -33,7 +33,9 @@ OPTIONS:
                                    mode).
   --git-preset <strict|daily|relaxed>
                                    Git policy preset (default: daily).
-  --runtime <docker|bwrap>         Sandbox backend (default: docker).
+  --runtime <auto|docker|bwrap|seatbelt>
+                                   Sandbox backend (default: auto; see
+                                   ai-sandbox --help).
   --read-home                      bwrap only: make the whole real home readable.
   --mount <HOST[:CONTAINER[:FLAGS]]>
                                    Extra sandbox path (repeatable; :rw to write).

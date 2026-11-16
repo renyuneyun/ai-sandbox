@@ -26,6 +26,13 @@ else bad "help (code=$code): $out"; fi
 out="$(bash "$LAUNCHER" --version 2>&1)"
 [[ "$out" == oc-sandbox\ * ]] && ok "version: oc-sandbox prefix" || bad "version: '$out'"
 
+help_out="$(bash "$LAUNCHER" --help 2>&1)"
+[[ "$help_out" == *"auto|docker|bwrap|seatbelt"* ]] &&
+  ok "help: oc-sandbox lists every runtime" || bad "help: oc-sandbox runtime list"
+comp="$(cat "$ROOT/share/ai-sandbox/completions/oc-sandbox.bash")"
+[[ "$comp" == *"seatbelt"* && "$comp" == *"auto"* ]] &&
+  ok "completion: oc-sandbox bash lists every runtime" || bad "completion: oc-sandbox runtime list"
+
 # --- subcommand required / unknown ---
 if bash "$LAUNCHER" >/dev/null 2>&1; then bad "no subcommand should fail"; else ok "no subcommand errors"; fi
 if bash "$LAUNCHER" bogus >/dev/null 2>&1; then bad "unknown subcommand should fail"; else ok "unknown subcommand errors"; fi

@@ -24,7 +24,7 @@ _ai_sandbox() {
             return 0
             ;;
         --runtime)
-            COMPREPLY=($(compgen -W "docker bwrap" -- "$cur"))
+            COMPREPLY=($(compgen -W "auto docker bwrap seatbelt" -- "$cur"))
             return 0
             ;;
         --mount)
