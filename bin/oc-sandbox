@@ -948,6 +948,10 @@ if [[ "$SERVE_ACTION" == stop ]]; then
         [[ -n "$rm_output" ]] && printf '%s\n' "$rm_output" >&2
         exit 2
       fi
+    elif ! command -v docker >/dev/null 2>&1; then
+      # No Docker installation: nothing else can be running for this workspace.
+      # (A host server would have left serve.state, handled above.)
+      :
     elif ! docker info >/dev/null 2>&1; then
       progress_stop
       printf '%s: error: Docker daemon is not available; cannot confirm the server is stopped\n' "$PROG" >&2

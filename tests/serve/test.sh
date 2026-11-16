@@ -210,6 +210,26 @@ if run_seatbelt serve start --runtime seatbelt --tool opencode "$TMP/project"; t
     { echo "FAIL: seatbelt stop of a dead server failed: $(cat "$TMP/err")"; fail=1; }
 fi
 
+# A second stop on a macOS host without Docker at all is still a no-op.
+mkdir -p "$TMP/nodocker"
+for _cmd in bash sh git uname id grep head sed cat tr cut dirname basename mkdir rm chmod mktemp sleep; do
+  _p="$(command -v "$_cmd" 2>/dev/null)" && ln -sf "$_p" "$TMP/nodocker/$_cmd"
+done
+ln -sf "$TMP/bin/opencode" "$TMP/nodocker/opencode"
+: > "$TMP/out"; : > "$TMP/err"
+env HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" PATH="$TMP/nodocker" \
+  SANDBOX_PROGRESS=false SANDBOX_UID=1234 SANDBOX_GID=20 SANDBOX_USERNAME=tester \
+  SANDBOX_HOME=/Users/tester SANDBOX_RUNTIME=seatbelt AI_SANDBOX_PLATFORM=macos \
+  SEATBELT_EXEC="$TMP/bin/sandbox-exec" OPENCODE_VERSION=2.0.26 \
+  AI_SANDBOX_DIR="$ROOT/share/ai-sandbox" \
+  bash "$LAUNCHER" serve stop --tool opencode "$TMP/project" >"$TMP/out" 2>"$TMP/err"
+nodocker_rc=$?
+if [[ "$nodocker_rc" == 0 && "$(cat "$TMP/out")$(cat "$TMP/err")" == *"already stopped"* ]]; then
+  echo 'PASS: seatbelt stop without Docker is a successful no-op'
+else
+  echo "FAIL: seatbelt stop without Docker: rc=$nodocker_rc out=$(cat "$TMP/out") err=$(cat "$TMP/err")"; fail=1
+fi
+
 # --- host_detach fallback (macOS has no setsid) ---
 mkdir -p "$TMP/nosetsid"
 ln -sf "$(command -v bash)" "$TMP/nosetsid/bash"
