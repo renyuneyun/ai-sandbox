@@ -1,6 +1,6 @@
 # ai-sandbox
 
-Runs Claude Code, Codex CLI, or OpenCode inside a Docker sandbox with a shared workspace mount and git push protection. The interactive command is `ai-sandbox` (short alias `asb`); the OpenCode server + host OpenChamber UI are managed by `oc-sandbox` (short alias `ocs`).
+Runs Claude Code, Codex CLI, or OpenCode inside a sandbox with a shared workspace mount and git push protection. The default `auto` backend uses Docker where available, macOS Seatbelt on a Mac, or bubblewrap on Linux. The interactive command is `ai-sandbox` (short alias `asb`); the OpenCode server + host OpenChamber UI are managed by `oc-sandbox` (short alias `ocs`).
 
 The main rationale of this project is to run Claude Code in autonomous mode (with `--dangerously-skip-permissions`) more safely, reducing harms to the user's machine / files. Whitebox protection is the main design, to provide deterministic guarantees (contrary to Anthrophic's probabilistic classifier).
 
@@ -9,7 +9,9 @@ The main rationale of this project is to run Claude Code in autonomous mode (wit
 
 ## Requirements
 
-- Docker with the Compose plugin (`docker compose`)
+- Docker with the Compose plugin (`docker compose`) **or** a host-native sandbox:
+  - Linux: `bubblewrap` with unprivileged user namespaces
+  - macOS: the built-in `/usr/bin/sandbox-exec` (no extra install)
 - A valid session or API key for the selected tool (`~/.claude` / `ANTHROPIC_API_KEY`, `~/.codex` / `OPENAI_API_KEY`, or `~/.local/share/opencode` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`)
 - `yq` (only if using config files - see [Configuration](#configuration))
 
@@ -25,7 +27,7 @@ cd ai-sandbox/packaging
 makepkg -si
 ```
 
-### Any Unix (macOS, WSL, Linux) (To be tested)
+### Any Unix (macOS, WSL, Linux)
 
 ```sh
 git clone <repo-url>
@@ -40,6 +42,8 @@ PREFIX=~/.local ./install.sh   # no sudo needed here
 ```
 
 Any standard `<prefix>/bin` + `<prefix>/share` layout works (Homebrew `/opt/homebrew`, `/usr/local`, `~/.local`, etc.).
+
+On macOS this installs the launcher, data, and completions but skips the systemd browser-service unit (starting a Playwright MCP service on a Mac is manual; see below). Stock `/bin/bash` 3.2 is supported; no Homebrew bash is required. The same install works under WSL and on Linux, where the systemd unit is installed.
 
 ## Usage
 
@@ -67,7 +71,7 @@ oc-sandbox list                              # list this user's servers
 oc-sandbox serve --help
 ```
 
-Run `ai-sandbox --help` and `oc-sandbox --help` for the full references. In short, `ai-sandbox` takes `--tool <claude|codex|opencode>` (with an optional `@version` pin), `--allow-local-git`, `--git-preset <strict|daily|relaxed>`, `--runtime <docker|bwrap>`, `--read-home`, `--mount <HOST[:CONTAINER[:FLAGS]]>`, one optional `WORKSPACE`, and everything after `--` (passed unchanged to the selected tool). `oc-sandbox` takes `serve start|stop|attach` / `openchamber start|stop` plus `--tool opencode`, `--hostname`, `--port`, `--headless`, `--ui-port`, `--ui-host`, `--keep-server`, and the same `--runtime`/`--mount`/git options. Both accept `-h/--help` and `-V/--version` (also after their subcommand/action, e.g. `oc-sandbox openchamber start --help`).
+Run `ai-sandbox --help` and `oc-sandbox --help` for the full references. In short, `ai-sandbox` takes `--tool <claude|codex|opencode>` (with an optional `@version` pin), `--allow-local-git`, `--git-preset <strict|daily|relaxed>`, `--runtime <auto|docker|bwrap|seatbelt>`, `--read-home`, `--mount <HOST[:CONTAINER[:FLAGS]]>`, one optional `WORKSPACE`, and everything after `--` (passed unchanged to the selected tool). `oc-sandbox` takes `serve start|stop|attach` / `openchamber start|stop` plus `--tool opencode`, `--hostname`, `--port`, `--headless`, `--ui-port`, `--ui-host`, `--keep-server`, and the same `--runtime`/`--mount`/git options. Both accept `-h/--help` and `-V/--version` (also after their subcommand/action, e.g. `oc-sandbox openchamber start --help`).
 
 Claude is the default. Tool selection precedence is CLI `--tool` (or the invoked `asb-claude`/`asb-codex`/`asb-opencode` name) > `SANDBOX_TOOL` > workspace `tool` > user `tool` > Claude. Supported tools: `claude`, `codex`, `opencode`. Arguments after `--` are passed unchanged to the selected tool.
 
@@ -121,7 +125,7 @@ Both network options are optional. `--port` defaults to `4096`, a stable port fo
 
 The server password is read from the environment, never from stdin, and is forwarded to Docker by name so its value never appears in command arguments (Docker administrators can still inspect a container's environment). OpenCode v1 requires `OPENCODE_SERVER_PASSWORD` and takes an optional `OPENCODE_SERVER_USERNAME`; OpenCode v2 accepts either `OPENCODE_PASSWORD` or `OPENCODE_SERVER_PASSWORD` with the fixed username `opencode`. To connect a phone or browser to a v2 server, pair it: run `opencode pair` (pointed at the server with `--server <url>`) and open the printed one-time link. The all-interface default also listens on any other host IPv4 interface; restrict the port to trusted networks with a host firewall if needed. ZeroTier encrypts traffic between its peers.
 
-Under `--runtime bwrap` the same commands run the server from the **host's** OpenCode inside a detached bwrap sandbox instead of a container: `oc-sandbox serve start --runtime bwrap …` backgrounds the server, `oc-sandbox serve attach --runtime bwrap …` opens a TUI in a second sandbox sharing the same workspace and home layer, and `oc-sandbox serve stop …` (no `--runtime` needed — a bwrap server is detected from its recorded state) signals it. Host networking and the `--port` / `--hostname` semantics are identical. Because it uses the host tool, a `--tool opencode@x` version pin is ignored (with a warning), the v1/v2 shape follows the installed version, and the server's own logs go to `<data-dir>/log/opencode.log`.
+Under a host-native backend (`--runtime bwrap` on Linux, `--runtime seatbelt` on macOS) the same commands run the server from the **host's** OpenCode inside a detached host sandbox instead of a container: `oc-sandbox serve start --runtime <backend> …` backgrounds the server, `oc-sandbox serve attach --runtime <backend> …` opens a TUI in a second sandbox sharing the same workspace (and bwrap's home layer), and `oc-sandbox serve stop …` (no `--runtime` needed — a host server is detected from its recorded state) signals its process group. Host networking and the `--port` / `--hostname` semantics are identical; on macOS the server binds the real host interfaces natively, so phone/LAN access works as documented. Because it uses the host tool, a `--tool opencode@x` version pin is ignored (with a warning), the v1/v2 shape follows the installed version, and the server's own logs go to its state directory (`server.log`) plus OpenCode's own log. `oc-sandbox list` shows the backend in its `BACKEND` column (`bwrap` or `seatbelt`).
 
 ### OpenChamber UI on the host (`oc-sandbox openchamber`)
 
@@ -159,18 +163,31 @@ Because OpenChamber runs on the host, its own features (the integrated terminal,
 
 ## Runtimes
 
-By default (`--runtime docker`) the agent runs in the Docker container described above. `--runtime bwrap` adds a second backend that runs the host's own installed toolchain inside an unprivileged [bubblewrap](https://github.com/containers/bubblewrap) sandbox — no daemon, no root, and no re-download of the tool into an image.
+By default (`--runtime auto`) the launcher detects the platform and picks the appropriate host-native backend, falling back to Docker when needed:
+
+| Platform | Auto priority | Notes |
+|---|---|---|
+| macOS | `seatbelt` | Native Seatbelt (`/usr/bin/sandbox-exec`) profile; no daemon or extra install. |
+| Linux | `bwrap`, then `docker` | bwrap is preferred when it works; a clear warning explains any fallback. |
+| Other Unix | `docker` | The portable fallback. |
+
+`--runtime docker`, `--runtime bwrap`, and `--runtime seatbelt` force a specific backend. An explicit backend is validated and probed (except Docker, whose own invocation reports failures); a platform-mismatched request (`bwrap` on macOS, `seatbelt` on Linux) fails with a pointer to the native backend. If no candidate works under `auto`, the launcher exits with every candidate and its reason — it never runs the agent unsandboxed. Docker remains selectable on macOS but requires Docker Desktop; host networking there is opt-in and cannot bind host IPs, and the systemd browser service does not exist, so `seatbelt` is the intended macOS backend.
 
 ```sh
+asb                                     # auto: seatbelt on macOS, bwrap→docker on Linux
+asb --runtime seatbelt ~/projects/my-app
 asb --runtime bwrap ~/projects/my-app
 asb --runtime bwrap --read-home ~/projects/my-app   # make the whole home readable
+asb --runtime docker ~/projects/my-app
 ```
 
-The sandbox shows the host system toolchain read-only (`/usr`, `/bin`, ... and common per-user toolchain directories) and the workspace read-write. `$HOME` is a **persistent per-workspace layer** under `~/.local/state/ai-sandbox/runtime/bwrap/<hash>/`: the agent can write there, but the real home is untouched. By default the real home is not readable at all; `--read-home` (or `bwrap.read_home: true`) makes it the read-only lower layer of that layer, so host tools and configs under `$HOME` are visible while writes still never reach it. Built-in and configured secret paths are masked.
+**bwrap** runs the host's own installed toolchain inside an unprivileged [bubblewrap](https://github.com/containers/bubblewrap) sandbox — no daemon, no root, and no re-download of the tool into an image. The sandbox shows the host system toolchain read-only (`/usr`, `/bin`, ... and common per-user toolchain directories) and the workspace read-write. `$HOME` is a **persistent per-workspace layer** under `~/.local/state/ai-sandbox/runtime/bwrap/<hash>/`: the agent can write there, but the real home is untouched. By default the real home is not readable at all; `--read-home` (or `bwrap.read_home: true`) makes it the read-only lower layer of that layer, so host tools and configs under `$HOME` are visible while writes still never reach it. Built-in and configured secret paths are masked.
 
-The cache warm-up, the cleanup container, the per-UID `ai-agent-home` volume, and root-user mode remain Docker-only. Version pins (`CLAUDE_VERSION`, ...) do not apply under `bwrap`; the host CLI is used. `serve` and `openchamber` work under `bwrap` too — see the `serve` section above.
+**Seatbelt** runs the host's own toolchain under a generated macOS Seatbelt (SBPL) profile, consumed via `/usr/bin/sandbox-exec -f`. Writes are limited to the workspace, temporary directories, the selected tool's config/data/cache directories, and explicitly `:rw` mounts; everything else in the home is read-only. Reads are open (the whole home and system are visible) except a built-in secret deny list (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, `~/.docker`) plus `seatbelt.deny` entries. There is no private home layer: global installs and caches (`~/.npm`, `~/.local`, ...) are read-only; use workspace-local installs or `--mount PATH:rw`. This is deliberately weaker read isolation than bwrap and is documented in `docs/tradeoffs.md`. See `docs/configuration.md` for `runtime`, `bwrap.*`, and `seatbelt.deny`.
 
-Requires the `bubblewrap` package and unprivileged user namespaces. On Ubuntu 24.04+ the launcher reports an actionable error if AppArmor blocks them (load the `bwrap-userns-restrict` profile or set `kernel.apparmor_restrict_unprivileged_userns=0`). See `docs/configuration.md` for `runtime`, `bwrap.passthrough`, `bwrap.deny`, and `bwrap.read_home`.
+The cache warm-up, the cleanup container, the per-UID `ai-agent-home` volume, and root-user mode remain Docker-only. Version pins (`CLAUDE_VERSION`, ...) do not apply under `bwrap` or `seatbelt`; the host CLI is used. `serve` and `openchamber` work under all three backends — see the `serve` section above.
+
+bwrap requires the `bubblewrap` package and unprivileged user namespaces. On Ubuntu 24.04+ the launcher reports an actionable error if AppArmor blocks them (load the `bwrap-userns-restrict` profile or set `kernel.apparmor_restrict_unprivileged_userns=0`).
 
 ## Browser automation (on the host)
 
@@ -195,6 +212,8 @@ browser:
 ```
 
 When enabled, the launcher passes `PLAYWRIGHT_MCP_URL` into the sandbox and (for Claude) registers the MCP server automatically, so the agent can call `browser_navigate`, `browser_click`, `browser_snapshot`, etc. The browser window appears on the host and is only launched when the agent first drives it. The service is bound to the graphical session (`graphical-session.target`): it starts once the desktop session is up — so display detection (Wayland or X11) sees a real display — and stops at logout. If it ever starts before a display exists, the launcher exits and systemd retries until the session appears. On a host that never reaches `graphical-session.target` (headless server, bare console), the unit does not auto-start; docs/configuration.md documents the `default.target` drop-in escape hatch. See [docs/configuration.md](docs/configuration.md#browser-automation-of-a-visible-host-browser) for details.
+
+The bundled service is Linux/systemd only. On macOS, `install.sh` skips the unit and the launcher's unreachable-endpoint hint tells you to start a Playwright MCP HTTP server manually; point `browser.mcp_url` (or `SANDBOX_BROWSER_MCP_URL`) at it and enable `browser.enabled` as above.
 
 ## Configuration
 
@@ -283,10 +302,11 @@ fpath+=(<prefix>/share/ai-sandbox/completions)
     - [ ] Additional built-in coding agents
 - [x] **Rename** - named `ai-sandbox`, with the short alias `asb` and per-tool entrypoints `asb-claude` / `asb-codex` / `asb-opencode` (symlinks; the launcher auto-detects the tool from the invoked name. An explicit `--tool` still wins)
 - [x] **Split server/UI into `oc-sandbox`** - the OpenCode server and OpenChamber UI live in a separate `oc-sandbox` command (short alias `ocs`) built on a shared `share/ai-sandbox/lib/` engine; `ai-sandbox` stays interactive-only and forwards the old `serve`/`openchamber`/`oc` subcommands
-- [x] **More runtimes** - Docker (default) plus a host-integrated `bwrap` backend
+- [x] **More runtimes** - platform-aware `auto` selection across Docker, `bwrap`, and macOS `seatbelt`
     - [x] **bwrap backend** - runs the host's own installed toolchain (no image re-download) inside an unprivileged user-namespace sandbox: a read-only system allowlist, the workspace read-write, and a persistent per-workspace home layer so the real `$HOME` is never modified
     - [x] **Layered home** - writes under `$HOME` go to a per-workspace layer under the XDG state dir; the whole real home is readable only with `--read-home`
-    - [ ] Network isolation and macOS (Seatbelt) remain future work (see `docs/tradeoffs.md`)
+    - [x] **macOS Seatbelt backend** - runs the host's own toolchain under a generated `/usr/bin/sandbox-exec` profile: workspace/temp/tool-config writes allowed, everything else in the home read-only, reads open except a configurable secret deny list; full `serve`/`openchamber` parity
+    - [ ] Network isolation remains future work (see `docs/tradeoffs.md`)
 
 ## TODO
 

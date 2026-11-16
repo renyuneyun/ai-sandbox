@@ -34,12 +34,15 @@ All fields optional:
 
 ```yaml
 tool: codex                       # claude, codex or opencode; default: claude
-runtime: docker                   # docker | bwrap; default: docker
+runtime: auto                     # auto | docker | bwrap | seatbelt; default: auto
 
 bwrap:
   passthrough: []                 # list HOST[:rw], default: empty - added to the built-in toolchain allowlist
   deny: []                        # list HOST, default: empty - added to the built-in secret deny list (read_home only)
   read_home: false                # bool, default: false - make the entire real home readable (writes stay in the layer)
+
+seatbelt:
+  deny: []                        # list HOST, default: empty - added to the built-in secret deny list (macOS)
 
 claude:
   version: "2.1.152"            # string,  default: host's claude version
@@ -118,13 +121,29 @@ sandbox:
 
 ## Runtime
 
-`runtime` selects the sandbox backend. `docker` (default) runs the agent in the image container; `bwrap` runs the host's own toolchain inside an unprivileged bubblewrap user-namespace sandbox. It applies to interactive runs and to `serve`/`openchamber`.
+`runtime` selects the sandbox backend. `auto` (default) detects the platform and probes the candidates in order:
 
-Precedence: `--runtime` > `SANDBOX_RUNTIME` > workspace `runtime` > user `runtime` > `docker`. An unknown value fails before anything runs.
+| Platform | Auto priority |
+|---|---|
+| macOS | `seatbelt` |
+| Linux | `bwrap`, then `docker` |
+| Other Unix | `docker` |
+
+`docker` runs the agent in the image container; `bwrap` runs the host's own toolchain inside an unprivileged bubblewrap user-namespace sandbox; `seatbelt` runs the host's own toolchain under a generated macOS Seatbelt profile. It applies to interactive runs and to `serve`/`openchamber`.
+
+Precedence: `--runtime` > `SANDBOX_RUNTIME` > workspace `runtime` > user `runtime` > `auto`.
+
+An explicit value is validated against the platform and probed before use: `bwrap` on macOS or `seatbelt` on Linux fails with a pointer to the native backend, and an unavailable `bwrap`/`seatbelt` fails with its remediation. Explicit `docker` is not pre-probed; its own invocation reports failures (so config errors such as a missing server password are still rejected before any Docker call). Under `auto`, each skipped candidate emits one warning naming the reason; if none works the launcher exits with every candidate listed and never runs unsandboxed. Selecting `seatbelt` under `auto` is silent; selecting a fallback is always announced. `serve stop` and `serve attach` skip selection (they never start a sandbox; attach uses the recorded backend).
+
+An unknown value fails before anything runs and lists `auto docker bwrap seatbelt`.
 
 ```sh
 asb --runtime bwrap
+asb --runtime seatbelt
+asb --runtime docker
 ```
+
+Docker remains selectable on macOS but requires Docker Desktop. Host networking there is an opt-in Docker Desktop 4.34+ feature, cannot bind the host's own IP addresses, and the systemd browser service does not exist; the launcher prints a caveat when `--runtime docker` is used on macOS.
 
 `bwrap` knobs:
 
@@ -134,7 +153,24 @@ asb --runtime bwrap
 | `bwrap.deny` | `SANDBOX_BWRAP_DENY` (newline list) | empty | Extra host paths to shadow with an empty view. Added to the built-in secret list; only meaningful with `read_home`. |
 | `bwrap.read_home` | `SANDBOX_BWRAP_READ_HOME` | `false` | Whether the entire real home is readable. CLI: `--read-home`. |
 
-Under `bwrap`, `$HOME` is a persistent per-workspace layer under `${XDG_STATE_HOME:-~/.local/state}/ai-sandbox/runtime/bwrap/<hash>/home`; writes there never touch the real home. With `read_home: true` the real home becomes the read-only lower layer of that overlay, so it is readable but still not writable. The `sandbox.uid/gid/username/home` identity knobs and version pins do not apply to `bwrap` (the host user and host CLI are used). Generated files that the Docker backend puts at `/usr/local/bin/git`, `/etc/gitconfig`, and `/etc/ai-sandbox/*` are instead placed under the writable `/run/ai-sandbox` inside the namespace (with `PATH`, `GIT_CONFIG_SYSTEM`, and `GIT_POLICY_FILE` pointing at them). `serve` and `openchamber` support both backends; under `bwrap` the detached server runs the host OpenCode (version pins ignored) and is stopped by a process-group signal (see the "Serve and OpenChamber under bwrap" section in `docs/architecture.md`).
+Under `bwrap`, `$HOME` is a persistent per-workspace layer under `${XDG_STATE_HOME:-~/.local/state}/ai-sandbox/runtime/bwrap/<hash>/home`; writes there never touch the real home. With `read_home: true` the real home becomes the read-only lower layer of that overlay, so it is readable but still not writable. The `sandbox.uid/gid/username/home` identity knobs and version pins do not apply to `bwrap` (the host user and host CLI are used). Generated files that the Docker backend puts at `/usr/local/bin/git`, `/etc/gitconfig`, and `/etc/ai-sandbox/*` are instead placed under the writable `/run/ai-sandbox` inside the namespace (with `PATH`, `GIT_CONFIG_SYSTEM`, and `GIT_POLICY_FILE` pointing at them). `serve` and `openchamber` support both backends; under `bwrap` the detached server runs the host OpenCode (version pins ignored) and is stopped by a process-group signal (see the "Serve and OpenChamber" section in `docs/architecture.md`).
+
+`seatbelt` knobs:
+
+| YAML key | Env var | Default | Meaning |
+|---|---|---|---|
+| `seatbelt.deny` | `SANDBOX_SEATBELT_DENY` (newline list) | empty | Extra host paths to deny (read and write). Added to the built-in secret list; `~` is expanded and paths are canonicalized. Missing paths are skipped. macOS only. |
+
+Under `seatbelt`, the host tool runs with the real home (`HOME` is not remapped) and the inherited host environment plus `IS_SANDBOX=1`, `GIT_CONFIG_SYSTEM`, `GIT_POLICY_FILE`, and `REAL_GIT`. Writes are limited to the workspace, `$TMPDIR`/`/private/tmp`, the selected tool's config/data/cache directories, and `:rw` extra/auto mounts; reads are open except the built-in secret list (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, `~/.docker`) plus `seatbelt.deny`. Version pins do not apply (the host CLI is used), and `--read-home` has no effect. The launcher installs the git wrapper into a generated `bin/` on `PATH` and writes the push-blocking system gitconfig; credentials never enter argv. `/usr/bin/sandbox-exec` is pinned and the profile is passed with `-f`.
+
+Known Seatbelt limitations:
+
+- **Config passthrough is not a privacy boundary.** The host tool reads its real config automatically; `claude.config_passthrough: false` / `codex.config_passthrough` / `opencode.*_passthrough` do **not** hide those files because reads are open. Use Docker or bwrap when credential isolation matters.
+- **`git.host_config_passthrough: false` is honored** through `GIT_CONFIG_GLOBAL=/dev/null`.
+- **`sandbox.home` is not remapped** on macOS; `HOME` stays the real home.
+- **No writable scratch home.** Global installs/caches (`~/.npm`, `~/.local`, ...) are read-only; use workspace-local installs or `--mount PATH:rw`.
+- **Temporary directories are writable wholesale** (`/tmp`, `$TMPDIR`).
+- **`sandbox-exec` is a deprecated CLI** but remains functional; if it ever disappears, the launcher fails closed with guidance instead of running unsandboxed.
 
 ## User identity
 

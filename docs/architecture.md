@@ -24,16 +24,17 @@ Two commands share one engine:
 - **`ai-sandbox`** (aliases `asb`, `asb-claude`, `asb-codex`, `asb-opencode`) — the interactive sandbox described above.
 - **`oc-sandbox`** (alias `ocs`) — the OpenCode server (`serve start|stop|attach`) and OpenChamber UI (`openchamber start|stop`) lifecycle. It is OpenCode-only and owns the server/UI options (`--hostname`, `--port`, `--headless`, `--ui-port`, `--ui-host`, `--keep-server`). It also has `list` (alias `ls`), a read-only report of the servers it can find for this user.
 
-`bin/ai-sandbox` and `bin/oc-sandbox` are thin entry scripts: each resolves the data directory and sources `share/ai-sandbox/lib/{common,mounts,docker,bwrap}.sh`, which hold config resolution and the tool profiles, mount detection, the `docker_compose_run` wrapper, and the bwrap assembler. `lib/common.sh` also holds the shared prepare seam (`resolve_workspace` → `launcher_init` → `launcher_prepare_run`) that both commands call, so the config/env/mount behavior cannot drift. For backward compatibility, `ai-sandbox serve`/`openchamber` and `ai-sandbox oc …` forward to `oc-sandbox` (with a deprecation notice).
+`bin/ai-sandbox` and `bin/oc-sandbox` are thin entry scripts: each resolves the data directory and sources `share/ai-sandbox/lib/{common,mounts,docker,bwrap,host,seatbelt}.sh`, which hold config resolution and the tool profiles, mount detection, the `docker_compose_run` wrapper, platform/runtime selection and shared host-sandbox helpers, the bwrap assembler, and the Seatbelt renderer. `lib/common.sh` also holds the shared prepare seam (`resolve_workspace` → `launcher_init` → `launcher_prepare_run`) that both commands call, so the config/env/mount behavior cannot drift. For backward compatibility, `ai-sandbox serve`/`openchamber` and `ai-sandbox oc …` forward to `oc-sandbox` (with a deprecation notice).
 
 ## Runtime backends
 
-The launcher builds one set of mount (`-v HOST:CONT[:FLAGS]`) and environment (`-e NAME=VALUE`) specification arrays and dispatches the interactive run to a backend:
+The launcher resolves a platform-aware `auto` runtime (`macos` → `seatbelt`; `linux` → `bwrap`, then `docker`; other Unix → `docker`), building one set of mount (`-v HOST:CONT[:FLAGS]`) and environment (`-e NAME=VALUE`) specification arrays and dispatching the interactive run to a backend. An explicit `--runtime` is validated and probed; `auto` walks the priority list, warns per skipped candidate, and fails closed if none works.
 
-- **docker** (default): the arrays become the `docker compose run` invocation described above. Unchanged.
-- **bwrap**: a host-integrated backend. The specification arrays are translated into `bwrap` bind/setenv flags, and additional bwrap-only mounts are prepared: `--unshare-all --share-net` namespaces, a read-only system allowlist (`/usr`, `/bin`, `/etc`, ...), `--proc`, `--dev`, a tmpfs `/tmp`, the workspace read-write, and a persistent per-workspace `$HOME` layer. The selected agent runs from the host's own installation (no image, no `npx` download). Generated files that must not be written into the read-only system binds (the git wrapper at `/run/ai-sandbox/bin/git`, a system gitconfig at `/run/ai-sandbox/gitconfig`, the git policy file, and the browser MCP config) live under the writable `/run/ai-sandbox`, with `PATH`, `GIT_CONFIG_SYSTEM`, and `GIT_POLICY_FILE` pointing at them. The host `/etc/localtime` and `/etc/timezone` need no dedicated mount (the `/etc` bind is already read-only). `IS_SANDBOX=1` is set.
+- **docker**: the arrays become the `docker compose run` invocation described above. Unchanged, and still explicitly selectable on every platform.
+- **bwrap**: a host-integrated Linux backend. The specification arrays are translated into `bwrap` bind/setenv flags, and additional bwrap-only mounts are prepared: `--unshare-all --share-net` namespaces, a read-only system allowlist (`/usr`, `/bin`, `/etc`, ...), `--proc`, `--dev`, a tmpfs `/tmp`, the workspace read-write, and a persistent per-workspace `$HOME` layer. The selected agent runs from the host's own installation (no image, no `npx` download). Generated files that must not be written into the read-only system binds (the git wrapper at `/run/ai-sandbox/bin/git`, a system gitconfig at `/run/ai-sandbox/gitconfig`, the git policy file, and the browser MCP config) live under the writable `/run/ai-sandbox`, with `PATH`, `GIT_CONFIG_SYSTEM`, and `GIT_POLICY_FILE` pointing at them. The host `/etc/localtime` and `/etc/timezone` need no dedicated mount (the `/etc` bind is already read-only). `IS_SANDBOX=1` is set.
+- **seatbelt**: a host-integrated macOS backend. A static baseline (`share/ai-sandbox/seatbelt/base.sbpl`) is concatenated with a generated overlay and passed to the pinned `/usr/bin/sandbox-exec -f`. The agent runs from the host's own installation, in the workspace directory (Seatbelt has no `--chdir`), with the inherited host environment plus `IS_SANDBOX=1`, `GIT_CONFIG_SYSTEM`, `GIT_POLICY_FILE`, and `REAL_GIT`. Generated files (profile, wrapper `bin/git`, system gitconfig, policy/MCP config) live in a per-run temp dir, removed on exit, or in the server state dir for `serve`.
 
-The cache warm-up, the cleanup container, the per-UID `ai-agent-home` volume, and root-user mode are docker-only. Version pins do not apply under bwrap. `oc-sandbox serve` and `oc-sandbox openchamber` work under both backends — see "Serve and OpenChamber under bwrap".
+The cache warm-up, the cleanup container, the per-UID `ai-agent-home` volume, and root-user mode are docker-only. Version pins do not apply under bwrap or seatbelt. `oc-sandbox serve` and `oc-sandbox openchamber` work under all three backends — see "Serve and OpenChamber".
 
 ### bwrap filesystem model
 
@@ -49,16 +50,27 @@ Binds are applied in order (later wins):
 
 With `--read-home`, step 2 is an overlayfs whose lower layer is the real home and whose upper is the same layer, so the real home is readable but writes still land in the layer. The home layer lives under `${XDG_STATE_HOME:-~/.local/state}/ai-sandbox/runtime/bwrap/<hash>/home`.
 
-### Serve and OpenChamber under bwrap
+### Seatbelt profile model
 
-`serve start|stop|attach` and `openchamber start|stop` work under both backends; the Docker path is unchanged. Under bwrap the server runs the **host's** OpenCode inside a detached sandbox:
+The profile is `(version 1)` + `(deny default)` from `base.sbpl` (process, curated mach-lookup, sysctls, IOKit, AF_SYSTEM sockets, `/dev`/pty rules, `network*`), then the generated overlay in this order (Seatbelt is **last-match-wins**, so ordering is the contract):
 
-- The server is launched with `setsid bwrap …` and `--die-with-parent` omitted (it must outlive the launcher); its process-group id is recorded. `serve stop` signals that group (SIGTERM, then SIGKILL), which reaches the sandboxed server even under `--unshare-all` PID isolation.
-- A bwrap-only record, `serve.state`, is written under the per-user state dir (`…/ai-sandbox/serve/<name>/serve.state`) with `runtime`, `package`, `port`, `hostname`, `workspace`, `pgid`, and `pw_var`. Its **presence marks a bwrap server**; when it is absent, `stop`/`attach` use the Docker container labels exactly as before, so `oc-sandbox serve stop` (with the default `--runtime docker`) still stops a bwrap server. Both backends record the workspace path for `oc-sandbox list`: a Docker server carries `ai-sandbox.serve.{port,hostname,package,workspace}` labels, and a bwrap server the matching `serve.state` keys. A host OpenChamber UI started by `openchamber start` records `openchamber.state` (`port`, `host`, `workspace`, `server`) in the same per-workspace directory; `openchamber stop` removes it, and `oc-sandbox list` shows it as an `openchamber` row linked to its server.
-- The server password is written to a `0600` file in the state dir, bound read-only, and read into the environment by an inner `sh -c` immediately before `exec` — `bwrap --setenv` would otherwise expose the value in the monitor's argv. The Docker path keeps forwarding by name (`-e NAME`); in both, the value never appears in argv.
-- The readiness probe runs on the host against loopback (the server shares the host network), using Node with the password from the environment, or `curl --netrc-file` as a fallback.
-- `serve attach` opens a TUI in a second sandbox sharing the same workspace and home layer. Generated files for a detached server (`gitconfig`, credential file, `server.log`, `server.pgid`) live in the state dir so `serve stop` removes them.
-- Version pins are ignored (the host tool is used), matching interactive bwrap; the v1/v2 command and health shape follow the installed version, and OpenCode's own log (`<data-dir>/log/opencode.log`) is the server log.
+1. Broad reads: `(allow file-read* file-test-existence)` and `(allow file-read-metadata)`.
+2. Writes: an `(allow file-write* ...)` list of canonical paths — the workspace, `$TMPDIR` and `/private/tmp`, the tool config/data/cache sources from `TOOL_VOLUME_ARGS`, and `:rw` extra/auto mounts. Directory sources use `subpath`; file sources use `literal` plus a sibling regex so adjacent lock/temp/backup files stay writable.
+3. Secret denies, last: `file-read*`, `file-write*`, and `file-write-unlink` for each built-in/`seatbelt.deny` path, so denied paths cannot be read or moved into a writable root.
+
+Reads are not restricted to an allowlist: the whole home is visible except the deny list. There is no container-path emulation (no `/run/ai-sandbox` relocation); the generated wrapper/gitconfig/profile use real host paths, and `HOME` is the real home. Paths are canonicalized and escaped; a newline in a path is rejected. `sandbox-exec` is pinned to `/usr/bin/sandbox-exec` (a test-only `SEATBELT_EXEC` override exists).
+
+### Serve and OpenChamber
+
+`serve start|stop|attach` and `openchamber start|stop` work under all three backends; the Docker path is unchanged. Under a host-native backend the server runs the **host's** OpenCode inside a detached sandbox:
+
+- The server is launched detached with its own process group and its PGID is recorded. `host_detach` prefers `setsid` and falls back to bash monitor mode on macOS (which has no `setsid`). `--die-with-parent` is omitted for bwrap; Seatbelt has no such flag. `serve stop` signals that group (SIGTERM, then SIGKILL), which reaches the sandboxed server even under bwrap's PID isolation.
+- A host-server record, `serve.state`, is written under the per-user state dir (`…/ai-sandbox/serve/<name>/serve.state`) with `runtime`, `package`, `port`, `hostname`, `workspace`, `pgid`, and `pw_var`. Its **presence marks a host server** (either backend); when it is absent, `stop`/`attach` use the Docker container labels exactly as before, so `oc-sandbox serve stop` (with no `--runtime`) still stops a host server. The `runtime` key tells `attach` which backend to rebuild; `oc-sandbox list` shows it in `BACKEND`. Both backends record the workspace path: Docker uses `ai-sandbox.serve.{port,hostname,package,workspace}` labels, host servers the matching `serve.state` keys. A host OpenChamber UI started by `openchamber start` records `openchamber.state` (`port`, `host`, `workspace`, `server`) in the same per-workspace directory; `openchamber stop` removes it, and `oc-sandbox list` shows it as an `openchamber` row linked to its server.
+- The server password is written to a `0600` file in the state dir (bound read-only under bwrap / read from its real path under Seatbelt) and read into the environment by an inner `sh -c` immediately before `exec`; `bwrap --setenv`/argv would otherwise expose it. The Docker path keeps forwarding by name (`-e NAME`); in all cases the value never appears in argv.
+- The readiness probe runs on the host against loopback, using Node with the password from the environment, or `curl --netrc-file` as a fallback.
+- `serve attach` opens a TUI in a second sandbox sharing the same workspace (and bwrap's home layer), rebuilding the recorded backend from `serve.state`. Generated files for a detached server (`profile.sb`, wrapper/gitconfig, credential file, `server.log`, `server.pgid`) live in the state dir so `serve stop` removes them.
+- Version pins are ignored (the host tool is used), matching interactive host runs; the v1/v2 command and health shape follow the installed version, and OpenCode's own log plus the state dir's `server.log` carry diagnostics.
+- Stop/attach skip runtime selection: an unavailable configured backend must not block cleanup or attaching.
 
 ## Network isolation
 
@@ -92,6 +104,8 @@ A selected agent does not get a browser inside the container. Instead, browser a
 
 The tool-config bind targets `${SANDBOX_HOME}/.claude` and `${SANDBOX_HOME}/.claude.json` for Claude, or `${SANDBOX_HOME}/.codex` for Codex. Each can be disabled independently. Bind mounts follow their host files' lifecycle; unlike them, the Docker-managed named volume outlives each ephemeral container.
 
+Docker is the only backend with volumes and a container lifecycle. bwrap builds a mount namespace from host binds; Seatbelt has no mounts at all — its write allowlist is a kernel path policy, and the tool config/data/cache directories are used at their real host paths.
+
 ## Container environment
 
 The sandbox marker is always set. The selected profile's API key and enabled generic proxy variables are forwarded only when present:
@@ -110,6 +124,8 @@ The sandbox marker is always set. The selected profile's API key and enabled gen
 Proxy environment passthrough is tool-neutral and defaults to enabled. `SANDBOX_PROXY_ENV_PASSTHROUGH` / `proxy.env_passthrough` can disable it. Uppercase and lowercase forms are independent and values are forwarded unchanged; proxy URLs are not stored in YAML.
 
 The `/etc/localtime` and `/etc/timezone` mounts and time/locale environment apply to warm-up, interactive, and OpenCode server containers. Containers share the host's kernel clock through Docker; the mounts control how that time is displayed and named when `TZ` is unset. Locale variables select preferences, but the container image must provide a requested locale for programs that require installed locale definitions.
+
+The Docker backend clears the host environment and sets the explicit list above. Host-native backends inherit the host environment (bwrap additionally sets an explicit minimal environment; Seatbelt keeps the inherited one) and add `IS_SANDBOX=1`, `GIT_CONFIG_SYSTEM`, `GIT_POLICY_FILE`, `REAL_GIT`, and the wrapper-first `PATH`.
 
 ## Root user mode
 

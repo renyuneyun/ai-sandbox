@@ -126,24 +126,41 @@ Launch Chrome on the host with `--remote-debugging-port` and connect from inside
 
 ## Host-integrated namespace backend (`bwrap`) vs OCI container (Docker)
 
-### Docker container (chosen default)
+### Docker container (portable backend)
 
 A `node:22-bookworm` image runs the agent with the workspace bind-mounted and the rest of the host unreachable. It is reproducible (the same image for everyone), and its read isolation is structural: anything not mounted is invisible.
 
 **Trade-off:** it re-acquires the entire toolchain inside the image. The selected agent and its dependencies are downloaded (`npx`) into a persistent `ai-agent-home` volume instead of reusing the ones already installed on the host. It also requires a daemon.
 
-### Host-integrated namespace sandbox (chosen as the opt-in second backend)
+### Host-integrated namespace sandbox (Linux default)
 
 `--runtime bwrap` runs the host's own installed agent inside an unprivileged bubblewrap user namespace: a read-only system toolchain allowlist, the workspace read-write, and a persistent per-workspace `$HOME` layer, with no daemon, root, or setuid binary.
 
-**Why added:** the user's driver was lightweight, daemonless/rootless execution that reuses the host toolchain instead of re-downloading it. Bubblewrap was selected over nsjail/minijail (coarser filesystem control), firejail (setuid-root attack surface), systemd-nspawn (rootfs/admin oriented), and the OCI/VM runtimes (image/guest based). Landlock and seccomp are complementary but require a compiled helper, which the pure-shell package avoids.
+**Why added:** the user's driver was lightweight, daemonless/rootless execution that reuses the host toolchain instead of re-downloading it. Bubblewrap was selected over nsjail/minijail (coarser filesystem control), firejail (setuid-root attack surface), systemd-nspawn (rootfs/admin oriented), and the OCI/VM runtimes (image/guest based). Landlock and seccomp are complementary but require a compiled helper, which the pure-shell package avoids. Under `auto` it is now the first Linux candidate; Docker is the fallback.
 
 **Trade-offs:**
 - **Read isolation is a policy, not a shell.** Docker hides everything unmounted; bwrap shows a constructed allowlist. The default (`bwrap.read_home: false`) keeps the real home out of the view; `--read-home` deliberately widens reads to the whole home while writes remain in the layer.
 - **User-namespace fragility.** Distributions that restrict unprivileged user namespaces (Ubuntu 24.04+ AppArmor) block `bwrap`. The launcher fails with remediation and never silently falls back to an unsandboxed run.
 - **Shared kernel.** bwrap shares the host kernel; kernel-level escape is out of scope, as it is for Docker without a VM. This matches the existing non-adversarial threat model.
-- **Docker-only features.** `oc-sandbox serve`, the warm-up, the cleanup container, the `ai-agent-home` volume, and root mode have no bwrap equivalent in this release.
+- **Docker-only features.** The warm-up, the cleanup container, the `ai-agent-home` volume, and root mode have no bwrap equivalent. (`oc-sandbox serve` and `openchamber` do work under bwrap and Seatbelt; see the architecture doc.)
 
-### macOS (future)
+### macOS: Seatbelt with write lockdown, reads open
 
-`sandbox-exec`/Seatbelt is the corresponding host-native primitive and is what Claude Code and Codex use on macOS. A Seatbelt backend on the same seam is planned; `sandbox-exec` is deprecated but remains functional and widely used.
+**Chosen.** The macOS backend runs the host tool under a generated Seatbelt/SBPL profile consumed by `/usr/bin/sandbox-exec -f`. Writes are limited to the workspace, temporary directories, the selected tool's config/data/cache directories, and explicitly `:rw` mounts; reads are open except a built-in secret deny list and `seatbelt.deny`. The profile is assembled in pure shell, and nothing is delegated to a Node runtime. `serve`/`openchamber` reach the same parity as bwrap, including a detached server and `list` support.
+
+**Why:** the project's threat model is accidental damage, so write isolation is the primary boundary. A strict macOS read allowlist requires a long platform-specific allowlist (System, Homebrew, `/private/etc`, device nodes, mach services) and still breaks home-installed toolchains, while a private writable home layer cannot be built without mount primitives macOS does not give an unprivileged process. The read-open model keeps the host toolchain usable and confines the damage to file *writes*; the secret deny list covers credentials. It also avoids the `@anthropic-ai/sandbox-runtime` dependency (a beta Node package), keeping the package `arch=('any')` and dependency-light.
+
+**Rejected alternatives:**
+
+- **Private per-workspace home layer / symlinked config dirs.** Closest to bwrap, but breaks real macOS CLIs that expect dotfiles, npm caches, and XDG state at their real paths; unverifiable without a Mac and far more complex.
+- **Strict read allowlist.** Stronger read isolation, but brittle and high-maintenance; it would need a large, macOS-version-specific path/mach list.
+- **Docker Desktop as the macOS backend.** Its host networking is opt-in, cannot bind the host's own IPs, and the systemd browser service does not exist, so `serve`'s phone/LAN model breaks. Docker remains explicitly selectable with those caveats.
+- **Delegating profiles to `srt`.** Trades control and a pure-shell package for a beta Node dependency.
+
+**Trade-offs:**
+
+- **Weaker read isolation than bwrap.** The whole home is readable except the deny list; `config_passthrough: false` is not a privacy boundary on macOS (Docker/bwrap remain the choice for credential isolation).
+- **No writable scratch home.** Global installs/caches (`~/.npm`, `~/.local`, ...) are read-only; workspace-local installs or `--mount PATH:rw` are the workaround.
+- **Temporary directories are writable wholesale** (`/tmp`, `$TMPDIR`).
+- **Deprecated CLI.** `sandbox-exec` is deprecated but still functional (the Seatbelt engine also backs the App Sandbox and Chrome's renderer sandbox). The launcher pins `/usr/bin/sandbox-exec` and fails closed with guidance if it disappears, rather than running unsandboxed.
+- **Shared kernel.** As with Docker/bwrap, kernel-level escape is out of scope for the non-adversarial threat model.
