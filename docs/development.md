@@ -169,7 +169,7 @@ The resolved directory also holds `lib/`, which the entry scripts source; a miss
 - PKGBUILD lives in `packaging/`; run `cd packaging && makepkg -si` to build.
 - `source=()` is empty — no fetching step. `_repodir="$(realpath ..)"` is evaluated at parse time (CWD is `packaging/`) and captures the repo root; `package()` installs from there directly.
 - Adding new files to `bin/` or `share/` requires updating both `package()` and `install.sh`.
-- Fill in `url=` before publishing to AUR; switch to `source=("git+https://...")` with `sha256sums=('SKIP')` and a proper `pkgver()` function at that point.
+- `url=` points at the GitHub repository; update it if the project moves (for example to a custom website domain). Switch to `source=("git+https://...")` with `sha256sums=('SKIP')` and a proper `pkgver()` function before publishing to AUR.
 
 ## Website
 
