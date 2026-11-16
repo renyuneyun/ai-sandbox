@@ -135,7 +135,7 @@ Precedence: `--runtime` > `SANDBOX_RUNTIME` > workspace `runtime` > user `runtim
 
 An explicit value is validated against the platform and probed before use: `bwrap` on macOS or `seatbelt` on Linux fails with a pointer to the native backend, and an unavailable `bwrap`/`seatbelt` fails with its remediation. Explicit `docker` is not pre-probed; its own invocation reports failures (so config errors such as a missing server password are still rejected before any Docker call). Under `auto`, each skipped candidate emits one warning naming the reason; if none works the launcher exits with every candidate listed and never runs unsandboxed. Selecting `seatbelt` under `auto` is silent; selecting a fallback is always announced. `serve stop` and `serve attach` skip selection (they never start a sandbox; attach uses the recorded backend).
 
-An unknown value fails before anything runs and lists `auto docker bwrap seatbelt`.
+An unknown value fails before anything runs and lists `auto docker bwrap seatbelt`, marking the platform-only backends (`bwrap (linux-only)`, `seatbelt (macos-only)`).
 
 ```sh
 asb --runtime bwrap
@@ -161,7 +161,7 @@ Under `bwrap`, `$HOME` is a persistent per-workspace layer under `${XDG_STATE_HO
 |---|---|---|---|
 | `seatbelt.deny` | `SANDBOX_SEATBELT_DENY` (newline list) | empty | Extra host paths to deny (read and write). Added to the built-in secret list; `~` is expanded and paths are canonicalized. Missing paths are skipped. macOS only. |
 
-Under `seatbelt`, the host tool runs with the real home (`HOME` is not remapped) and the inherited host environment plus `IS_SANDBOX=1`, `GIT_CONFIG_SYSTEM`, `GIT_POLICY_FILE`, and `REAL_GIT`. Writes are limited to the workspace, `$TMPDIR`/`/private/tmp`, the selected tool's config/data/cache directories, and `:rw` extra/auto mounts; reads are open except the built-in secret list (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, `~/.docker`) plus `seatbelt.deny`. Version pins do not apply (the host CLI is used), and `--read-home` has no effect. The launcher installs the git wrapper into a generated `bin/` on `PATH` and writes the push-blocking system gitconfig; credentials never enter argv. `/usr/bin/sandbox-exec` is pinned and the profile is passed with `-f`.
+Under `seatbelt`, the host tool runs with the real home (`HOME` is not remapped) and the inherited host environment plus `IS_SANDBOX=1`, `GIT_CONFIG_SYSTEM`, `GIT_POLICY_FILE`, and `REAL_GIT`. Writes are limited to the workspace, `$TMPDIR`/`/private/tmp`, the selected tool's config/data/cache directories (granted even before they exist, so a fresh account's tool can create them), and `:rw` extra/auto mounts; reads are open except the built-in secret list (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, `~/.docker`) plus `seatbelt.deny`. Version pins do not apply (the host CLI is used), and `--read-home` has no effect. The launcher installs the git wrapper into a generated `bin/` on `PATH` and writes the push-blocking system gitconfig; credentials never enter argv. `/usr/bin/sandbox-exec` is pinned and the profile is passed with `-f`.
 
 Known Seatbelt limitations:
 
