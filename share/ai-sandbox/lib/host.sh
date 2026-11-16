@@ -35,9 +35,12 @@ runtime_supported() {  # RUNTIME
   esac
 }
 
-# Human-readable list used in errors; names every accepted value.
+# Human-readable list used in errors; the platform-only backends are marked.
 runtime_choices_text() {
-  printf 'auto docker bwrap seatbelt'
+  local out="auto docker"
+  [[ "$PLATFORM" == linux ]] && out+=" bwrap (linux)" || out+=" bwrap (linux-only)"
+  [[ "$PLATFORM" == macos ]] && out+=" seatbelt (macos)" || out+=" seatbelt (macos-only)"
+  printf '%s' "$out"
 }
 
 # True for backends that run the host tool in a host-native sandbox (share the
