@@ -8,7 +8,7 @@ else
   SANDBOX_COMPOSE_DIR="$(cd "$_script_dir/../share/ai-sandbox" && pwd)"
 fi
 if [[ ! -f "$SANDBOX_COMPOSE_DIR/lib/common.sh" ]]; then
-  echo "$PROG: cannot find the shared library under $SANDBOX_COMPOSE_DIR/lib; set AI_SANDBOX_DIR to a full install/data directory (docker-compose.yml + lib/)" >&2
+  echo "$PROG: error: cannot find the shared library under $SANDBOX_COMPOSE_DIR/lib; set AI_SANDBOX_DIR to a full install/data directory (docker-compose.yml + lib/)" >&2
   exit 2
 fi
 for _mod in common mounts docker bwrap; do
@@ -44,11 +44,13 @@ OPTIONS:
   --read-home                      bwrap only: make the whole real home
                                    readable (writes still go to a per-workspace
                                    layer). Default: off.
-  --mount <HOST[:CONTAINER[:FLAGS]]>
+  --mount <HOST[:SANDBOX_PATH[:MODE]]>
                                    Extra host path to make available in the
-                                   sandbox (repeatable). FLAGS defaults to ro;
-                                   use :rw to allow writes. Same grammar as
-                                   mounts.extra in the config.
+                                   sandbox (repeatable). MODE defaults to ro;
+                                   use :rw to allow writes. A ",symlinks=N"
+                                   suffix sets that mount's symlink scan depth
+                                   (0 = off). Same grammar as mounts.extra in
+                                   the config.
   -h, --help                       Show this help and exit.
   -V, --version                    Show the version and exit.
 
@@ -143,7 +145,7 @@ parse_launcher_args() {
         shift
         ;;
       --mount)
-        (($# >= 2)) || { launcher_error "--mount requires HOST[:CONTAINER[:FLAGS]]"; return; }
+        (($# >= 2)) || { launcher_error "--mount requires HOST[:SANDBOX_PATH[:MODE]]"; return; }
         CLI_MOUNTS+=("$2")
         shift 2
         ;;
@@ -240,7 +242,9 @@ if [[ "$RUNTIME" == bwrap ]]; then
     opencode) [[ -n "${OPENCODE_VERSION:-}${CLI_TOOL_VERSION:-}" ]] && warn_msg "version pins are ignored under --runtime bwrap; the host $SELECTED_TOOL is used." ;;
   esac
   progress_stop
-  echo "ai-sandbox: launching $SELECTED_TOOL on the host (bwrap)..." >&2
+  info_block "Launching $(tool_display_name "$SELECTED_TOOL")" \
+    "Sandbox:   bwrap (host binary, private home layer)" \
+    "Workspace: $WORKSPACE_DIR" >&2
 fi
 case "$RUNTIME" in
   docker) run_docker_agent ;;
@@ -254,8 +258,19 @@ esac
 # We walk upward from the parent of WORKSPACE_DIR toward SANDBOX_HOME, removing each
 # directory only if it is empty (rmdir fails silently otherwise, so real data is safe).
 if [[ "$RUNTIME" == docker && "$SANDBOX_CLEANUP" == "true" && "$WORKSPACE_DIR" == "$SANDBOX_HOME"/* ]]; then
-  docker_compose_run \
+  # The cleanup run is best-effort: keep its Compose diagnostics out of the
+  # normal exit path, but show them if the container itself fails.
+  PROGRESS_STEP=""
+  PROGRESS_TOTAL=""
+  cleanup_rc=0
+  progress_start "Cleaning up sandbox"
+  cleanup_output="$(docker_compose_run \
     --rm \
-    cleanup
+    cleanup 2>&1)" || cleanup_rc=$?
+  progress_stop
+  if (( cleanup_rc != 0 )); then
+    warn_msg "sandbox cleanup failed (exit $cleanup_rc); leftover stub directories are harmless."
+    [[ -n "$cleanup_output" ]] && printf '%s\n' "$cleanup_output" >&2
+  fi
 fi
 fi

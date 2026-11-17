@@ -71,7 +71,7 @@ oc-sandbox list                              # list this user's servers
 oc-sandbox serve --help
 ```
 
-Run `ai-sandbox --help` and `oc-sandbox --help` for the full references. In short, `ai-sandbox` takes `--tool <claude|codex|opencode>` (with an optional `@version` pin), `--allow-local-git`, `--git-preset <strict|daily|relaxed>`, `--runtime <docker|bwrap>`, `--read-home`, `--mount <HOST[:CONTAINER[:FLAGS]]>`, one optional `WORKSPACE`, and everything after `--` (passed unchanged to the selected tool). `oc-sandbox` takes `serve start|stop|attach` / `openchamber start|stop` plus `--tool opencode`, `--hostname`, `--port`, `--headless`, `--ui-port`, `--ui-host`, `--keep-server`, and the same `--runtime`/`--mount`/git options. Both accept `-h/--help` and `-V/--version` (also after their subcommand/action, e.g. `oc-sandbox openchamber start --help`).
+Run `ai-sandbox --help` and `oc-sandbox --help` for the full references. In short, `ai-sandbox` takes `--tool <claude|codex|opencode>` (with an optional `@version` pin), `--allow-local-git`, `--git-preset <strict|daily|relaxed>`, `--runtime <docker|bwrap>`, `--read-home`, `--mount <HOST[:SANDBOX_PATH[:MODE]]>`, one optional `WORKSPACE`, and everything after `--` (passed unchanged to the selected tool). `oc-sandbox` takes `serve start|stop|attach` / `openchamber start|stop` plus `--tool opencode`, `--hostname`, `--port`, `--headless`, `--ui-port`, `--ui-host`, `--keep-server`, and the same `--runtime`/`--mount`/git options. Both accept `-h/--help` and `-V/--version` (also after their subcommand/action, e.g. `oc-sandbox openchamber start --help`).
 
 Claude is the default. Tool selection precedence is CLI `--tool` (or the invoked `asb-claude`/`asb-codex`/`asb-opencode` name) > `SANDBOX_TOOL` > workspace `tool` > user `tool` > Claude. Supported tools: `claude`, `codex`, `opencode`. Arguments after `--` are passed unchanged to the selected tool.
 
@@ -103,11 +103,25 @@ oc-sandbox serve attach --tool opencode ~/projects/my-app
 oc-sandbox serve stop --tool opencode ~/projects/my-app
 ```
 
+`serve start` finishes with a short ready block:
+
+```text
+oc-sandbox: OpenCode server ready
+  URL:      http://127.0.0.1:4096 (all interfaces)
+  Login:    opencode / $OPENCODE_SERVER_PASSWORD
+  Attach:   oc-sandbox serve attach /home/you/projects/my-app
+  Stop:     oc-sandbox serve stop /home/you/projects/my-app
+```
+
+The URL is the loopback address with `--hostname all` (the default); the `(all interfaces)` note means `0.0.0.0` is also listening on LAN/ZeroTier addresses. With `--hostname lo` the note says `(loopback only)` instead, and a specific bind address is printed as-is.
+
+`serve stop` shows a `Stopping OpenCode server` status line and finishes with an `OpenCode server stopped` block (`Workspace` included). Stopping an already-stopped server is a successful no-op (`OpenCode server is already stopped`).
+
 The server runs inside the same workspace and mount policy as the interactive sandbox. `attach` opens a TUI in that container; for v2 it connects with `opencode --server <url>`. Leaving the TUI keeps the server running. `stop` removes the server container. The command identifies a server by host user and canonical workspace path; `attach` also uses that path as its working directory. Specify the same workspace for all three actions, or run them from that workspace when omitting the path. `--tool opencode` can be omitted for `serve`.
 
 Both network options are optional. `--port` defaults to `4096`, a stable port for phone bookmarks; OpenCode's bare `web`/`serve` command normally chooses a random port. `--hostname` defaults to `all`, meaning `0.0.0.0` (all host IPv4 interfaces). Because the container uses host networking, this includes host and sandbox loopback, ZeroTier, and Wi-Fi/LAN addresses. No Docker port mapping is needed. `--hostname lo` binds only `127.0.0.1`; `--hostname <specific-ip>` limits the listener to that address, so other addresses, including localhost, cannot reach it. `all` and `lo` are launcher shorthands; OpenCode itself accepts addresses. A single server does not bind to two selected IPs separately. Use a different port for each concurrent workspace server.
 
-`start` waits for an authenticated health response (`GET /global/health` for v1, `GET /api/info` for v2) before reporting success. If the container exits or never becomes ready, it stays available for `docker logs <container-name>` inspection; run `oc-sandbox serve stop` before trying again.
+`start` waits for an authenticated health response (`GET /global/health` for v1, `GET /api/info` for v2) before reporting success. If the container exits or never becomes ready, it stays available for `docker logs <container-name>` inspection; run `oc-sandbox serve stop` before trying again. A *stopped* server container is also reclaimed automatically the next time any launcher runs Compose (for example the next `ai-sandbox`/`oc-sandbox` command), so inspect its logs before then or remove it promptly with `oc-sandbox serve stop`. A *running* server is never affected — only exited or dead containers are reclaimed.
 
 The server password is read from the environment, never from stdin, and is forwarded to Docker by name so its value never appears in command arguments (Docker administrators can still inspect a container's environment). OpenCode v1 requires `OPENCODE_SERVER_PASSWORD` and takes an optional `OPENCODE_SERVER_USERNAME`; OpenCode v2 accepts either `OPENCODE_PASSWORD` or `OPENCODE_SERVER_PASSWORD` with the fixed username `opencode`. To connect a phone or browser to a v2 server, pair it: run `opencode pair` (pointed at the server with `--server <url>`) and open the printed one-time link. The all-interface default also listens on any other host IPv4 interface; restrict the port to trusted networks with a host firewall if needed. ZeroTier encrypts traffic between its peers.
 
@@ -122,9 +136,14 @@ Under `--runtime bwrap` the same commands run the server from the **host's** Ope
 export OPENCODE_PASSWORD=...              # sandboxed server password (v2)
 export OPENCHAMBER_UI_PASSWORD=...        # OpenChamber UI password
 oc-sandbox openchamber start --tool opencode@2.0.18 ~/projects/my-app
-# -> oc-sandbox: OpenChamber UI started at http://127.0.0.1:3000
+# -> oc-sandbox: OpenChamber ready
+#      UI:      http://127.0.0.1:3000 (all interfaces)
+#      Server:  http://127.0.0.1:4096
+#      Stop:    oc-sandbox openchamber stop /home/you/projects/my-app
 oc-sandbox openchamber stop --tool opencode@2.0.18 ~/projects/my-app   # stops the UI and the server
 ```
+
+`openchamber stop` shows `Stopping OpenChamber UI` / `Stopping OpenCode server` status lines and ends with an `OpenChamber stopped` block. `--keep-server` stops only the UI and prints the still-running server URL plus the `serve stop` command. Stopping an already-stopped UI/server is a successful no-op.
 
 OpenChamber requires OpenCode 2.0.20+, so use a v2 tool (`--tool opencode@2.x`). Optional knobs:
 
@@ -237,12 +256,12 @@ fpath+=(<prefix>/share/ai-sandbox/completions)
     - [x] **Proxy environment passthrough** - standard uppercase and lowercase proxy variables are forwarded by default, with a global or per-workspace opt-out
     - [x] **Automatic cleanup** - the container is removed on exit
     - [x] **Additional mountpoints** - Additional paths to mount into the container
-        - [x] Manual list (`mounts.extra`, or a repeatable `--mount SPEC` on the CLI; read-only by default, `:rw` to allow writes, e.g. CC Switch's own settings directory)
-        - [x] Automatic-sensing for known cases: linked git worktree / submodule git-dir and its common git dir (objects/refs) (`mounts.auto.git_worktree`) and config-dir or workspace symlinks that point outside their mounted roots (`mounts.auto.symlinks`)
+        - [x] Manual list (`mounts.extra`, or a repeatable `--mount SPEC` on the CLI; read-only by default, `:rw` to allow writes, e.g. CC Switch's own settings directory; map entries set the destination, mode, and a per-mount symlink scan depth)
+        - [x] Automatic-sensing for known cases: linked git worktree / submodule git-dir and its common git dir (objects/refs) (`mounts.auto.git_worktree`) and config-dir, workspace, or extra-mount symlinks that point outside their mounted roots (`mounts.auto.symlinks`)
         - [ ] General intelligent-sensing beyond those cases
     - [ ] **Safe passthrough** - safely passthrough files and folders between host and sandbox, such as package caches
 - [x] **Parallel sessions** - each invocation runs as an independent one-shot container, so multiple sandboxed sessions can run concurrently
-- [x] **Startup progress** - a self-erasing spinner covers preparation; tool package warm-up names the package and shows Docker/npm fetch diagnostics so a slow first launch has useful detail; disable with `progress.enabled: false` / `SANDBOX_PROGRESS=false`
+- [x] **Startup progress** - a self-erasing spinner covers numbered preparation steps (tool/version, mounts, git protection, optional browser check, optional package warm-up); the warm-up uses a short elapsed-time line and shows its Docker/npm diagnostics only if it fails; disable with `progress.enabled: false` / `SANDBOX_PROGRESS=false`
 - [x] **Pinnable Claude version** - set `CLAUDE_VERSION` to lock a specific Claude Code release inside the container
 - [x] **Automated tests** - host-side test suites cover the launcher, config resolution, the git wrapper, and the host browser-service wrapper
     - [x] **Launcher and profile tests** - argument parsing, tool selection, version detection, profile configuration, exact argument passthrough, and startup progress
@@ -258,7 +277,7 @@ fpath+=(<prefix>/share/ai-sandbox/completions)
     - [x] **Claude version** - pin Claude Code version via `claude.version`
     - [x] **Claude config passthrough** - toggle `~/.claude` mount via `claude.config_passthrough`
     - [x] **Cleanup** - toggle cleanup container via `sandbox.cleanup`
-    - [x] **Additional paths** - mount arbitrary host paths via `mounts.extra` (or a repeatable `--mount SPEC` flag) and auto-detect a linked worktree's git-dir + common git dir and out-of-tree config/workspace symlinks via `mounts.auto`
+    - [x] **Additional paths** - mount arbitrary host paths via `mounts.extra` (or a repeatable `--mount SPEC` flag) with per-mount destination, mode, and symlink scan depth, and auto-detect a linked worktree's git-dir + common git dir and out-of-tree config/workspace/extra-mount symlinks via `mounts.auto`
 - [x] **Alternative Claude config and env** - use dedicated Claude config paths, disable config passthrough, or authenticate with `ANTHROPIC_API_KEY`
 - [ ] **Network isolation** - container has its own network, isolated from the host
 - [x] **More tools** - first-class Claude Code, Codex CLI, and OpenCode profiles

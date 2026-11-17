@@ -602,8 +602,8 @@ run_captured_launcher() {
     SANDBOX_UID=1234 \
     SANDBOX_GID=1234 \
     SANDBOX_USERNAME=tester \
-    SANDBOX_HOME=/home/tester \
-    SANDBOX_CLEANUP=false \
+    SANDBOX_HOME="${TEST_SANDBOX_HOME:-/home/tester}" \
+    SANDBOX_CLEANUP="${TEST_SANDBOX_CLEANUP:-false}" \
     CLAUDE_VERSION=integration-test \
     CODEX_VERSION=integration-test \
     OPENCODE_VERSION=integration-test \
@@ -792,6 +792,38 @@ assert_eq "extra: whitespace trimmed third" "/host/alice/.cache/npm:/host/alice/
 # A single trailing-token "host:ro" is treated as a flag, container == host
 assert_eq "extra: host:flag keeps same path" "/host/alice/.cache/npm:/host/alice/.cache/npm:ro" "${EXTRA_MOUNT_VOLUME_ARGS[3]}"
 
+# Existing host dirs are recorded (deduped) for the extra-mount symlink scan.
+EXTRA_HOSTS_DIR="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$EXTRA_HOSTS_DIR")
+reset_extra_mounts
+SANDBOX_EXTRA_MOUNTS="$EXTRA_HOSTS_DIR:rw"$'\n'"$EXTRA_HOSTS_DIR:ro"
+configure_extra_mounts
+assert_eq "extra: host dir recorded once for symlink scan" "1" "${#EXTRA_MOUNT_HOSTS[@]}"
+assert_eq "extra: recorded host dir" "$EXTRA_HOSTS_DIR" "${EXTRA_MOUNT_HOSTS[0]}"
+
+# A "symlinks=N" pseudo-flag sets that mount's scan depth and is stripped from
+# the Docker -v flags.
+EXTRA_DEPTH_DIR="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$EXTRA_DEPTH_DIR")
+reset_extra_mounts
+SANDBOX_EXTRA_MOUNTS="$EXTRA_DEPTH_DIR:rw,symlinks=2"
+configure_extra_mounts
+assert_eq "extra: symlinks pseudo-flag stripped from -v" "$EXTRA_DEPTH_DIR:$EXTRA_DEPTH_DIR:rw" "${EXTRA_MOUNT_VOLUME_ARGS[1]}"
+assert_eq "extra: per-host symlink depth recorded" "2" "${EXTRA_MOUNT_DEPTHS[0]}"
+
+# Duplicate host dirs are recorded once and the last depth wins.
+reset_extra_mounts
+SANDBOX_EXTRA_MOUNTS="$EXTRA_DEPTH_DIR:rw,symlinks=2"$'\n'"$EXTRA_DEPTH_DIR:ro,symlinks=0"
+configure_extra_mounts
+assert_eq "extra: duplicate host recorded once" "1" "${#EXTRA_MOUNT_HOSTS[@]}"
+assert_eq "extra: duplicate host keeps last depth" "0" "${EXTRA_MOUNT_DEPTHS[0]}"
+
+# An invalid depth warns and falls back to the inherited global depth.
+reset_extra_mounts
+SANDBOX_EXTRA_MOUNTS="$EXTRA_DEPTH_DIR:rw,symlinks=deep"
+configure_extra_mounts 2>/dev/null
+assert_eq "extra: invalid symlinks depth ignored" "" "${EXTRA_MOUNT_DEPTHS[0]:-}"
+
 # --- CLI --mount (configure_cli_mounts) tests ---
 # CLI entries reuse the exact mounts.extra grammar and ro/rw default.
 HOME="/host/alice"
@@ -869,6 +901,8 @@ reset_auto_mounts() {
     unset SANDBOX_AUTO_SYMLINKS_CONFIG SANDBOX_AUTO_SYMLINKS_DEPTH
     AUTO_MOUNTED_CONTS=()
     AUTO_SYMLINK_ROOTS=()
+    EXTRA_MOUNT_HOSTS=()
+    EXTRA_MOUNT_DEPTHS=()
     EXTRA_MOUNT_VOLUME_ARGS=()
 }
 
@@ -1016,6 +1050,83 @@ ln -s "$AUTO_WS_BROKEN/does-not-exist" "$WORKSPACE_DIR/broken-link"
 reset_auto_mounts
 configure_auto_mounts
 assert_eq "auto ws: dangling target skipped" "0" "${#EXTRA_MOUNT_VOLUME_ARGS[@]}"
+
+# extra mounts get the same symlink scan as the workspace: a link inside a
+# mounts.extra host dir pointing outside every mounted root is mounted ro;
+# links to another extra root or beyond the depth stay untouched.
+AUTO_X_DIR="$(mktemp -d)"
+AUTO_X_SIB="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$AUTO_X_DIR" "$AUTO_X_SIB")
+EXTRA_ROOT="$AUTO_X_DIR/extra"
+mkdir -p "$EXTRA_ROOT/a/b/c" "$AUTO_X_DIR/out1" "$AUTO_X_DIR/out2" "$AUTO_X_DIR/out4" "$AUTO_X_SIB/target"
+mkdir -p "$AUTO_X_DIR/ws"
+WORKSPACE_DIR="$AUTO_X_DIR/ws"
+ln -s "$AUTO_X_DIR/out1"        "$EXTRA_ROOT/link1"        # depth 1
+ln -s "$AUTO_X_DIR/out2"        "$EXTRA_ROOT/a/b/link2"    # depth 3
+ln -s "$AUTO_X_DIR/out4"        "$EXTRA_ROOT/a/b/c/link4"  # depth 4
+ln -s "$AUTO_X_SIB/target"      "$EXTRA_ROOT/to-sibling"   # already-mounted extra root
+reset_auto_mounts
+SANDBOX_EXTRA_MOUNTS="$EXTRA_ROOT:rw"$'\n'"$AUTO_X_SIB:rw"
+configure_extra_mounts
+SANDBOX_AUTO_SYMLINKS_DEPTH=3
+configure_auto_mounts
+AUTO_X_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$AUTO_X_JOINED" == *"<-v><$AUTO_X_DIR/out1:$AUTO_X_DIR/out1:ro>"* ]] &&
+  ok "auto extra: depth-1 external target mounted ro" ||
+  bad "auto extra: depth-1 external target mounted ro ($AUTO_X_JOINED)"
+[[ "$AUTO_X_JOINED" == *"<-v><$AUTO_X_DIR/out2:$AUTO_X_DIR/out2:ro>"* ]] &&
+  ok "auto extra: depth-3 external target mounted ro" ||
+  bad "auto extra: depth-3 external target mounted ro ($AUTO_X_JOINED)"
+[[ "$AUTO_X_JOINED" != *"out4"* ]] &&
+  ok "auto extra: beyond-depth target skipped" ||
+  bad "auto extra: beyond-depth target skipped ($AUTO_X_JOINED)"
+[[ "$AUTO_X_JOINED" != *"to-sibling"* && "$AUTO_X_JOINED" != *"$AUTO_X_SIB/target"* ]] &&
+  ok "auto extra: target inside another extra root skipped" ||
+  bad "auto extra: target inside another extra root skipped ($AUTO_X_JOINED)"
+assert_eq "auto extra: two extra mounts + two detected links" "8" "${#EXTRA_MOUNT_VOLUME_ARGS[@]}"
+unset SANDBOX_AUTO_SYMLINKS_DEPTH SANDBOX_EXTRA_MOUNTS
+
+# Each extra mount can override the shared scan depth; 0 disables that root.
+AUTO_PD_DIR="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$AUTO_PD_DIR")
+mkdir -p "$AUTO_PD_DIR/a/sub" "$AUTO_PD_DIR/b/sub" "$AUTO_PD_DIR/c" \
+         "$AUTO_PD_DIR/targets/out-a" "$AUTO_PD_DIR/targets/out-b" \
+         "$AUTO_PD_DIR/targets/out-c" "$AUTO_PD_DIR/ws"
+WORKSPACE_DIR="$AUTO_PD_DIR/ws"
+ln -s "$AUTO_PD_DIR/targets/out-a" "$AUTO_PD_DIR/a/sub/link-a"   # depth 2
+ln -s "$AUTO_PD_DIR/targets/out-b" "$AUTO_PD_DIR/b/sub/link-b"   # depth 2
+ln -s "$AUTO_PD_DIR/targets/out-c" "$AUTO_PD_DIR/c/link-c"       # depth 1
+reset_auto_mounts
+SANDBOX_EXTRA_MOUNTS="$AUTO_PD_DIR/a:rw,symlinks=2"$'\n'"$AUTO_PD_DIR/b:rw"$'\n'"$AUTO_PD_DIR/c:rw,symlinks=0"
+configure_extra_mounts
+SANDBOX_AUTO_SYMLINKS_DEPTH=1
+configure_auto_mounts
+AUTO_PD_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$AUTO_PD_JOINED" == *"<-v><$AUTO_PD_DIR/targets/out-a:$AUTO_PD_DIR/targets/out-a:ro>"* ]] &&
+  ok "auto extra depth: per-mount depth overrides the global depth" ||
+  bad "auto extra depth: per-mount depth overrides the global depth ($AUTO_PD_JOINED)"
+[[ "$AUTO_PD_JOINED" != *"out-b"* ]] &&
+  ok "auto extra depth: omitted depth inherits the global depth" ||
+  bad "auto extra depth: omitted depth inherits the global depth ($AUTO_PD_JOINED)"
+[[ "$AUTO_PD_JOINED" != *"out-c"* ]] &&
+  ok "auto extra depth: explicit 0 disables that root" ||
+  bad "auto extra depth: explicit 0 disables that root ($AUTO_PD_JOINED)"
+unset SANDBOX_AUTO_SYMLINKS_DEPTH SANDBOX_EXTRA_MOUNTS
+
+# Explicit mounts are replayed after auto-detected ones, so they win on overlap
+# (and a broad auto ro bind cannot shadow an explicitly mounted rw child).
+AUTO_ORDER_DIR="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$AUTO_ORDER_DIR")
+mkdir -p "$AUTO_ORDER_DIR/common-git" "$AUTO_ORDER_DIR/wt" "$AUTO_ORDER_DIR/extra"
+printf 'gitdir: %s\n' "$AUTO_ORDER_DIR/common-git" > "$AUTO_ORDER_DIR/wt/.git"
+WORKSPACE_DIR="$AUTO_ORDER_DIR/wt"
+reset_auto_mounts
+SANDBOX_EXTRA_MOUNTS="$AUTO_ORDER_DIR/extra:rw"
+configure_extra_mounts
+configure_auto_mounts
+assert_eq "auto order: explicit extra mount comes last" "$AUTO_ORDER_DIR/extra:$AUTO_ORDER_DIR/extra:rw" "${EXTRA_MOUNT_VOLUME_ARGS[${#EXTRA_MOUNT_VOLUME_ARGS[@]}-1]}"
+assert_eq "auto order: auto git-dir comes first" "$AUTO_ORDER_DIR/common-git:$AUTO_ORDER_DIR/common-git" "${EXTRA_MOUNT_VOLUME_ARGS[1]}"
+unset SANDBOX_EXTRA_MOUNTS
 
 # auto disabled entirely via global switch
 AUTO_OFF_DIR="$(mktemp -d)"
@@ -1273,11 +1384,31 @@ assert_eq "progress: stop without start is silent" "" "$out"
 
 SANDBOX_PROGRESS=false
 out=$(warn_msg "something is off" 2>&1)
-assert_eq "warn: prints even when progress disabled" "ai-sandbox: something is off" "$out"
+assert_eq "warn: prints even when progress disabled" "ai-sandbox: warning: something is off" "$out"
 SANDBOX_PROGRESS=true
 out=$(warn_msg "something is off" 2>&1)
-assert_eq "warn: non-TTY passthrough with prefix" "ai-sandbox: something is off" "$out"
+assert_eq "warn: non-TTY passthrough with prefix" "ai-sandbox: warning: something is off" "$out"
+out=$(launcher_error "something broke" 2>&1)
+assert_eq "error: prefix" "ai-sandbox: error: something broke" "$out"
 unset SANDBOX_PROGRESS
+
+# Step counters: the phase line names its position and the planned total.
+PROGRESS_STEP=0
+PROGRESS_TOTAL=4
+progress_next "Checking tool and version" >"$PROGRESS_CAP/step1" 2>&1
+assert_eq "progress: first step shows counter" \
+    "ai-sandbox: [1/4] Checking tool and version..." \
+    "$(cat "$PROGRESS_CAP/step1")"
+progress_next "Preparing host mounts" >"$PROGRESS_CAP/step2" 2>&1
+assert_eq "progress: next step advances counter" \
+    "ai-sandbox: [2/4] Preparing host mounts..." \
+    "$(cat "$PROGRESS_CAP/step2")"
+PROGRESS_STEP=""
+PROGRESS_TOTAL=""
+assert_eq "progress: total docker/browser/enabled" "5" "$(progress_total_steps docker true true)"
+assert_eq "progress: total docker/no-browser/enabled" "4" "$(progress_total_steps docker false true)"
+assert_eq "progress: total bwrap/browser/enabled" "4" "$(progress_total_steps bwrap true true)"
+assert_eq "progress: total bwrap/no-browser/disabled" "3" "$(progress_total_steps bwrap false false)"
 
 # TTY branch: the spinner redraws one line, hides the cursor at start and
 # restores it at stop. Verified through a real pty via script(1) when present.
@@ -1285,7 +1416,9 @@ if command -v script >/dev/null 2>&1; then
     cat > "$PROGRESS_CAP/pty.sh" <<EOF
 source "$LAUNCHER"
 SANDBOX_PROGRESS=true
-progress_start "Preparing sandbox"
+PROGRESS_STEP=1
+PROGRESS_TOTAL=4
+progress_start "Checking tool and version"
 sleep 0.4
 progress_stop
 printf 'DONE\n'
@@ -1298,9 +1431,9 @@ EOF
     [[ "$pty_out" == *$'\033[?25l'* ]] &&
         ok "progress: TTY hides cursor at start" ||
         bad "progress: TTY hides cursor at start"
-    [[ "$pty_out" == *"Preparing sandbox"* ]] &&
-        ok "progress: TTY shows phase message" ||
-        bad "progress: TTY shows phase message"
+    [[ "$pty_out" == *"[1/4] Checking tool and version"* ]] &&
+        ok "progress: TTY shows phase message and counter" ||
+        bad "progress: TTY shows phase message and counter"
     [[ "$pty_out" == *$'\033[K'* ]] &&
         ok "progress: TTY clears line at stop" ||
         bad "progress: TTY clears line at stop"
@@ -1382,6 +1515,12 @@ INTERACTIVE_JOINED="$(printf '<%s>' "${CAPTURED_DOCKER_ARGS[@]}")"
 [[ "$INTERACTIVE_JOINED" == *"<--dangerously-bypass-approvals-and-sandbox>"* ]] &&
     ok "warm-up: interactive args preserved" ||
     bad "warm-up: interactive args preserved ($INTERACTIVE_JOINED)"
+[[ "$WARMUP_JOINED" == *"<--remove-orphans>"* ]] &&
+    ok "orphans: warm-up run reclaims stopped one-off containers" ||
+    bad "orphans: warm-up run missing --remove-orphans ($WARMUP_JOINED)"
+[[ "$INTERACTIVE_JOINED" == *"<--remove-orphans>"* ]] &&
+    ok "orphans: interactive run reclaims stopped one-off containers" ||
+    bad "orphans: interactive run missing --remove-orphans ($INTERACTIVE_JOINED)"
 
 # Warm-up diagnostics must reach the user, and a failing warm-up must not
 # abort the launcher.
@@ -1420,14 +1559,55 @@ if grep -q "@openai/codex@integration-test" "$CAPTURE_DIR_WARMFAIL/launcher.stde
 else
     bad "warm-up: selected package is visible"
 fi
-if grep -q "warm-up failed (exit 1)" "$CAPTURE_DIR_WARMFAIL/launcher.stderr"; then
+if grep -q "could not prepare .* (exit 1)" "$CAPTURE_DIR_WARMFAIL/launcher.stderr"; then
     ok "warm-up: failure and retry are explained"
 else
     bad "warm-up: failure and retry are explained"
 fi
+if grep -q "interactive launch will retry" "$CAPTURE_DIR_WARMFAIL/launcher.stderr"; then
+    ok "warm-up: failure says the interactive launch retries"
+else
+    bad "warm-up: failure says the interactive launch retries"
+fi
 [[ "$WARMUP_JOINED" == *"<-e><NPM_CONFIG_LOGLEVEL=info>"* ]] &&
     ok "warm-up: npm reports fetch activity" ||
     bad "warm-up: npm reports fetch activity ($WARMUP_JOINED)"
+
+# The warm-up runs behind a short, single-line status header so a slow first
+# download stays visually "alive" (the spinner shows elapsed seconds), while
+# its noisy Docker/npm diagnostics are captured and shown only on failure.
+CAPTURE_DIR_WARM_QUIET="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$CAPTURE_DIR_WARM_QUIET")
+mkdir -p "$CAPTURE_DIR_WARM_QUIET/bin"
+cat > "$CAPTURE_DIR_WARM_QUIET/bin/docker" <<'EOF'
+#!/bin/sh
+n=$(($(cat "$DOCKER_CAPTURE.count" 2>/dev/null || echo 0) + 1))
+printf '%s\0' "$@" > "$DOCKER_CAPTURE.$n"
+echo "$n" > "$DOCKER_CAPTURE.count"
+cp "$DOCKER_CAPTURE.$n" "$DOCKER_CAPTURE"
+warmup=0
+for a in "$@"; do
+    if [ "$a" = "--version" ]; then warmup=1; fi
+done
+if [ "$warmup" = "1" ]; then
+    echo "WARMUP_QUIET_STDERR_MARKER" >&2
+    echo "WARMUP_QUIET_STDOUT_MARKER"
+fi
+exit 0
+EOF
+chmod +x "$CAPTURE_DIR_WARM_QUIET/bin/docker"
+run_captured_launcher "$CAPTURE_DIR_WARM_QUIET" --tool codex "$SCRIPT_DIR/../.." || true
+if grep -q "WARMUP_QUIET_" "$CAPTURE_DIR_WARM_QUIET/launcher.stderr" || \
+   grep -q "WARMUP_QUIET_" "$CAPTURE_DIR_WARM_QUIET/launcher.stdout"; then
+    bad "warm-up: success output leaked to the terminal"
+else
+    ok "warm-up: success output is captured quietly"
+fi
+if grep -qF "[4/4] Preparing Codex CLI (first launch may download it)" "$CAPTURE_DIR_WARM_QUIET/launcher.stderr"; then
+    ok "warm-up: short step header is visible"
+else
+    bad "warm-up: step header missing or too long"
+fi
 
 # A SIGINT during the warm-up (docker compose reports exit code 130) must
 # abort the launcher, not fall through to the interactive session.
@@ -1473,6 +1653,12 @@ run_captured_launcher "$CAPTURE_DIR_BWRAP_DISPATCH" --runtime bwrap "$SCRIPT_DIR
 [[ ! -e "$CAPTURE_DIR_BWRAP_DISPATCH/docker.args" ]] &&
   ok "dispatch: bwrap runtime does not call docker" ||
   bad "dispatch: bwrap runtime does not call docker"
+bwrap_err="$(cat "$CAPTURE_DIR_BWRAP_DISPATCH/launcher.stderr" 2>/dev/null)"
+[[ "$bwrap_err" == *"ai-sandbox: Launching Claude Code"* && \
+   "$bwrap_err" == *"Sandbox:   bwrap (host binary, private home layer)"* && \
+   "$bwrap_err" == *"Workspace: $(cd "$SCRIPT_DIR/../.." && pwd)"* ]] &&
+  ok "dispatch: bwrap launch block explains the host binary and workspace" ||
+  bad "dispatch: bwrap launch block (got '$bwrap_err')"
 
 # bwrap detection: a stub bwrap that succeeds is available; a missing bwrap is not.
 DETECT_DIR="$(mktemp -d)"
@@ -1703,15 +1889,88 @@ fi
 CAPTURE_DIR_STATIC="$(mktemp -d)"
 PROFILE_TMP_DIRS+=("$CAPTURE_DIR_STATIC")
 static_err=$(SANDBOX_PROGRESS=true run_launcher_stderr "$CAPTURE_DIR_STATIC" "$SCRIPT_DIR/../..")
-[[ "$static_err" == *"ai-sandbox: Preparing sandbox..."* ]] &&
-    ok "progress: static prepare line on stderr" ||
-    bad "progress: static prepare line on stderr (got '$static_err')"
-[[ "$static_err" == *"ai-sandbox: Fetching tool package"* ]] &&
-    ok "progress: static fetch line on stderr" ||
-    bad "progress: static fetch line on stderr (got '$static_err')"
-[[ "$static_err" == *"ai-sandbox: launching claude"* ]] &&
-    ok "progress: launching line on stderr" ||
-    bad "progress: launching line on stderr (got '$static_err')"
+[[ "$static_err" == *"ai-sandbox: [1/4] Checking tool and version..."* ]] &&
+    ok "progress: static step 1 line on stderr" ||
+    bad "progress: static step 1 line on stderr (got '$static_err')"
+[[ "$static_err" == *"ai-sandbox: [2/4] Preparing host mounts..."* ]] &&
+    ok "progress: static step 2 line on stderr" ||
+    bad "progress: static step 2 line on stderr (got '$static_err')"
+[[ "$static_err" == *"ai-sandbox: [3/4] Preparing git protection..."* ]] &&
+    ok "progress: static step 3 line on stderr" ||
+    bad "progress: static step 3 line on stderr (got '$static_err')"
+[[ "$static_err" == *"ai-sandbox: [4/4] Preparing Claude Code (first launch may download it)"* ]] &&
+    ok "progress: static warm-up step line on stderr" ||
+    bad "progress: static warm-up step line on stderr (got '$static_err')"
+[[ "$static_err" == *"ai-sandbox: Launching Claude Code"* && \
+   "$static_err" == *"Sandbox:   Docker"* && \
+   "$static_err" == *"Workspace: $(cd "$SCRIPT_DIR/../.." && pwd)"* ]] &&
+    ok "progress: launch block explains Docker and the workspace" ||
+    bad "progress: launch block on stderr (got '$static_err')"
+
+# --- Post-exit cleanup ---
+# The cleanup container runs after the agent exits when the workspace is under
+# SANDBOX_HOME. Its Compose output is captured on success; failures are warned.
+CAPTURE_DIR_CLEANUP="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$CAPTURE_DIR_CLEANUP")
+mkdir -p "$CAPTURE_DIR_CLEANUP/bin" "$CAPTURE_DIR_CLEANUP/home/tester/project"
+cat > "$CAPTURE_DIR_CLEANUP/bin/docker" <<'EOF'
+#!/bin/sh
+n=$(($(cat "$DOCKER_CAPTURE.count" 2>/dev/null || echo 0) + 1))
+printf '%s\0' "$@" > "$DOCKER_CAPTURE.$n"
+echo "$n" > "$DOCKER_CAPTURE.count"
+cp "$DOCKER_CAPTURE.$n" "$DOCKER_CAPTURE"
+if [[ " $* " == *" cleanup "* ]]; then
+    echo "CLEANUP_NOISE_MARKER" >&2
+    echo "CLEANUP_NOISE_STDOUT"
+fi
+exit 0
+EOF
+chmod +x "$CAPTURE_DIR_CLEANUP/bin/docker"
+TEST_SANDBOX_HOME="$CAPTURE_DIR_CLEANUP/home/tester" \
+TEST_SANDBOX_CLEANUP=true SANDBOX_PROGRESS=true \
+    run_captured_launcher "$CAPTURE_DIR_CLEANUP" --tool codex "$CAPTURE_DIR_CLEANUP/home/tester/project" || true
+mapfile -d '' -t CLEANUP_ARGS < "$CAPTURE_DIR_CLEANUP/docker.args"
+CLEANUP_JOINED="$(printf '<%s>' "${CLEANUP_ARGS[@]}")"
+[[ "$CLEANUP_JOINED" == *"<cleanup>"* ]] &&
+    ok "cleanup: cleanup container runs after the agent exits" ||
+    bad "cleanup: cleanup container missing ($CLEANUP_JOINED)"
+[[ "$(cat "$CAPTURE_DIR_CLEANUP/launcher.stderr")" == *"ai-sandbox: Cleaning up sandbox..."* ]] &&
+    ok "cleanup: shows a dedicated status line" ||
+    bad "cleanup: missing status line"
+if grep -q "CLEANUP_NOISE_" "$CAPTURE_DIR_CLEANUP/launcher.stderr" || \
+   grep -q "CLEANUP_NOISE_" "$CAPTURE_DIR_CLEANUP/launcher.stdout"; then
+    bad "cleanup: success output leaked to the terminal"
+else
+    ok "cleanup: success output is captured quietly"
+fi
+
+CAPTURE_DIR_CLEANUP_FAIL="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$CAPTURE_DIR_CLEANUP_FAIL")
+mkdir -p "$CAPTURE_DIR_CLEANUP_FAIL/bin" "$CAPTURE_DIR_CLEANUP_FAIL/home/tester/project"
+cat > "$CAPTURE_DIR_CLEANUP_FAIL/bin/docker" <<'EOF'
+#!/bin/sh
+n=$(($(cat "$DOCKER_CAPTURE.count" 2>/dev/null || echo 0) + 1))
+printf '%s\0' "$@" > "$DOCKER_CAPTURE.$n"
+echo "$n" > "$DOCKER_CAPTURE.count"
+cp "$DOCKER_CAPTURE.$n" "$DOCKER_CAPTURE"
+if [[ " $* " == *" cleanup "* ]]; then
+    echo "CLEANUP_FAIL_MARKER" >&2
+    exit 1
+fi
+exit 0
+EOF
+chmod +x "$CAPTURE_DIR_CLEANUP_FAIL/bin/docker"
+cleanup_fail_code=0
+TEST_SANDBOX_HOME="$CAPTURE_DIR_CLEANUP_FAIL/home/tester" \
+TEST_SANDBOX_CLEANUP=true SANDBOX_PROGRESS=true \
+    run_captured_launcher "$CAPTURE_DIR_CLEANUP_FAIL" --tool codex "$CAPTURE_DIR_CLEANUP_FAIL/home/tester/project" || cleanup_fail_code=$?
+assert_eq "cleanup: failure does not fail the agent session" "0" "$cleanup_fail_code"
+if grep -q "warning: sandbox cleanup failed (exit 1)" "$CAPTURE_DIR_CLEANUP_FAIL/launcher.stderr" && \
+   grep -q "CLEANUP_FAIL_MARKER" "$CAPTURE_DIR_CLEANUP_FAIL/launcher.stderr"; then
+    ok "cleanup: failure warns and shows the captured detail"
+else
+    bad "cleanup: failure diagnostics (got '$(cat "$CAPTURE_DIR_CLEANUP_FAIL/launcher.stderr")')"
+fi
 
 # --- Shell completion (bash) test ---
 COMPLETION_FILE="$SCRIPT_DIR/../../share/ai-sandbox/completions/ai-sandbox.bash"

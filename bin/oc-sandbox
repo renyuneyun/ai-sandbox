@@ -8,7 +8,7 @@ else
   SANDBOX_COMPOSE_DIR="$(cd "$_script_dir/../share/ai-sandbox" && pwd)"
 fi
 if [[ ! -f "$SANDBOX_COMPOSE_DIR/lib/common.sh" ]]; then
-  echo "$PROG: cannot find the shared library under $SANDBOX_COMPOSE_DIR/lib; set AI_SANDBOX_DIR to a full install/data directory (docker-compose.yml + lib/)" >&2
+  echo "$PROG: error: cannot find the shared library under $SANDBOX_COMPOSE_DIR/lib; set AI_SANDBOX_DIR to a full install/data directory (docker-compose.yml + lib/)" >&2
   exit 2
 fi
 for _mod in common mounts docker bwrap; do
@@ -356,16 +356,30 @@ openchamber_start_ui() {
 
   local shown_host="$OC_UI_HOST"
   [[ "$shown_host" == "0.0.0.0" ]] && shown_host="127.0.0.1"
-  echo "$PROG: OpenChamber UI started at http://$shown_host:$ui_port"
-  if [[ "$shown_host" != "$OC_UI_HOST" ]]; then
-    echo "$PROG: also reachable on the host's LAN and ZeroTier IPv4 addresses"
-  fi
+  local ui_url="http://$shown_host:$ui_port"
+  case "$OC_UI_HOST" in
+    0.0.0.0)   ui_url+=" (all interfaces)" ;;
+    127.0.0.1) ui_url+=" (loopback only)" ;;
+  esac
+  local server_host="$SERVE_HOSTNAME"
+  [[ "$server_host" == "0.0.0.0" ]] && server_host="127.0.0.1"
+  local server_url="http://$server_host:$SERVE_PORT"
+  case "$SERVE_HOSTNAME" in
+    0.0.0.0)   server_url+=" (all interfaces)" ;;
+    127.0.0.1) server_url+=" (loopback only)" ;;
+  esac
+  info_block "OpenChamber ready" \
+    "UI:      $ui_url" \
+    "Server:  $server_url" \
+    "Stop:    oc-sandbox openchamber stop $WORKSPACE_DIR"
 }
 
 # Stop the recorded OpenChamber UI instance. It targets one port, so a shared
 # data dir with another OpenChamber instance is left untouched.
 openchamber_stop_ui() {
-  local ui_port="$OC_UI_PORT"
+  local ui_port="$OC_UI_PORT" stop_rc=0 stop_output=""
+  OC_UI_STOPPED=false
+  OC_UI_STOPPED_PORT=""
   if [[ -z "$ui_port" && -n "$SERVE_STATE_DIR" && -f "$SERVE_STATE_DIR/openchamber.port" ]]; then
     ui_port="$(cat "$SERVE_STATE_DIR/openchamber.port")"
   fi
@@ -377,13 +391,21 @@ openchamber_stop_ui() {
     # Pass the same data dir the instance was started with, so a non-default
     # openchamber.data_dir can still be located.
     if [[ -n "$OC_DATA_DIR" ]]; then
-      OPENCHAMBER_DATA_DIR="$OC_DATA_DIR" "$OC_BIN" stop --port "$ui_port" >/dev/null 2>&1 || true
+      stop_output="$(OPENCHAMBER_DATA_DIR="$OC_DATA_DIR" "$OC_BIN" stop --port "$ui_port" 2>&1)" || stop_rc=$?
     else
-      "$OC_BIN" stop --port "$ui_port" >/dev/null 2>&1 || true
+      stop_output="$("$OC_BIN" stop --port "$ui_port" 2>&1)" || stop_rc=$?
     fi
+    if (( stop_rc != 0 )); then
+      warn_msg "OpenChamber UI did not stop cleanly (exit $stop_rc); removing its record anyway."
+      [[ -n "$stop_output" ]] && printf '%s\n' "$stop_output" >&2
+    fi
+  else
+    warn_msg "openchamber binary '$OC_BIN' not found; removing the recorded UI (port $ui_port)"
   fi
   [[ -n "$SERVE_STATE_DIR" ]] && rm -f "$SERVE_STATE_DIR/openchamber.port" "$SERVE_STATE_DIR/openchamber.state"
-  echo "$PROG: stopped OpenChamber UI (port $ui_port)"
+  OC_UI_STOPPED=true
+  OC_UI_STOPPED_PORT="$ui_port"
+  return 0
 }
 
 # --- Serve runtime state (bwrap backend) ---
@@ -564,11 +586,29 @@ serve_start_bwrap() {
   return 0
 }
 
+# Print a loopback URL for a recorded/running server, or return 1 when the
+# metadata is unavailable. Used by the --keep-server summary.
+serve_running_url() {
+  local port="" host=""
+  if [[ -n "${SERVE_STATE_DIR:-}" && -f "$SERVE_STATE_DIR/serve.state" ]]; then
+    port="$(serve_state_get port 2>/dev/null || true)"
+    host="$(serve_state_get hostname 2>/dev/null || true)"
+  elif [[ -n "${SERVE_NAME:-}" ]] && docker container inspect "$SERVE_NAME" >/dev/null 2>&1; then
+    port="$(docker inspect -f '{{ index .Config.Labels "ai-sandbox.serve.port" }}' "$SERVE_NAME" 2>/dev/null || true)"
+    host="$(docker inspect -f '{{ index .Config.Labels "ai-sandbox.serve.hostname" }}' "$SERVE_NAME" 2>/dev/null || true)"
+  fi
+  [[ "$port" =~ ^[0-9]+$ ]] || return 1
+  [[ -z "$host" || "$host" == "0.0.0.0" || "$host" == "::" ]] && host=127.0.0.1
+  printf 'http://%s:%s' "$host" "$port"
+}
+
 # Stop a detached bwrap server: signal its recorded process group, escalate to
 # SIGKILL if it lingers, then remove the state directory.
 serve_stop_bwrap() {
   local pgid; pgid="$(serve_state_get pgid 2>/dev/null || true)"
+  SERVE_STOP_WAS_RUNNING=false
   if [[ -n "$pgid" ]] && kill -0 -- "-$pgid" 2>/dev/null; then
+    SERVE_STOP_WAS_RUNNING=true
     kill -TERM -- "-$pgid" 2>/dev/null || true
     local i
     for ((i=0; i<50; i++)); do
@@ -577,11 +617,17 @@ serve_stop_bwrap() {
     done
     if kill -0 -- "-$pgid" 2>/dev/null; then
       kill -KILL -- "-$pgid" 2>/dev/null || true
+      for ((i=0; i<20; i++)); do
+        kill -0 -- "-$pgid" 2>/dev/null || break
+        sleep 0.1
+      done
+      # Do not remove the state record if the process is still alive.
+      kill -0 -- "-$pgid" 2>/dev/null && return 1
     fi
   fi
-  rm -rf -- "$SERVE_STATE_DIR"
+  rm -rf -- "$SERVE_STATE_DIR" || return 1
   SERVE_STATE_DIR=""
-  echo "$PROG: stopped OpenCode server for $WORKSPACE_DIR"
+  return 0
 }
 
 # Open a TUI against a running bwrap server, in a second interactive sandbox
@@ -692,7 +738,7 @@ oc_sandbox_list() {
   done
 
   if ((${#out_rows[@]} == 0)); then
-    echo "$PROG: no servers"
+    echo "$PROG: no servers or OpenChamber UIs"
     return 0
   fi
 
@@ -781,24 +827,84 @@ fi
 # Stop and attach use the existing container. They need neither a fresh
 # sandbox nor generated policy files, and work after the original shell exits.
 if [[ "$SERVE_ACTION" == stop ]]; then
+  SERVE_STOP_WAS_RUNNING=false
+  PROGRESS_STEP=""
+  PROGRESS_TOTAL=""
   if [[ -n "$OPENCHAMBER_ACTION" ]]; then
     openchamber_load_config || exit 2
+    progress_start "Stopping OpenChamber UI"
     openchamber_stop_ui
+    progress_stop
     if [[ "$OPENCHAMBER_KEEP_SERVER" == true ]]; then
-      echo "$PROG: OpenCode server left running for $WORKSPACE_DIR"
+      if [[ "$OC_UI_STOPPED" == true ]]; then
+        ui_status="stopped (port $OC_UI_STOPPED_PORT)"
+      else
+        ui_status="not running"
+      fi
+      server_status="still running"
+      server_url="$(serve_running_url || true)"
+      [[ -n "$server_url" ]] && server_status+=" at $server_url"
+      info_block "OpenChamber UI stopped" \
+        "UI:        $ui_status" \
+        "Server:    $server_status" \
+        "Stop:      oc-sandbox serve stop $WORKSPACE_DIR"
       exit 0
     fi
   fi
+  progress_start "Stopping OpenCode server"
   if [[ -f "$SERVE_STATE_DIR/serve.state" ]]; then
-    serve_stop_bwrap
-    exit 0
+    if ! serve_stop_bwrap; then
+      progress_stop
+      printf '%s: error: could not stop the bwrap OpenCode server; state kept in %s\n' \
+        "$PROG" "$SERVE_STATE_DIR" >&2
+      exit 2
+    fi
+  else
+    if docker container inspect "$SERVE_NAME" >/dev/null 2>&1; then
+      if [[ "$(docker inspect -f '{{.State.Running}}' "$SERVE_NAME" 2>/dev/null)" == true ]]; then
+        SERVE_STOP_WAS_RUNNING=true
+      fi
+      docker stop "$SERVE_NAME" >/dev/null 2>&1 || true
+      rm_rc=0
+      rm_output="$(docker rm "$SERVE_NAME" 2>&1)" || rm_rc=$?
+      if (( rm_rc != 0 )); then
+        progress_stop
+        printf '%s: error: could not remove the OpenCode server container (exit %s)\n' \
+          "$PROG" "$rm_rc" >&2
+        [[ -n "$rm_output" ]] && printf '%s\n' "$rm_output" >&2
+        exit 2
+      fi
+    elif ! docker info >/dev/null 2>&1; then
+      progress_stop
+      printf '%s: error: Docker daemon is not available; cannot confirm the server is stopped\n' "$PROG" >&2
+      exit 2
+    fi
+    rm -rf -- "$SERVE_STATE_DIR"
+    SERVE_STATE_DIR=""
   fi
-  docker container inspect "$SERVE_NAME" >/dev/null 2>&1 || { launcher_error "server is not running for $WORKSPACE_DIR"; exit 2; }
-  docker stop "$SERVE_NAME" >/dev/null 2>&1 || true
-  docker rm "$SERVE_NAME" >/dev/null
-  rm -rf -- "$SERVE_STATE_DIR"
-  SERVE_STATE_DIR=""
-  echo "$PROG: stopped OpenCode server for $WORKSPACE_DIR"
+  progress_stop
+  if [[ -n "$OPENCHAMBER_ACTION" ]]; then
+    if [[ "$OC_UI_STOPPED" == true ]]; then
+      ui_status="stopped (port $OC_UI_STOPPED_PORT)"
+    else
+      ui_status="not running"
+    fi
+    if [[ "$SERVE_STOP_WAS_RUNNING" == true ]]; then
+      server_status="stopped"
+    else
+      server_status="already stopped"
+    fi
+    info_block "OpenChamber stopped" \
+      "UI:        $ui_status" \
+      "Server:    $server_status" \
+      "Workspace: $WORKSPACE_DIR"
+  elif [[ "$SERVE_STOP_WAS_RUNNING" == true ]]; then
+    info_block "OpenCode server stopped" \
+      "Workspace: $WORKSPACE_DIR"
+  else
+    info_block "OpenCode server is already stopped" \
+      "Workspace: $WORKSPACE_DIR"
+  fi
   exit 0
 fi
 if [[ "$SERVE_ACTION" == attach ]]; then
@@ -920,7 +1026,8 @@ if [[ "$SERVE_ACTION" == start ]]; then
       fi
       ;;
   esac
-  docker_compose_run \
+  SERVE_RUN_RC=0
+  SERVE_RUN_OUTPUT="$(docker_compose_run \
     -d -T --name "$SERVE_NAME" \
     --label "ai-sandbox.serve.port=$SERVE_PORT" \
     --label "ai-sandbox.serve.hostname=$SERVE_HOSTNAME" \
@@ -941,7 +1048,13 @@ if [[ "$SERVE_ACTION" == start ]]; then
     "${BROWSER_VOLUME_ARGS[@]}" \
     "${EXTRA_MOUNT_VOLUME_ARGS[@]}" \
     ai-agent npx --yes "$TOOL_PACKAGE" "$SERVER_COMMAND" \
-    --hostname "$SERVE_HOSTNAME" --port "$SERVE_PORT" >/dev/null
+    --hostname "$SERVE_HOSTNAME" --port "$SERVE_PORT" 2>&1)" || SERVE_RUN_RC=$?
+  if (( SERVE_RUN_RC != 0 )); then
+    printf '%s: error: could not start the OpenCode server container (exit %s)\n' \
+      "$PROG" "$SERVE_RUN_RC" >&2
+    [[ -n "$SERVE_RUN_OUTPUT" ]] && printf '%s\n' "$SERVE_RUN_OUTPUT" >&2
+    exit 2
+  fi
   SERVE_STARTED=true
   SERVER_READY=false
   for ((attempt=0; attempt<20; attempt++)); do
@@ -974,24 +1087,29 @@ if [[ "$SERVE_ACTION" == start ]]; then
   fi
     fi
   fi
-  if [[ "$SERVE_HOSTNAME" == "0.0.0.0" ]]; then
-    echo "$PROG: OpenCode server started at http://127.0.0.1:$SERVE_PORT"
-    echo "$PROG: also reachable on the host's LAN and ZeroTier IPv4 addresses"
-  else
-    echo "$PROG: OpenCode server started at http://$SERVE_HOSTNAME:$SERVE_PORT"
-  fi
   if [[ "$OPENCHAMBER_ACTION" == start ]]; then
     openchamber_start_ui || exit 2
     exit 0
   fi
-  case "$SERVER_PACKAGE" in
-    opencode-ai*)
-      echo "$PROG: username ${OPENCODE_SERVER_USERNAME:-opencode}; password from OPENCODE_SERVER_PASSWORD"
-      ;;
-    @opencode/cli*)
-      echo "$PROG: connect a client with 'oc-sandbox serve attach'; pair a browser or app with 'opencode pair'"
-      ;;
+  ready_host="$SERVE_HOSTNAME"
+  [[ "$ready_host" == "0.0.0.0" ]] && ready_host="127.0.0.1"
+  ready_url="http://$ready_host:$SERVE_PORT"
+  ready_pair_url="$ready_url"
+  case "$SERVE_HOSTNAME" in
+    0.0.0.0)   ready_url+=" (all interfaces)" ;;
+    127.0.0.1) ready_url+=" (loopback only)" ;;
   esac
+  login_var="OPENCODE_SERVER_PASSWORD"
+  [[ -n "${OPENCODE_SERVER_PASSWORD:-}" ]] || login_var="OPENCODE_PASSWORD"
+  ready_details=(
+    "URL:      $ready_url"
+    "Login:    ${OPENCODE_SERVER_USERNAME:-opencode} / \$$login_var"
+    "Attach:   oc-sandbox serve attach $WORKSPACE_DIR"
+  )
+  [[ "$SERVER_PACKAGE" == @opencode/cli* ]] && \
+    ready_details+=("Pair:     opencode pair --server $ready_pair_url")
+  ready_details+=("Stop:     oc-sandbox serve stop $WORKSPACE_DIR")
+  info_block "OpenCode server ready" "${ready_details[@]}"
   exit 0
 fi
 fi
