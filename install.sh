@@ -3,13 +3,15 @@ set -e
 
 usage() {
     cat <<'EOF'
-Usage: install.sh [--prefix DIR]
+Usage: install.sh [--prefix DIR] [--no-systemd]
 
 Install ai-sandbox (asb, oc-sandbox) and its data files under DIR.
 
 Options:
   --prefix DIR   Install prefix; binaries go to DIR/bin, data to
                  DIR/share/ai-sandbox. Default: /usr/local.
+  --no-systemd   Do not install the systemd user unit (used when a package
+                 manager installs the unit itself, e.g. packaging/PKGBUILD).
   -h, --help     Show this help and exit.
 
 The PREFIX environment variable is also supported when --prefix is omitted;
@@ -18,12 +20,14 @@ the command-line flag wins when both are set.
 Examples:
   sudo ./install.sh
   ./install.sh --prefix "$HOME/.local"
+  ./install.sh --prefix "$pkgdir/usr" --no-systemd
 EOF
 }
 
 # Preferred CLI spelling; PREFIX remains supported for backwards compatibility
 # and for packaging scripts.
 PREFIX_ARG=""
+SKIP_SYSTEMD=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --prefix|--prefix=*)
@@ -36,6 +40,10 @@ while [[ $# -gt 0 ]]; do
                 shift 2
             fi
             [[ -n "$PREFIX_ARG" ]] || { echo "install.sh: --prefix requires a non-empty directory" >&2; exit 2; }
+            ;;
+        --no-systemd)
+            SKIP_SYSTEMD=true
+            shift
             ;;
         -h|--help)
             usage
@@ -128,7 +136,9 @@ install -m644 "$SCRIPT_DIR/share/ai-sandbox/completions/_oc-sandbox" "$PREFIX/sh
 # the old `default.target` enablement). Fill in the launcher's absolute path
 # (the unit's @PLAYWRIGHT_MCP_BIN@ marker) at install time, since the data dir
 # differs per PREFIX.
-if [[ "$(uname -s)" == Linux ]] && command -v systemctl >/dev/null 2>&1; then
+if [[ "$SKIP_SYSTEMD" == "true" ]]; then
+    echo "Skipping the systemd browser-service unit (--no-systemd)."
+elif [[ "$(uname -s)" == Linux ]] && command -v systemctl >/dev/null 2>&1; then
     USER_UNIT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/systemd/user"
     mkdir -p "$USER_UNIT_DIR"
     sed "s|@PLAYWRIGHT_MCP_BIN@|$DATA_DIR/playwright-mcp|g" \

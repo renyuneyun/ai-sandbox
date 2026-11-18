@@ -19,8 +19,8 @@ trap 'rm -rf "$TMP"' EXIT
 
 # --help documents the prefix flag and exits successfully.
 help_out="$(bash "$INSTALL" --help 2>&1)" || true
-[[ "$help_out" == *"--prefix DIR"* && "$help_out" == *"PREFIX environment variable"* ]] &&
-  ok "install: --help documents --prefix and PREFIX" ||
+[[ "$help_out" == *"--prefix DIR"* && "$help_out" == *"--no-systemd"* && "$help_out" == *"PREFIX environment variable"* ]] &&
+  ok "install: --help documents --prefix, --no-systemd, and PREFIX" ||
   bad "install: --help output"
 
 bash "$INSTALL" --help >/dev/null 2>&1 &&
@@ -63,6 +63,16 @@ mkdir -p "$TMP/home"
 HOME="$TMP/home" bash "$INSTALL" --prefix=~/tilde-prefix >/dev/null 2>&1 || true
 [[ -x "$TMP/home/tilde-prefix/bin/asb" ]] &&
   ok "install: --prefix=~ expands HOME" || bad "install: --prefix=~ expansion"
+
+# --no-systemd omits the per-user unit (package managers install their own).
+NODST="$TMP/no-systemd"
+XDG_DATA_HOME="$TMP/xdg-data" HOME="$TMP/home-nosystemd" \
+  bash "$INSTALL" --prefix "$NODST" --no-systemd >/dev/null 2>&1 || true
+if [[ -x "$NODST/bin/asb" && ! -e "$TMP/xdg-data/systemd/user/ai-sandbox-playwright.service" ]]; then
+  ok "install: --no-systemd skips the per-user unit"
+else
+  bad "install: --no-systemd unit handling"
+fi
 
 # Bad arguments fail before installing anything.
 UNKNOWN="$TMP/unknown"
