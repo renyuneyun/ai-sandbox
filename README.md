@@ -250,12 +250,12 @@ The package ships bash and zsh tab-completion for `ai-sandbox` and its aliases (
 
 How it works: when you press Tab, your shell runs a completion function that offers the launcher's options, the tool names after `--tool`, the preset/runtime names, and directory names for the workspace argument. For `ai-sandbox`, the offered options are `--tool`, `--help`, `--version`, `--allow-local-git`, `--git-preset`, `--runtime`, `--read-home`, `--mount`, and `--` (after a bare `--`, completion defers to the selected tool's own arguments); the subcommand list offers only the temporary `oc` alias. For `oc-sandbox`, it completes `serve start|stop|attach` / `openchamber start|stop` and the server/UI options (`--hostname`, `--port`, `--headless`, `--ui-port`, `--ui-host`, `--keep-server`).
 
-Install places the files where the shells look automatically:
+Install places the completion files under `<prefix>/share`:
 
 - **bash** — `<prefix>/share/bash-completion/completions/ai-sandbox` and `.../oc-sandbox` (plus symlinks for the aliases), loaded lazily by `bash-completion`.
 - **zsh** — `<prefix>/share/zsh/site-functions/_ai-sandbox` and `_oc-sandbox`, loaded by `compinit`.
 
-If your prefix is not on your shell's completion search path (or you don't use those frameworks), source them manually:
+Those directories are on the default completion search path for system prefixes such as `/usr` and `/usr/local`. For a local or custom prefix (for example `~/.local`), source/add the authoritative copies from `<prefix>/share/ai-sandbox/completions`:
 
 ```sh
 # bash

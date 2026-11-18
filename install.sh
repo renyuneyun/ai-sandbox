@@ -3,7 +3,7 @@ set -e
 
 usage() {
     cat <<'EOF'
-Usage: install.sh [--prefix DIR] [--no-systemd] [--uninstall]
+Usage: install.sh [--prefix DIR] [--no-systemd] [--uninstall] [--verbose]
 
 Install ai-sandbox (asb, oc-sandbox) and its data files under DIR, or remove
 them again with --uninstall.
@@ -17,6 +17,7 @@ Options:
   --uninstall    Remove the files installed under DIR. User configuration and
                  state (config/ai-sandbox and local state) are left untouched.
                  Package installs should be removed with the package manager.
+  --verbose      Print the files and paths involved in the install/uninstall.
   -h, --help     Show this help and exit.
 
 The PREFIX environment variable is also supported when --prefix is omitted;
@@ -35,6 +36,7 @@ EOF
 PREFIX_ARG=""
 SKIP_SYSTEMD=false
 UNINSTALL=false
+VERBOSE=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --prefix|--prefix=*)
@@ -54,6 +56,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --uninstall)
             UNINSTALL=true
+            shift
+            ;;
+        --verbose)
+            VERBOSE=true
             shift
             ;;
         -h|--help)
@@ -89,19 +95,21 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 remove_installed() {  # PATH
     if [[ -e "$1" || -L "$1" ]]; then
         rm -f -- "$1"
-        echo "Removed $1"
+        if [[ "$VERBOSE" == "true" ]]; then echo "Removed $1"; fi
+    else
+        if [[ "$VERBOSE" == "true" ]]; then echo "Already absent: $1"; fi
     fi
 }
 
 uninstall() {
-    local f
-    echo "Uninstalling ai-sandbox from $PREFIX"
+    local f unit unit_removed=false
+    if [[ "$VERBOSE" == "true" ]]; then echo "Uninstalling ai-sandbox from $PREFIX"; fi
     for f in ai-sandbox oc-sandbox asb asb-claude asb-codex asb-opencode ocs; do
         remove_installed "$BIN_DIR/$f"
     done
     if [[ -d "$DATA_DIR" ]]; then
         rm -rf -- "$DATA_DIR"
-        echo "Removed $DATA_DIR"
+        if [[ "$VERBOSE" == "true" ]]; then echo "Removed $DATA_DIR"; fi
     fi
     for f in ai-sandbox asb asb-claude asb-codex asb-opencode oc-sandbox ocs; do
         remove_installed "$PREFIX/share/bash-completion/completions/$f"
@@ -109,15 +117,16 @@ uninstall() {
     for f in _ai-sandbox _oc-sandbox; do
         remove_installed "$PREFIX/share/zsh/site-functions/$f"
     done
+    unit="$USER_UNIT_DIR/ai-sandbox-playwright.service"
     if [[ "$SKIP_SYSTEMD" == "true" ]]; then
-        echo "Leaving the systemd user unit in place (--no-systemd)."
-    else
-        remove_installed "$USER_UNIT_DIR/ai-sandbox-playwright.service"
+        if [[ "$VERBOSE" == "true" ]]; then echo "Leaving the systemd user unit in place (--no-systemd)."; fi
+    elif [[ -e "$unit" || -L "$unit" ]]; then
+        remove_installed "$unit"
+        unit_removed=true
     fi
-    echo "User configuration and state were left in place:"
-    echo "  config: ${XDG_CONFIG_HOME:-$HOME/.config}/ai-sandbox"
-    echo "  state:  ${XDG_STATE_HOME:-$HOME/.local/state}/ai-sandbox"
-    echo "If the systemd unit was removed, run: systemctl --user daemon-reload"
+    echo "Removed ai-sandbox files from $PREFIX."
+    echo "Kept user config and state (${XDG_CONFIG_HOME:-$HOME/.config}/ai-sandbox, ${XDG_STATE_HOME:-$HOME/.local/state}/ai-sandbox)."
+    if [[ "$unit_removed" == "true" ]]; then echo "Run: systemctl --user daemon-reload"; fi
 }
 
 if [[ "$UNINSTALL" == "true" ]]; then
@@ -125,7 +134,7 @@ if [[ "$UNINSTALL" == "true" ]]; then
     exit 0
 fi
 
-echo "Installing ai-sandbox (asb) to $PREFIX"
+if [[ "$VERBOSE" == "true" ]]; then echo "Installing ai-sandbox (asb) to $PREFIX"; fi
 
 mkdir -p "$BIN_DIR"
 install -m755 "$SCRIPT_DIR/bin/ai-sandbox" "$BIN_DIR/ai-sandbox"
@@ -189,26 +198,36 @@ install -m644 "$SCRIPT_DIR/share/ai-sandbox/completions/_oc-sandbox" "$PREFIX/sh
 # (the unit's @PLAYWRIGHT_MCP_BIN@ marker) at install time, since the data dir
 # differs per PREFIX.
 if [[ "$SKIP_SYSTEMD" == "true" ]]; then
-    echo "Skipping the systemd browser-service unit (--no-systemd)."
+    if [[ "$VERBOSE" == "true" ]]; then echo "Skipped the systemd user unit (--no-systemd)."; fi
 elif [[ "$(uname -s)" == Linux ]] && command -v systemctl >/dev/null 2>&1; then
     mkdir -p "$USER_UNIT_DIR"
     sed "s|@PLAYWRIGHT_MCP_BIN@|$DATA_DIR/playwright-mcp|g" \
         "$SCRIPT_DIR/share/ai-sandbox/systemd/ai-sandbox-playwright.service" \
         > "$USER_UNIT_DIR/ai-sandbox-playwright.service"
     chmod 644 "$USER_UNIT_DIR/ai-sandbox-playwright.service"
-    echo "Installed systemd user unit to $USER_UNIT_DIR"
-    echo "Enable the browser service (optional, once):"
-    echo "  systemctl --user daemon-reload && systemctl --user reenable --now ai-sandbox-playwright"
-    echo "  (reenable also migrates an older default.target enablement)"
-    echo "  This copy shadows a package-installed unit; remove $USER_UNIT_DIR/ai-sandbox-playwright.service"
-    echo "  if you switch to the package-managed one."
+    echo "Installed systemd user unit (enable with: systemctl --user daemon-reload && systemctl --user reenable --now ai-sandbox-playwright)."
+    if [[ "$VERBOSE" == "true" ]]; then
+        echo "Unit path: $USER_UNIT_DIR/ai-sandbox-playwright.service"
+        echo "A user-level unit shadows the package-managed /usr/lib/systemd/user copy; remove this one if you switch packages."
+    fi
 else
-    echo "Skipping the systemd browser-service unit (not a systemd Linux host)."
-    echo "On macOS the browser service must be started manually; see README."
+    if [[ "$VERBOSE" == "true" ]]; then echo "Skipped the systemd user unit (not a systemd Linux host; see README for the manual browser-service setup)."; fi
 fi
 
-echo "Done. Make sure $BIN_DIR is in your PATH."
-echo "Shell completion: bash-completion/zsh pick up the files in"
-echo "  $PREFIX/share/bash-completion/completions and $PREFIX/share/zsh/site-functions"
-echo "  automatically. If your shell does not, source or add to fpath the copies in"
-echo "  $DATA_DIR/completions (see README)."
+echo "Installed ai-sandbox to $PREFIX."
+case ":$PATH:" in
+    *":$BIN_DIR:"*) ;;
+    *) echo "Add $BIN_DIR to PATH to run ai-sandbox." ;;
+esac
+# Only system prefixes are reliably on the shells' completion search paths.
+# For a user/custom prefix, point at the authoritative files instead of
+# claiming the shells load them automatically.
+case "$PREFIX" in
+    /usr|/usr/local) ;;
+    *) echo "Shell completions: $DATA_DIR/completions (see README if your shell does not load them automatically)." ;;
+esac
+if [[ "$VERBOSE" == "true" ]]; then
+    echo "Binaries: $BIN_DIR"
+    echo "Data: $DATA_DIR"
+    echo "Completion dirs: $PREFIX/share/bash-completion/completions, $PREFIX/share/zsh/site-functions"
+fi

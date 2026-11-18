@@ -19,8 +19,8 @@ trap 'rm -rf "$TMP"' EXIT
 
 # --help documents the prefix flag and exits successfully.
 help_out="$(bash "$INSTALL" --help 2>&1)" || true
-[[ "$help_out" == *"--prefix DIR"* && "$help_out" == *"--no-systemd"* && "$help_out" == *"--uninstall"* && "$help_out" == *"PREFIX environment variable"* ]] &&
-  ok "install: --help documents --prefix, --no-systemd, --uninstall, and PREFIX" ||
+[[ "$help_out" == *"--prefix DIR"* && "$help_out" == *"--no-systemd"* && "$help_out" == *"--uninstall"* && "$help_out" == *"--verbose"* && "$help_out" == *"PREFIX environment variable"* ]] &&
+  ok "install: --help documents --prefix, --no-systemd, --uninstall, --verbose, and PREFIX" ||
   bad "install: --help output"
 
 bash "$INSTALL" --help >/dev/null 2>&1 &&
@@ -102,14 +102,43 @@ else
   bad "install: --uninstall behavior"
 fi
 
-# A second uninstall (without --no-systemd) is idempotent and removes the unit.
-XDG_DATA_HOME="$U_XDG" HOME="$U_HOME" \
-  bash "$INSTALL" --prefix "$UNDST" --uninstall >/dev/null 2>&1
+# A second uninstall (without --no-systemd) is idempotent, removes the unit,
+# and stays terse by default.
+unout="$(XDG_DATA_HOME="$U_XDG" HOME="$U_HOME" \
+  bash "$INSTALL" --prefix "$UNDST" --uninstall 2>&1)"
 rc=$?
 if [[ "$rc" -eq 0 && ! -e "$U_XDG/systemd/user/ai-sandbox-playwright.service" ]]; then
   ok "install: --uninstall is idempotent and removes the systemd unit"
 else
   bad "install: --uninstall systemd/idempotence (rc=$rc)"
+fi
+if [[ "$unout" == *"Removed ai-sandbox files from $UNDST."* &&
+      "$unout" != *"Removed $UNDST/bin"* ]]; then
+  ok "install: default uninstall is terse"
+else
+  bad "install: default uninstall output ($unout)"
+fi
+
+# --verbose prints the individual files, and install's skip note only appears
+# in verbose mode.
+VDST="$TMP/verbose-uninstall"
+iout="$(bash "$INSTALL" --prefix "$VDST" --no-systemd 2>&1)"
+if [[ "$iout" == *"Installed ai-sandbox to $VDST."* &&
+      "$iout" != *"Skipped the systemd user unit"* ]]; then
+  ok "install: default install is terse"
+else
+  bad "install: default install output ($iout)"
+fi
+vout="$(bash "$INSTALL" --prefix "$VDST" --no-systemd --verbose 2>&1)"
+[[ "$vout" == *"Skipped the systemd user unit"* ]] &&
+  ok "install: --verbose reports skipped systemd" ||
+  bad "install: verbose install output ($vout)"
+vout="$(bash "$INSTALL" --prefix "$VDST" --uninstall --verbose 2>&1)"
+if [[ "$vout" == *"Uninstalling ai-sandbox from $VDST"* &&
+      "$vout" == *"Removed $VDST/bin/asb"* ]]; then
+  ok "install: --verbose uninstall lists removed files"
+else
+  bad "install: verbose uninstall output ($vout)"
 fi
 
 # Bad arguments fail before installing anything.
