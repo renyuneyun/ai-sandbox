@@ -161,6 +161,7 @@ A `node:22-bookworm` image runs the agent with the workspace bind-mounted and th
 
 - **Weaker read isolation than bwrap.** The whole home is readable except the deny list; `config_passthrough: false` is not a privacy boundary on macOS (Docker/bwrap remain the choice for credential isolation).
 - **No writable scratch home.** Global installs/caches (`~/.npm`, `~/.local`, ...) are read-only; workspace-local installs or `--mount PATH:rw` are the workaround.
+- **Shared tool state with the host.** With no private home layer, OpenCode's state directory and session database are the real host paths. Concurrent sessions coexist through OpenCode's per-key file locks but are not isolated; `XDG_STATE_HOME` can scope the lock/history state per instance, and `bwrap` remains the backend with a per-workspace home layer. See `docs/architecture.md` for the lock behavior.
 - **Temporary directories are writable wholesale** (`/tmp`, `$TMPDIR`).
 - **Deprecated CLI.** `sandbox-exec` is deprecated but still functional (the Seatbelt engine also backs the App Sandbox and Chrome's renderer sandbox). The launcher pins `/usr/bin/sandbox-exec` and fails closed with guidance if it disappears, rather than running unsandboxed.
 - **Shared kernel.** As with Docker/bwrap, kernel-level escape is out of scope for the non-adversarial threat model.

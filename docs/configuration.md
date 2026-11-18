@@ -169,6 +169,7 @@ Known Seatbelt limitations:
 - **`git.host_config_passthrough: false` is honored** through `GIT_CONFIG_GLOBAL=/dev/null`.
 - **`sandbox.home` is not remapped** on macOS; `HOME` stays the real home.
 - **No writable scratch home.** Global installs/caches (`~/.npm`, `~/.local`, ...) are read-only; use workspace-local installs or `--mount PATH:rw`.
+- **Tool state and data are shared with the host.** With no private home layer, OpenCode's state directory and session database are the real host paths. See [faq.md](faq.md#running-multiple-sessions-at-once) for concurrent-session behavior and the `XDG_STATE_HOME` isolation workaround.
 - **Temporary directories are writable wholesale** (`/tmp`, `$TMPDIR`).
 - **`sandbox-exec` is a deprecated CLI** but remains functional; if it ever disappears, the launcher fails closed with guidance instead of running unsandboxed.
 
@@ -256,7 +257,9 @@ opencode:
 
 ### OpenCode v2 concurrency
 
-The launcher passes `--standalone` to v2, so each TUI starts a private server instead of connecting to the managed background service on a fixed loopback port. It preserves the existing OpenCode config and data mounts, including the host's `~/.local/share/opencode`. Concurrent v2 launches can therefore be tried, but they still share the data store; this version of the launcher does not provide per-workspace OpenCode state isolation. `oc-sandbox serve start|stop|attach` supports both v1 and v2: v2 runs `@opencode/cli serve` (web UI and API always on; `--headless` is accepted as a no-op), takes its password from `OPENCODE_PASSWORD` or `OPENCODE_SERVER_PASSWORD`, is health-checked at `/api/info`, attaches a TUI with `opencode --server <url>`, and links browsers/apps via `opencode pair`.
+The launcher passes `--standalone` to v2, so each TUI starts a private server instead of connecting to the managed background service on a fixed loopback port. v1 keeps the managed service, so concurrent v1 TUIs join the same server. `oc-sandbox serve start|stop|attach` supports both v1 and v2: v2 runs `@opencode/cli serve` (web UI and API always on; `--headless` is accepted as a no-op), takes its password from `OPENCODE_PASSWORD` or `OPENCODE_SERVER_PASSWORD`, is health-checked at `/api/info`, attaches a TUI with `opencode --server <url>`, and links browsers/apps via `opencode pair`.
+
+The passthrough knobs apply to concurrent sessions too: config, data, and cache are shared host paths, so sessions started in one sandbox appear in another. `bwrap` isolates OpenCode's state directory in its per-workspace home layer; Docker keeps it in the shared `ai-agent-home` volume; Seatbelt uses the real host state path. See [faq.md](faq.md#running-multiple-sessions-at-once) for concurrent-session behavior and the `XDG_STATE_HOME` per-instance workaround; [architecture.md](architecture.md#opencode-shared-state) covers the state layout and lock mechanics.
 
 ## Claude config passthrough
 
@@ -292,9 +295,9 @@ OpenCode splits its state across four host directories. Each of the first three 
 - `~/.config/opencode` - `opencode.json`, agent definitions, themes. Mounted read/write at `${SANDBOX_HOME}/.config/opencode`; toggle with `opencode.config_passthrough` / `OPENCODE_CONFIG_PASSTHROUGH`; custom host path via `opencode.config_dir` / `OPENCODE_CONFIG_DIR`.
 - `~/.local/share/opencode` - `auth.json` credentials plus session/storage data. Mounted read/write at `${SANDBOX_HOME}/.local/share/opencode`; toggle with `opencode.data_passthrough` / `OPENCODE_DATA_PASSTHROUGH`; custom host path via `opencode.data_dir` / `OPENCODE_DATA_DIR`.
 - `~/.cache/opencode` - installed git plugins (e.g. the `superpowers` plugin npm-installed from a `git+https://...` spec) and other cache. Mounted read/write at `${SANDBOX_HOME}/.cache/opencode`; toggle with `opencode.cache_passthrough` / `OPENCODE_CACHE_PASSTHROUGH`; custom host path via `opencode.cache_dir` / `OPENCODE_CACHE_DIR`. Without this, a git plugin cannot load: the sandbox blocks the fresh `git clone` it would fall back to (the generated gitconfig rewrites `https://github.com/` to `https://prohibited/`).
-- `${XDG_STATE_HOME:-~/.local/state}/opencode` - per-user locks, prompt history, and service metadata. It has no container-side mount: Docker and bwrap write it inside the sandbox home (a container home or bwrap's home layer). Under Seatbelt the host tool uses the real home, so the launcher grants write access to this directory; it is not toggleable and there is no mount to disable.
+- `${XDG_STATE_HOME:-~/.local/state}/opencode` - per-user locks, prompt history, and service metadata. It has no container-side mount: Docker writes it inside the per-UID `ai-agent-home` volume and bwrap inside its per-workspace home layer. Under Seatbelt the host tool uses the real home, so the launcher grants write access to this directory; it is not toggleable and there is no mount to disable. See [faq.md](faq.md#running-multiple-sessions-at-once) for concurrent-session behavior.
 
-Because the data directory contains session history, mounting it means sessions started in the sandbox appear on the host (and vice versa). Disable both passthroughs for a clean slate and authenticate with `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, which opencode reads from the environment.
+Because the data directory contains session history, mounting it means sessions started in the sandbox appear on the host (and vice versa). Disable the passthroughs for a clean slate and authenticate with `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, which opencode reads from the environment.
 
 ## OpenChamber UI
 

@@ -60,6 +60,22 @@ The profile is `(version 1)` + `(deny default)` from `base.sbpl` (process, curat
 
 Reads are not restricted to an allowlist: the whole home is visible except the deny list. There is no container-path emulation (no `/run/ai-sandbox` relocation); the generated wrapper/gitconfig/profile use real host paths, and `HOME` is the real home. Paths are canonicalized and escaped; a newline in a path is rejected. `sandbox-exec` is pinned to `/usr/bin/sandbox-exec` (a test-only `SEATBELT_EXEC` override exists).
 
+Because `HOME` stays real, Seatbelt has no per-workspace home layer; see "OpenCode shared state" below for how concurrent sessions and the host share OpenCode state.
+
+### OpenCode shared state
+
+OpenCode state splits across four paths: config, data (session DB, auth), cache, and the state directory (locks, prompt history, model preference, service metadata). Config/data/cache are shared host paths under every backend. The state directory is backend-dependent:
+
+| Backend | OpenCode state (`locks/`, prompt history, `model.json`, `service.json`) | Session DB, config, cache, auth |
+|---|---|---|
+| `bwrap` | Per-workspace `$HOME` layer → isolated, persistent under `${XDG_STATE_HOME:-~/.local/state}/ai-sandbox/runtime/bwrap/<hash>/home` | Shared host paths |
+| `docker` | Shared per-UID `ai-agent-home` volume, persistent across containers | Shared host paths |
+| `seatbelt` | Real `${XDG_STATE_HOME:-~/.local/state}/opencode` → shared with the host OpenCode and every concurrent sandbox session | Shared host paths |
+
+OpenCode v2 (2.2.x) coordinates cross-process state with `Flock` directories under `locks/<hash-of-key>.lock`: one directory per key, a heartbeat, a 60-second stale threshold, and a 5-minute acquire timeout. File locks are keyed by absolute path, so runs in different workspaces normally do not collide; global keys (`credential-refresh:<provider>`, `npm-install:<package>`, `cli-upgrade`) briefly serialize. A lock left behind by a killed process is reclaimed after 60 seconds; a live but hung holder can delay another instance until the timeout. `model.json` uses the lock plus an atomic rename and is live-reloaded. Prompt history is appended, with an occasional rewrite when it grows past 50 entries. The session database is SQLite WAL with `busy_timeout=5000`, so writes serialize rather than fail. Sessions live in the shared store, so one started in workspace A appears in workspace B; under Seatbelt, reads are open, so one sandbox can read another's workspace.
+
+User-facing implications and the per-session state-isolation recipe are in [faq.md](faq.md#running-multiple-sessions-at-once).
+
 ### Serve and OpenChamber
 
 `serve start|stop|attach` and `openchamber start|stop` work under all three backends; the Docker path is unchanged. Under a host-native backend the server runs the **host's** OpenCode inside a detached sandbox:
@@ -104,7 +120,7 @@ A selected agent does not get a browser inside the container. Instead, browser a
 
 The tool-config bind targets `${SANDBOX_HOME}/.claude` and `${SANDBOX_HOME}/.claude.json` for Claude, or `${SANDBOX_HOME}/.codex` for Codex. Each can be disabled independently. Bind mounts follow their host files' lifecycle; unlike them, the Docker-managed named volume outlives each ephemeral container.
 
-Docker is the only backend with volumes and a container lifecycle. bwrap builds a mount namespace from host binds; Seatbelt has no mounts at all — its write allowlist is a kernel path policy, and the tool config/data/cache directories (plus OpenCode's state directory) are used at their real host paths.
+Docker is the only backend with volumes and a container lifecycle. bwrap builds a mount namespace from host binds; Seatbelt has no mounts at all — its write allowlist is a kernel path policy, and the tool config/data/cache directories (plus OpenCode's state directory) are used at their real host paths, so they are shared with the host and concurrent sessions.
 
 ## Container environment
 

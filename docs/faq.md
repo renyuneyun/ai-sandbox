@@ -1,0 +1,34 @@
+# FAQ
+
+## Running multiple sessions at once
+
+Yes. You can start several sandboxes concurrently, including OpenCode in different workspaces. Each session writes its own workspace, and OpenCode v2 gives each TUI a private server, so concurrent sessions do not fight over a fixed port.
+
+What they share depends on the backend:
+
+- **Config, data, and cache** (config files, the session database, auth, plugins) are shared host paths under every backend. Sessions started in one sandbox therefore appear in the others, and the same model credentials are used.
+- **OpenCode state** (locks, prompt history, model preference, service metadata):
+  - `bwrap` keeps it in a per-workspace home layer, so it is isolated per workspace.
+  - `docker` keeps it in the shared per-UID `ai-agent-home` volume.
+  - `seatbelt` uses the real `~/.local/state/opencode`, shared with the host OpenCode and every concurrent Seatbelt session.
+
+Sharing is safe rather than a corruption risk: OpenCode uses per-key file locks with a heartbeat and stale recovery, and its SQLite session database uses WAL with a `busy_timeout`. Practical caveats:
+
+- Where OpenCode state is shared (Docker and Seatbelt), sessions and prompt history are shared, and changing the model in one session changes it for the others.
+- If one process hangs while holding a global lock, another can wait up to about 5 minutes. A lock left by a killed process is reclaimed after 60 seconds.
+- Under Seatbelt, reads are open, so one sandbox can read another sandbox's workspace, and one agent's edits to shared config or cache affect the others.
+- Two sessions editing the same file (or a shared `:rw` mount) still conflict logically: the last write wins.
+
+The mechanics — state layout, lock keys, timeouts, and database behavior — are in [architecture.md](architecture.md#opencode-shared-state).
+
+### Isolating OpenCode state per session
+
+On Seatbelt, you can scope the lock/history state to one session by pre-creating a state directory and setting `XDG_STATE_HOME` for that launch:
+
+```sh
+state=~/.local/state/ai-sandbox/seatbelt/my-project
+mkdir -p "$state"                       # must exist before the sandbox starts
+XDG_STATE_HOME="$state" asb --tool opencode ~/code/my-project
+```
+
+This isolates `locks/`, `prompt-history.jsonl`, `model.json`, and service metadata. The session database, config, cache, and auth remain shared. `XDG_STATE_HOME` also relocates ai-sandbox's own per-user state for that launch (serve records, bwrap's home layer). Use `bwrap` when you need per-workspace state isolation.
