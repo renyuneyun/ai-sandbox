@@ -1,0 +1,66 @@
+---
+title: Quick start
+description: Requirements, installation, and the first sandboxed session.
+sidebar:
+  order: 1
+editUrl: https://github.com/renyuneyun/ai-sandbox/edit/main/website/src/content/docs/quickstart.mdx
+---
+
+export const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+
+`ai-sandbox` runs Claude Code, Codex CLI, or OpenCode in a sandbox that sees your workspace. Docker and bubblewrap keep the rest of the host out of view; macOS Seatbelt locks writes to the workspace and keeps reads open except a secret deny list. See <a href={`${base}architecture/`}>Architecture</a> for how that boundary is built.
+
+## Requirements
+
+- Docker with the Compose plugin (`docker compose`), or the platform-native backend: `bubblewrap` on Linux, the built-in `/usr/bin/sandbox-exec` on macOS
+- Credentials for the tool you will use: `~/.claude` or `ANTHROPIC_API_KEY`; `~/.codex` or `OPENAI_API_KEY`; `~/.local/share/opencode` or either API key
+- `yq` only if you use YAML configuration files
+
+## Install
+
+```sh title="Any Unix (macOS, WSL, Linux)"
+git clone https://github.com/renyuneyun/ai-sandbox.git
+cd ai-sandbox
+sudo ./install.sh              # default prefix: /usr/local
+# or install for your user only:
+PREFIX=~/.local ./install.sh
+```
+
+Arch Linux (from the repository root):
+
+```sh
+cd packaging
+makepkg -si
+```
+
+## First run
+
+```sh
+asb ~/projects/my-app                  # Claude Code (default)
+asb --tool codex ~/projects/my-app     # Codex CLI
+asb --tool opencode ~/projects/my-app  # OpenCode
+asb ~/projects/my-app -- --resume      # pass arguments to the tool
+```
+
+`asb` is the short alias for `ai-sandbox`. Tool precedence is `--tool` (or the `asb-claude` / `asb-codex` / `asb-opencode` alias) > `SANDBOX_TOOL` > workspace config > user config > Claude. Pin a version with `--tool codex@1.2.3` or `CODEX_VERSION` (likewise for Claude and OpenCode).
+
+The sandbox runs as your host user with your tool config shared, so logins and settings match the host; the workspace is writable. Docker and bubblewrap expose nothing else; Seatbelt allows reads across the home except the secret deny list, so writes remain the boundary. See <a href={`${base}faq/`}>FAQ</a> for concurrent sessions and shared state.
+
+## Git policy
+
+`git` inside the sandbox is a wrapper. `push`, `reset --hard`, `rebase`, `branch -f`, and history-rewriting plumbing such as `filter-branch` and `update-ref` are refused; `commit`, `add`, `status`, `log`, `fetch`, `merge`, and `branch -d` work. The default `daily` preset allows bounded working-tree discards and `commit --amend`; `--git-preset strict|relaxed` or `git.policy.preset` changes that. See <a href={`${base}configuration/#git-policy`}>Configuration</a> for the full policy.
+
+## Other runtimes
+
+- `asb --runtime bwrap ~/projects/my-app` uses bubblewrap instead of Docker, with the host's own toolchain. It needs `bubblewrap` and unprivileged user namespaces.
+- `asb --runtime seatbelt ~/projects/my-app` uses the macOS Seatbelt backend and the host's own toolchain. It needs no extra install.
+- `ocs serve start ~/projects/my-app` runs an OpenCode server reachable from a phone or browser (`oc-sandbox serve`'s alias); set `OPENCODE_SERVER_PASSWORD` first.
+- `ocs openchamber start ~/projects/my-app` starts that server plus the OpenChamber UI on the host.
+
+## Next
+
+- <a href={`${base}faq/`}>FAQ</a> — concurrent sessions and shared OpenCode state.
+- <a href={`${base}configuration/`}>Configuration</a> — every knob, its default, and its precedence.
+- <a href={`${base}architecture/`}>Architecture</a> — mounts, environment, and the git wrapper.
+- <a href={`${base}tradeoffs/`}>Tradeoffs</a> — why the sandbox is designed this way.
+- <a href="https://github.com/renyuneyun/ai-sandbox/blob/main/README.md">README on GitHub</a> — full CLI reference and feature status.

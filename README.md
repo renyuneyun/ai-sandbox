@@ -1,6 +1,10 @@
 # ai-sandbox
 
+![Website](https://github.com/renyuneyun/ai-sandbox/actions/workflows/pages.yml/badge.svg?branch=main)
+
 Runs Claude Code, Codex CLI, or OpenCode inside a sandbox with a shared workspace mount and git push protection. The default `auto` backend uses Docker where available, macOS Seatbelt on a Mac, or bubblewrap on Linux. The interactive command is `ai-sandbox` (short alias `asb`); the OpenCode server + host OpenChamber UI are managed by `oc-sandbox` (short alias `ocs`).
+
+Rendered documentation, including a Chinese quick start, is published at <https://renyuneyun.github.io/ai-sandbox/>.
 
 The main rationale of this project is to run Claude Code in autonomous mode (with `--dangerously-skip-permissions`) more safely, reducing harms to the user's machine / files. Whitebox protection is the main design, to provide deterministic guarantees (contrary to Anthrophic's probabilistic classifier).
 
@@ -271,8 +275,8 @@ fpath+=(<prefix>/share/ai-sandbox/completions)
     - [x] **Proxy environment passthrough** - standard uppercase and lowercase proxy variables are forwarded by default, with a global or per-workspace opt-out
     - [x] **Automatic cleanup** - the container is removed on exit
     - [x] **Additional mountpoints** - Additional paths to mount into the container
-        - [x] Manual list (`mounts.extra`, or a repeatable `--mount SPEC` on the CLI; read-only by default, `:rw` to allow writes, e.g. CC Switch's own settings directory)
-        - [x] Automatic-sensing for known cases: linked git worktree / submodule git-dir and its common git dir (objects/refs) (`mounts.auto.git_worktree`) and config-dir or workspace symlinks that point outside their mounted roots (`mounts.auto.symlinks`)
+        - [x] Manual list (`mounts.extra`, or a repeatable `--mount SPEC` on the CLI; read-only by default, `:rw` to allow writes, e.g. CC Switch's own settings directory; map entries set the destination, mode, and a per-mount symlink scan depth)
+        - [x] Automatic-sensing for known cases: linked git worktree / submodule git-dir and its common git dir (objects/refs) (`mounts.auto.git_worktree`) and config-dir, workspace, or extra-mount symlinks that point outside their mounted roots (`mounts.auto.symlinks`)
         - [ ] General intelligent-sensing beyond those cases
     - [ ] **Safe passthrough** - safely passthrough files and folders between host and sandbox, such as package caches
 - [x] **Parallel sessions** - each invocation runs as an independent one-shot container, so multiple sandboxed sessions can run concurrently
@@ -292,7 +296,7 @@ fpath+=(<prefix>/share/ai-sandbox/completions)
     - [x] **Claude version** - pin Claude Code version via `claude.version`
     - [x] **Claude config passthrough** - toggle `~/.claude` mount via `claude.config_passthrough`
     - [x] **Cleanup** - toggle cleanup container via `sandbox.cleanup`
-    - [x] **Additional paths** - mount arbitrary host paths via `mounts.extra` (or a repeatable `--mount SPEC` flag) and auto-detect a linked worktree's git-dir + common git dir and out-of-tree config/workspace symlinks via `mounts.auto`
+    - [x] **Additional paths** - mount arbitrary host paths via `mounts.extra` (or a repeatable `--mount SPEC` flag) with per-mount destination, mode, and symlink scan depth, and auto-detect a linked worktree's git-dir + common git dir and out-of-tree config/workspace/extra-mount symlinks via `mounts.auto`
 - [x] **Alternative Claude config and env** - use dedicated Claude config paths, disable config passthrough, or authenticate with `ANTHROPIC_API_KEY`
 - [ ] **Network isolation** - container has its own network, isolated from the host
 - [x] **More tools** - first-class Claude Code, Codex CLI, and OpenCode profiles
@@ -302,6 +306,7 @@ fpath+=(<prefix>/share/ai-sandbox/completions)
     - [ ] Additional built-in coding agents
 - [x] **Rename** - named `ai-sandbox`, with the short alias `asb` and per-tool entrypoints `asb-claude` / `asb-codex` / `asb-opencode` (symlinks; the launcher auto-detects the tool from the invoked name. An explicit `--tool` still wins)
 - [x] **Split server/UI into `oc-sandbox`** - the OpenCode server and OpenChamber UI live in a separate `oc-sandbox` command (short alias `ocs`) built on a shared `share/ai-sandbox/lib/` engine; `ai-sandbox` stays interactive-only and forwards the old `serve`/`openchamber`/`oc` subcommands
+- [x] **Published website** - a Starlight site with English and Chinese landing pages and quick starts, English reference pages generated from `docs/`, and a Simplified Chinese quick start, deployed to GitHub Pages
 - [x] **More runtimes** - platform-aware `auto` selection across Docker, `bwrap`, and macOS `seatbelt`
     - [x] **bwrap backend** - runs the host's own installed toolchain (no image re-download) inside an unprivileged user-namespace sandbox: a read-only system allowlist, the workspace read-write, and a persistent per-workspace home layer so the real `$HOME` is never modified
     - [x] **Layered home** - writes under `$HOME` go to a per-workspace layer under the XDG state dir; the whole real home is readable only with `--read-home`

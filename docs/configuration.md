@@ -75,9 +75,13 @@ proxy:
 
 mounts:
   enabled: true                 # bool,    default: true - master switch for all extra/auto mounts
-  extra:                        # list of strings HOST[:CONTAINER[:FLAGS]], default: empty
-    - "~/.config/cc-switch"
+  extra:                        # list of specs or maps, default: empty
+    - "~/.config/cc-switch"     # HOST[:SANDBOX_PATH[:MODE]]
     - "~/.cache/npm:/home/user/.cache/npm:rw"
+    - path: ~/workspaces/ac/Misc  # map form: path is required
+      sandbox_path: ~/workspaces/ac/Misc  # string, default: path (same location)
+      mode: rw                  # ro|rw,  default: ro
+      symlinks: 2               # int|bool, default: inherit the workspace scan depth
   auto:
     git_worktree: true          # bool,    default: true - mount a linked worktree/submodule git-dir + common git dir
     symlinks: true              # bool|int|map, default: config on + workspace depth 3 - see "Automatic mount detection"
@@ -357,11 +361,27 @@ mounts:
     - "~/.config/cc-switch"
 ```
 
-Each entry is a spec `HOST[:CONTAINER[:FLAGS]]`:
+Each entry is either a shorthand spec `HOST[:SANDBOX_PATH[:MODE]]` or a map:
 
-- **`HOST`** — the host path to mount. A leading `~` / `~/` expands to the host `$HOME`.
-- **`CONTAINER`** *(optional)* — where the path appears inside the sandbox. Defaults to the expanded `HOST` path. Because the sandbox home mirrors the host home by default, omitting it mounts CC Switch's dir at the same logical place inside the container. Set it explicitly to mount elsewhere.
-- **`FLAGS`** *(optional)* — `ro` or `rw`. Defaults to `ro` (read-only safety default); use `:rw` to let the agent write through the mount.
+- **`HOST`** / **`path`** *(required)* — the host path to mount. A leading `~` / `~/` expands to the host `$HOME`.
+- **`SANDBOX_PATH`** / **`sandbox_path`** *(optional)* — where the path appears inside the sandbox. Defaults to the expanded `HOST` path. Because the sandbox home mirrors the host home by default, omitting it mounts CC Switch's dir at the same logical place inside the container. Set it explicitly to mount elsewhere.
+- **`MODE`** / **`mode`** *(optional)* — `ro` or `rw`. Defaults to `ro` (read-only safety default); use `rw` to let the agent write through the mount.
+- **`symlinks`** *(map form, optional)* — how many directory levels below this host path the auto-detected symlink scan descends (`find -maxdepth <n>`). Defaults to the workspace scan depth (`mounts.auto.symlinks.workspace`, normally `3`); `0` or `false` disables the scan for this mount, and `true` means inherit. An explicit value still applies when the global workspace depth is `0`. See "Automatic mount detection" below.
+
+```yaml
+mounts:
+  extra:
+    - path: ~/workspaces/ac/Misc
+      mode: rw
+      symlinks: 2            # override the global depth for this mount only
+```
+
+The map form is serialized to the shorthand plus a `,symlinks=N` pseudo-flag, so the same suffix works in the environment override and on the CLI:
+
+```sh
+SANDBOX_EXTRA_MOUNTS='~/workspaces/ac/Misc:rw,symlinks=2' ai-sandbox
+ai-sandbox --mount ~/workspaces/ac/Misc:rw,symlinks=2 ~/my-project
+```
 
 The environment override is `SANDBOX_EXTRA_MOUNTS` (newline-separated specs, same format), following the normal precedence. Example from the shell:
 
@@ -386,7 +406,7 @@ ai-sandbox --mount ~/.config/cc-switch --mount ~/.cache/npm:rw ~/my-project
 
 ## Automatic mount detection
 
-Beyond the explicit `mounts.extra` list, the launcher can **auto-detect** paths the selected agent needs and mount them too. These only trigger when the situation actually exists, so the result mirrors how the agent would run on the host. `git_worktree` defaults to `true`; `symlinks` defaults to on (both of its sub-scans).
+Beyond the explicit `mounts.extra` list, the launcher can **auto-detect** paths the selected agent needs and mount them too. These only trigger when the situation actually exists, so the result mirrors how the agent would run on the host. `git_worktree` defaults to `true`; `symlinks` defaults to on (both of its sub-scans). Explicit `mounts.extra` / `--mount` entries are applied **after** auto-detected mounts, so they win when the same path is mounted twice (e.g. a symlink's read-only target and an explicitly writable subdirectory).
 
 ```yaml
 mounts:
@@ -399,7 +419,7 @@ mounts:
 - **`symlinks`** — A bind mount keeps any symlink it contains as an *unresolved* symlink inside the container, so a link whose target lies outside the mounted root dangles. The launcher mounts each such out-of-root target read-only at its own path so the link resolves as on the host. Two sub-scans share this behavior and are gated independently:
 
   - **`config`** *(default `true`)* — the original behavior. Scans the selected tool's mounted config dir(s) (`~/.claude`, `~/.codex`, `~/.config/opencode`, `~/.local/share/opencode` — only those whose passthrough is enabled) for symlinks whose canonical target lies outside those roots, so e.g. a skill shared from `~/code/myskill` (not under `~/.claude`) resolves instead of dangling.
-  - **`workspace`** *(default depth `3`)* — scans the workspace itself (the dir bound at `$WORKSPACE_DIR`, already mounted whole) for symlinks whose canonical target lies **outside** it (a sibling repo, `/mnt/...`, a caches dir, …). A link pointing *inside* the workspace is skipped because the whole-workspace bind already makes it resolve. The scan descends only `find -maxdepth <depth>` levels for cost; `depth 0` is off, matching `find -maxdepth 0` exactly (nothing is scanned).
+  - **`workspace`** *(default depth `3`)* — scans the workspace itself (the dir bound at `$WORKSPACE_DIR`) **and every `mounts.extra` host directory** for symlinks whose canonical target lies **outside every mounted root** (a sibling repo, `/mnt/...`, a caches dir, …). A link pointing *inside* the workspace, a tool config root, or another extra mount is skipped because that root is already mounted whole, so it resolves. The scan descends only `find -maxdepth <depth>` levels for cost; `depth 0` is off, matching `find -maxdepth 0` exactly (nothing is scanned). Individual extra mounts override this depth with their own `symlinks:` value (including `0`/`false` to skip that root); the workspace scan itself always uses this global depth.
 
   The `symlinks:` node is polymorphic; every form normalizes to the same two knobs:
 

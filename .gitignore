@@ -1,3 +1,12 @@
 .worktrees/
 .ai-sandbox.yaml
 .playwright-mcp/
+
+# Website build output and generated content
+website/node_modules/
+website/dist/
+website/.astro/
+website/src/content/docs/faq.md
+website/src/content/docs/configuration.md
+website/src/content/docs/architecture.md
+website/src/content/docs/tradeoffs.md

@@ -13,7 +13,7 @@ _ai-sandbox() {
         '--git-preset=[Git policy preset]:preset:(strict daily relaxed)'
         '--runtime=[Sandbox backend]:backend:(auto docker bwrap seatbelt)'
         '--read-home[Make the whole real home readable (bwrap only)]'
-        '--mount=[Extra host path mount (HOST[:CONTAINER[:FLAGS]])]:spec:'
+        '--mount=[Extra host path mount (HOST[:SANDBOX_PATH[:MODE]], ,symlinks=N)]:spec:'
         '--allow-local-git[Block only git push; allow other local git operations]'
     )
     _arguments -s -S $opts \

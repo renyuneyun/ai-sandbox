@@ -1,0 +1,83 @@
+---
+title: 快速开始
+description: 安装并运行 ai-sandbox 的最小步骤。
+sidebar:
+  order: 1
+editUrl: https://github.com/renyuneyun/ai-sandbox/edit/main/website/src/content/docs/zh-cn/quickstart.mdx
+---
+
+export const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+
+本页是简体中文的上手指南。完整文档目前以英文为准；未翻译的页面会自动显示英文原文并给出提示。
+
+## 依赖
+
+- Docker 与 Compose 插件（`docker compose`），或平台原生后端：Linux 上的 `bubblewrap`、macOS 内置的 `/usr/bin/sandbox-exec`
+- 目标工具的登录凭据或 API key：
+  `~/.claude` / `ANTHROPIC_API_KEY`、`~/.codex` / `OPENAI_API_KEY`，
+  或 `~/.local/share/opencode` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`
+- `yq`（仅在读取 YAML 配置文件时需要）
+
+## 安装
+
+```sh title="任意 Unix（macOS、WSL、Linux）"
+git clone https://github.com/renyuneyun/ai-sandbox.git
+cd ai-sandbox
+sudo ./install.sh              # 默认安装到 /usr/local
+# 或安装到用户目录，无需 sudo：
+PREFIX=~/.local ./install.sh
+```
+
+Arch Linux 也可以在仓库根目录用打包脚本安装：
+
+```sh
+cd packaging
+makepkg -si
+```
+
+## 运行
+
+```sh
+asb                       # Claude Code（默认）
+asb --tool codex          # Codex CLI
+asb --tool opencode       # OpenCode
+asb ~/projects/my-app -- --resume   # 传入工作区，以及传给工具的参数
+```
+
+`asb` 是 `ai-sandbox` 的短别名。工具选择优先级为：命令行 `--tool`（或
+`asb-claude` / `asb-codex` / `asb-opencode` 别名）> `SANDBOX_TOOL` > 工作区配置 >
+用户配置 > 默认的 Claude。
+
+沙箱内以宿主机用户身份运行，`~/.claude`、`~/.codex` 或 OpenCode 的配置按所选工具共享，
+因此登录状态与宿主机一致；工作区可写。Docker 与 bubblewrap 不会暴露其他宿主机路径；
+Seatbelt 允许读取整个 home（敏感路径列表除外），写入仍以工作区为边界。并发会话与共享状态见
+<a href={`${base}zh-cn/faq/`}>常见问题</a>。
+
+## Git 策略
+
+容器内的 `git` 由包装脚本接管。`push`、`reset --hard`、`rebase`、`branch -f` 以及
+`filter-branch`、`update-ref` 等改写历史的命令会被拒绝；`commit`、`add`、`status`、
+`log`、`fetch`、`merge`、`branch -d` 等日常操作可用。
+
+默认预设是 `daily`。可用 `--git-preset strict|relaxed` 或配置项
+`git.policy.preset` 调整，用 `git.policy.allow` / `git.policy.block` 增删具体规则。
+
+## 其他运行时
+
+- `asb --runtime bwrap ~/projects/my-app`：无需 Docker，使用宿主机工具链与
+  bubblewrap 用户命名空间；需要 `bubblewrap` 与未受限的 user namespace。
+- `asb --runtime seatbelt ~/projects/my-app`：使用 macOS Seatbelt 后端与宿主机工具链，无需额外安装。
+- `ocs serve start ~/projects/my-app`：启动可从手机或浏览器访问的 OpenCode 服务器
+  （`oc-sandbox serve` 的别名）；需要先设置 `OPENCODE_SERVER_PASSWORD`。
+- `ocs openchamber start ~/projects/my-app`：同时启动沙箱服务器与宿主机上的
+  OpenChamber UI。
+
+## 更多文档
+
+- <a href={`${base}zh-cn/faq/`}>常见问题（英文）</a>
+- <a href={`${base}zh-cn/configuration/`}>配置参考（英文）</a>
+- <a href={`${base}zh-cn/architecture/`}>工作原理（英文）</a>
+- <a href={`${base}zh-cn/tradeoffs/`}>设计取舍（英文）</a>
+- <a href="https://github.com/renyuneyun/ai-sandbox/blob/main/README.md">完整 README（英文）</a>
+
+如果本页与英文文档不一致，以英文文档和仓库中的 `README.md` 为准。

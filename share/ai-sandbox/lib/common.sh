@@ -8,7 +8,7 @@
 PROG="${PROG:-ai-sandbox}"
 
 # Package version. Single source in code; packaging/PKGBUILD holds pkgver.
-VERSION="0.9.0"
+VERSION="0.9.1"
 
 
 # --- Config resolution helpers (defined outside main guard for testability) ---
@@ -58,6 +58,60 @@ resolve_list() {  # ENV_NAME YQ_PATH
   if [[ "$USER_CONFIG_VALID" == "true" ]]; then
     local v; v=$(yq -r "$yq_path[]" "$USER_CONFIG" 2>/dev/null) || v=""
     [[ -n "$v" ]] && { echo "$v"; return; }
+  fi
+  echo ""
+}
+
+# Serialize the unit-separator-delimited lines emitted by resolve_extra_mounts
+# into spec lines. A scalar entry passes through unchanged; a map entry is
+# assembled as HOST[:SANDBOX_PATH[:MODE]][,symlinks=N]. The pseudo-flag is
+# parsed (and stripped) by _add_extra_mount_spec, so env/CLI specs share the
+# syntax.
+_serialize_extra_mounts() {  # FS_LINES
+  local kind path sandbox_path mode symlinks spec
+  while IFS=$'\x1f' read -r kind path sandbox_path mode symlinks; do
+    case "$kind" in
+      s) printf '%s\n' "$path" ;;
+      m)
+        if [[ -z "$path" ]]; then
+          warn_msg "ignoring mounts.extra entry with missing path"
+          continue
+        fi
+        spec="$path:${sandbox_path:-$path}:${mode:-ro}"
+        case "$symlinks" in
+          ''|true) ;;
+          false|off) spec="$spec,symlinks=0" ;;
+          *) spec="$spec,symlinks=$symlinks" ;;
+        esac
+        printf '%s\n' "$spec"
+        ;;
+    esac
+  done <<< "$1"
+}
+
+# Resolve mounts.extra, whose YAML node is a list of either scalar specs
+# (HOST[:SANDBOX_PATH[:MODE]]) or map entries {path, sandbox_path, mode,
+# symlinks}. Env var (newline-separated specs) > workspace config > user
+# config, matching resolve_list. Output is normalized to scalar spec lines.
+resolve_extra_mounts() {
+  if [[ -n "${SANDBOX_EXTRA_MOUNTS:-}" ]]; then printf '%s\n' "$SANDBOX_EXTRA_MOUNTS"; return; fi
+  local raw filter
+  filter='
+      .mounts.extra[] |
+      if type == "string" then ["s", .]
+      else ["m", (.path // ""), (.sandbox_path // ""), (.mode // ""),
+            (if .symlinks == null then ""
+             elif .symlinks == true then "true"
+             elif .symlinks == false then "false"
+             else (.symlinks | tostring) end)]
+      end | join("\u001f")'
+  if [[ "$WORKSPACE_CONFIG_VALID" == "true" ]]; then
+    raw=$(yq -r "$filter" "$WORKSPACE_CONFIG" 2>/dev/null) || raw=""
+    [[ -n "$raw" ]] && { _serialize_extra_mounts "$raw"; return; }
+  fi
+  if [[ "$USER_CONFIG_VALID" == "true" ]]; then
+    raw=$(yq -r "$filter" "$USER_CONFIG" 2>/dev/null) || raw=""
+    [[ -n "$raw" ]] && { _serialize_extra_mounts "$raw"; return; }
   fi
   echo ""
 }
@@ -568,7 +622,7 @@ launcher_init() {
   # interpolated by the compose file (built as -v flags).
   # mounts.enabled / SANDBOX_EXTRA_MOUNTS_ENABLED is the master switch for the
   # whole mounts feature (both the manual extra list and auto-detection).
-  SANDBOX_EXTRA_MOUNTS="$(resolve_list SANDBOX_EXTRA_MOUNTS .mounts.extra)"
+  SANDBOX_EXTRA_MOUNTS="$(resolve_extra_mounts)"
   SANDBOX_EXTRA_MOUNTS_ENABLED="$(resolve SANDBOX_EXTRA_MOUNTS_ENABLED .mounts.enabled true)"
   SANDBOX_AUTO_GIT_WORKTREE="$(resolve SANDBOX_AUTO_GIT_WORKTREE .mounts.auto.git_worktree true)"
   configure_extra_mounts

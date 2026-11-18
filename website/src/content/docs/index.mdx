@@ -1,0 +1,83 @@
+---
+title: AI Sandbox
+description: Run Claude Code, Codex CLI, and OpenCode inside a Docker, bubblewrap, or macOS Seatbelt sandbox, with workspace-scoped writes and a deterministic git policy.
+template: splash
+editUrl: https://github.com/renyuneyun/ai-sandbox/edit/main/website/src/content/docs/index.mdx
+sidebar:
+  hidden: true
+hero:
+  title: Autonomous coding agents, contained.
+  tagline: Run Claude Code, Codex CLI, or OpenCode inside Docker, bubblewrap, or macOS Seatbelt. Writes stay in your workspace, and destructive git commands are blocked by policy rather than guessed at by a classifier.
+  image:
+    file: ../../assets/logo.svg
+    alt: A terminal prompt inside a shield
+  actions:
+    - text: Get started
+      link: '#install-and-run'
+      icon: right-arrow
+    - text: View on GitHub
+      link: https://github.com/renyuneyun/ai-sandbox
+      icon: external
+      variant: minimal
+---
+
+import { Aside, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+export const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+
+## Writes stay in the sandbox
+
+One command starts an agent with the workspace writable. Docker and bubblewrap
+hide other host paths; Seatbelt locks writes to the workspace and keeps reads
+open except a configurable secret deny list. There are no permission prompts to
+trust: mounts, user identity, and git operations are enforced by the launcher
+and a git wrapper.
+
+<CardGrid>
+  <LinkCard
+    title="Workspace-scoped writes"
+    description="Only the target project is writable. Docker and bubblewrap also hide other host paths; Seatbelt keeps reads open except a secret deny list."
+    href={`${base}architecture/#overview`}
+  />
+  <LinkCard
+    title="Deterministic git policy"
+    description="push, reset --hard, rebase, and history-rewriting plumbing are refused by a wrapper. commit, add, fetch, and merge keep working."
+    href={`${base}configuration/#git-policy`}
+  />
+  <LinkCard
+    title="Three agent CLIs"
+    description="Claude Code (default), Codex CLI, and OpenCode v1/v2 — plus oc-sandbox for a server and the OpenChamber UI."
+    href={`${base}quickstart/#first-run`}
+  />
+  <LinkCard
+    title="Three runtimes"
+    description="Docker with Compose, bubblewrap on Linux, or the built-in macOS Seatbelt backend."
+    href={`${base}quickstart/#other-runtimes`}
+  />
+</CardGrid>
+
+## Install and run
+
+```sh title="Install"
+git clone https://github.com/renyuneyun/ai-sandbox.git
+cd ai-sandbox
+sudo ./install.sh   # or: PREFIX=~/.local ./install.sh
+```
+
+```sh title="Run"
+asb ~/projects/my-app                  # Claude Code
+asb --tool codex ~/projects/my-app     # Codex CLI
+asb --tool opencode ~/projects/my-app  # OpenCode
+```
+
+<Aside type="note" title="Why a white-box sandbox?">
+  A classifier can only estimate what an agent might do. A mount table and a git
+  wrapper can say exactly what it was allowed to do. ai-sandbox chooses
+  accountability: the policy is written down, reviewable, and reproducible.
+</Aside>
+
+Read the <a href={`${base}quickstart/`}>quick start</a> to install and run, or jump straight to the
+<a href={`${base}configuration/#git-policy`}>git policy</a> and
+<a href={`${base}configuration/`}>configuration reference</a>.
+
+Released under the <a href="https://github.com/renyuneyun/ai-sandbox/blob/main/LICENSE">Apache-2.0 license</a>.
