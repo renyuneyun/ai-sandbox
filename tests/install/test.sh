@@ -1,0 +1,88 @@
+#!/bin/bash
+# Tests for install.sh argument handling and the installed layout.
+# Run: bash tests/install/test.sh
+
+set -u
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+INSTALL="$ROOT/install.sh"
+
+pass=0
+fail=0
+ok() { echo "PASS: $1"; pass=$((pass + 1)); }
+bad() { echo "FAIL: $1"; fail=$((fail + 1)); }
+
+BASE="${TMPDIR:-/tmp}"
+[[ "$BASE" == */ ]] && BASE="${BASE%/}"
+TMP="$(mktemp -d "$BASE/ai-sandbox-install-test.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+
+# --help documents the prefix flag and exits successfully.
+help_out="$(bash "$INSTALL" --help 2>&1)" || true
+[[ "$help_out" == *"--prefix DIR"* && "$help_out" == *"PREFIX environment variable"* ]] &&
+  ok "install: --help documents --prefix and PREFIX" ||
+  bad "install: --help output"
+
+bash "$INSTALL" --help >/dev/null 2>&1 &&
+  ok "install: --help exits zero" || bad "install: --help exit status"
+
+# A prefix with spaces installs the complete layout.
+DST="$TMP/prefix with spaces"
+bash "$INSTALL" --prefix "$DST" >/dev/null 2>&1 &&
+  ok "install: --prefix installs" || bad "install: --prefix install"
+[[ -x "$DST/bin/asb" && -x "$DST/bin/oc-sandbox" ]] &&
+  ok "install: launchers are installed" || bad "install: launchers"
+[[ -f "$DST/share/ai-sandbox/lib/seatbelt.sh" &&
+   -f "$DST/share/ai-sandbox/seatbelt/base.sbpl" ]] &&
+  ok "install: Seatbelt runtime files are installed" ||
+  bad "install: Seatbelt runtime files"
+"$DST/bin/asb" --version 2>/dev/null | grep -q '^ai-sandbox ' &&
+  ok "install: the installed launcher runs" || bad "install: installed launcher"
+
+# The CLI flag wins over PREFIX.
+ENVDST="$TMP/env-only"
+CLIDST="$TMP/cli-wins"
+PREFIX="$ENVDST" bash "$INSTALL" --prefix "$CLIDST" >/dev/null 2>&1 || true
+if [[ -x "$CLIDST/bin/asb" && ! -e "$ENVDST/bin/asb" ]]; then
+  ok "install: --prefix wins over PREFIX"
+else
+  bad "install: --prefix precedence over PREFIX"
+fi
+
+# The --prefix=DIR form works, and expands a leading ~.
+ENVDST="$TMP/env-fallback"
+PREFIX="$ENVDST" bash "$INSTALL" >/dev/null 2>&1 || true
+[[ -x "$ENVDST/bin/asb" ]] &&
+  ok "install: PREFIX env still works" || bad "install: PREFIX env fallback"
+
+bash "$INSTALL" --prefix="$TMP/equals" >/dev/null 2>&1 || true
+[[ -x "$TMP/equals/bin/asb" ]] &&
+  ok "install: --prefix=DIR form" || bad "install: --prefix=DIR form"
+
+mkdir -p "$TMP/home"
+HOME="$TMP/home" bash "$INSTALL" --prefix=~/tilde-prefix >/dev/null 2>&1 || true
+[[ -x "$TMP/home/tilde-prefix/bin/asb" ]] &&
+  ok "install: --prefix=~ expands HOME" || bad "install: --prefix=~ expansion"
+
+# Bad arguments fail before installing anything.
+UNKNOWN="$TMP/unknown"
+if PREFIX="$UNKNOWN" bash "$INSTALL" --bogus >/dev/null 2>&1; then
+  bad "install: unknown argument is rejected"
+else
+  [[ ! -e "$UNKNOWN/bin/asb" ]] &&
+    ok "install: unknown argument is rejected before installing" ||
+    bad "install: unknown argument installed anyway"
+fi
+
+if bash "$INSTALL" --prefix >/dev/null 2>&1; then
+  bad "install: --prefix without a value is rejected"
+else
+  ok "install: --prefix without a value is rejected"
+fi
+
+echo ""
+if [[ "$fail" -ne 0 ]]; then
+  echo "FAILED: $fail check(s) failed, $pass passed."
+  exit 1
+fi
+echo "All $pass checks passed."

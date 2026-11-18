@@ -1,7 +1,65 @@
 #!/usr/bin/env bash
 set -e
 
-PREFIX="${PREFIX:-/usr/local}"
+usage() {
+    cat <<'EOF'
+Usage: install.sh [--prefix DIR]
+
+Install ai-sandbox (asb, oc-sandbox) and its data files under DIR.
+
+Options:
+  --prefix DIR   Install prefix; binaries go to DIR/bin, data to
+                 DIR/share/ai-sandbox. Default: /usr/local.
+  -h, --help     Show this help and exit.
+
+The PREFIX environment variable is also supported when --prefix is omitted;
+the command-line flag wins when both are set.
+
+Examples:
+  sudo ./install.sh
+  ./install.sh --prefix "$HOME/.local"
+EOF
+}
+
+# Preferred CLI spelling; PREFIX remains supported for backwards compatibility
+# and for packaging scripts.
+PREFIX_ARG=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --prefix|--prefix=*)
+            if [[ "$1" == --prefix=* ]]; then
+                PREFIX_ARG="${1#*=}"
+                shift
+            else
+                [[ $# -ge 2 ]] || { echo "install.sh: --prefix requires a directory" >&2; exit 2; }
+                PREFIX_ARG="$2"
+                shift 2
+            fi
+            [[ -n "$PREFIX_ARG" ]] || { echo "install.sh: --prefix requires a non-empty directory" >&2; exit 2; }
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "install.sh: unknown argument: $1" >&2
+            echo "Try 'install.sh --help'." >&2
+            exit 2
+            ;;
+    esac
+done
+
+if [[ -n "$PREFIX_ARG" ]]; then
+    PREFIX="$PREFIX_ARG"
+else
+    PREFIX="${PREFIX:-/usr/local}"
+fi
+# Expand a leading ~ even for the --prefix=~/... form, which the shell does not
+# expand inside the single token.
+case "$PREFIX" in
+    "~") PREFIX="$HOME" ;;
+    "~/"*) PREFIX="$HOME/${PREFIX#\~/}" ;;
+esac
 BIN_DIR="$PREFIX/bin"
 DATA_DIR="$PREFIX/share/ai-sandbox"
 

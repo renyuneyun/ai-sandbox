@@ -39,10 +39,11 @@ cd ai-sandbox
 sudo ./install.sh
 ```
 
-Installs to `/usr/local` by default. Override with `PREFIX`:
+Installs to `/usr/local` by default. For a user-local install (recommended on macOS, where system directories are not normally writable), pass `--prefix`; the command-line flag wins over the `PREFIX` environment variable:
 
 ```sh
-PREFIX=~/.local ./install.sh   # no sudo needed here
+./install.sh --prefix ~/.local   # no sudo needed here
+PREFIX=~/.local ./install.sh     # equivalent env-var form
 ```
 
 Any standard `<prefix>/bin` + `<prefix>/share` layout works (Homebrew `/opt/homebrew`, `/usr/local`, `~/.local`, etc.).
