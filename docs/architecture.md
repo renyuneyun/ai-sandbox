@@ -55,7 +55,7 @@ With `--read-home`, step 2 is an overlayfs whose lower layer is the real home an
 The profile is `(version 1)` + `(deny default)` from `base.sbpl` (process, curated mach-lookup, sysctls, IOKit, AF_SYSTEM sockets, `/dev`/pty rules, `network*`), then the generated overlay in this order (Seatbelt is **last-match-wins**, so ordering is the contract):
 
 1. Broad reads: `(allow file-read* file-test-existence)` and `(allow file-read-metadata)`.
-2. Writes: an `(allow file-write* ...)` list of canonical paths — the workspace, `$TMPDIR` and `/private/tmp`, the tool config/data/cache sources from `TOOL_VOLUME_ARGS`, and `:rw` extra/auto mounts. Directory sources use `subpath`; file sources use `literal` plus a sibling regex so adjacent lock/temp/backup files stay writable.
+2. Writes: an `(allow file-write* ...)` list of canonical paths — the workspace, `$TMPDIR` and `/private/tmp`, the tool config/data/cache sources from `TOOL_VOLUME_ARGS`, OpenCode's state directory (`${XDG_STATE_HOME:-$HOME/.local/state}/opencode`, for locks and prompt history), and `:rw` extra/auto mounts. Directory sources use `subpath`; file sources use `literal` plus a sibling regex so adjacent lock/temp/backup files stay writable.
 3. Secret denies, last: `file-read*`, `file-write*`, and `file-write-unlink` for each built-in/`seatbelt.deny` path, so denied paths cannot be read or moved into a writable root.
 
 Reads are not restricted to an allowlist: the whole home is visible except the deny list. There is no container-path emulation (no `/run/ai-sandbox` relocation); the generated wrapper/gitconfig/profile use real host paths, and `HOME` is the real home. Paths are canonicalized and escaped; a newline in a path is rejected. `sandbox-exec` is pinned to `/usr/bin/sandbox-exec` (a test-only `SEATBELT_EXEC` override exists).
@@ -104,7 +104,7 @@ A selected agent does not get a browser inside the container. Instead, browser a
 
 The tool-config bind targets `${SANDBOX_HOME}/.claude` and `${SANDBOX_HOME}/.claude.json` for Claude, or `${SANDBOX_HOME}/.codex` for Codex. Each can be disabled independently. Bind mounts follow their host files' lifecycle; unlike them, the Docker-managed named volume outlives each ephemeral container.
 
-Docker is the only backend with volumes and a container lifecycle. bwrap builds a mount namespace from host binds; Seatbelt has no mounts at all — its write allowlist is a kernel path policy, and the tool config/data/cache directories are used at their real host paths.
+Docker is the only backend with volumes and a container lifecycle. bwrap builds a mount namespace from host binds; Seatbelt has no mounts at all — its write allowlist is a kernel path policy, and the tool config/data/cache directories (plus OpenCode's state directory) are used at their real host paths.
 
 ## Container environment
 

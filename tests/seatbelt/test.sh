@@ -150,6 +150,36 @@ unset CLAUDE_CONFIG_PASSTHROUGH CLAUDE_CONFIG_DIR CLAUDE_CONFIG_FILE \
   OPENCODE_CONFIG_PASSTHROUGH OPENCODE_DATA_PASSTHROUGH OPENCODE_CACHE_PASSTHROUGH \
   OPENCODE_CONFIG_DIR OPENCODE_DATA_DIR OPENCODE_CACHE_DIR
 
+# OpenCode keeps locks and prompt history in its XDG state directory and aborts
+# if it cannot create them; the Seatbelt backend must grant that directory.
+SELECTED_TOOL=opencode
+OPENCODE_CONFIG_PASSTHROUGH=false
+OPENCODE_DATA_PASSTHROUGH=false
+OPENCODE_CACHE_PASSTHROUGH=false
+unset XDG_STATE_HOME
+seatbelt_collect_grants
+seatbelt_grant_configured_tool_paths
+seatbelt_generate_profile "$TMP/opencode-state.sb"
+grep -qF "(subpath \"$(host_canonicalize_path "$HOME_DIR/.local/state/opencode")\")" "$TMP/opencode-state.sb" &&
+  ok "seatbelt profile grants OpenCode's state dir even with passthrough off" ||
+  bad "seatbelt profile OpenCode state dir grant"
+XDG_STATE_HOME="$STATE"
+SEATBELT_WRITE_DIRS=()
+seatbelt_grant_configured_tool_paths
+seatbelt_generate_profile "$TMP/opencode-state-custom.sb"
+grep -qF "(subpath \"$(host_canonicalize_path "$STATE/opencode")\")" "$TMP/opencode-state-custom.sb" &&
+  ok "seatbelt profile follows XDG_STATE_HOME for OpenCode state" ||
+  bad "seatbelt profile XDG_STATE_HOME state grant"
+SELECTED_TOOL=claude
+SEATBELT_WRITE_DIRS=()
+seatbelt_grant_configured_tool_paths
+seatbelt_generate_profile "$TMP/claude-state.sb"
+! grep -qF "/opencode" "$TMP/claude-state.sb" &&
+  ok "seatbelt profile grants no OpenCode state dir for other tools" ||
+  bad "seatbelt profile leaked OpenCode state grant"
+unset SELECTED_TOOL XDG_STATE_HOME OPENCODE_CONFIG_PASSTHROUGH \
+  OPENCODE_DATA_PASSTHROUGH OPENCODE_CACHE_PASSTHROUGH
+
 # S-expression sanity: balanced parens, no unclosed string. `;` starts an
 # SBPL comment; `#"..."` raw strings are treated as strings too.
 awk '
@@ -326,6 +356,20 @@ if [[ "$(uname -s)" == Darwin && -x /usr/bin/sandbox-exec ]]; then
   else
     ok "seatbelt integration: secret unreadable"
   fi
+  # OpenCode's state directory (locks, prompt history) is writable.
+  OLD_XDG_STATE="${XDG_STATE_HOME:-}"; unset XDG_STATE_HOME
+  SELECTED_TOOL=opencode
+  SEATBELT_WRITE_DIRS=(); SEATBELT_WRITE_FILES=()
+  seatbelt_collect_grants
+  seatbelt_grant_configured_tool_paths
+  seatbelt_generate_profile "$TMP/opencode.sb"
+  /usr/bin/sandbox-exec -f "$TMP/opencode.sb" /bin/sh -c \
+    "mkdir -p '$HOME/.local/state/opencode/locks'" >/dev/null 2>&1 || true
+  [[ -d "$HOME/.local/state/opencode/locks" ]] &&
+    ok "seatbelt integration: OpenCode state dir writable" ||
+    bad "seatbelt integration: OpenCode state dir not writable"
+  unset SELECTED_TOOL
+  [[ -n "$OLD_XDG_STATE" ]] && export XDG_STATE_HOME="$OLD_XDG_STATE"
   export HOME="$REAL_HOME"
 else
   skipmsg "real Seatbelt integration (not macOS)"

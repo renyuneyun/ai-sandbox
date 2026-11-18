@@ -108,7 +108,9 @@ _seatbelt_add_file() {  # PATH
 # Grant the configured tool config/data/cache paths even when they do not exist
 # yet: on a fresh macOS account the tool must be able to create its own config.
 # The *_PASSTHROUGH/…_DIR/…_FILE globals are set by configure_tool for the
-# selected tool only; an unset tool simply contributes nothing.
+# selected tool only; an unset tool simply contributes nothing. OpenCode's
+# state directory has no container-side mount to translate, so it is granted
+# here for Seatbelt only.
 seatbelt_grant_configured_tool_paths() {
   local p
   if [[ "${CLAUDE_CONFIG_PASSTHROUGH:-}" == "true" ]]; then
@@ -128,6 +130,15 @@ seatbelt_grant_configured_tool_paths() {
   fi
   if [[ "${OPENCODE_CACHE_PASSTHROUGH:-}" == "true" && -n "${OPENCODE_CACHE_DIR:-}" ]]; then
     _seatbelt_add_dir "$(host_canonicalize_path "$OPENCODE_CACHE_DIR")"
+  fi
+  # OpenCode keeps its per-user locks and prompt history in
+  # ${XDG_STATE_HOME:-$HOME/.local/state}/opencode and aborts on startup when it
+  # cannot create the lock directory. The host tool runs with the real home, so
+  # grant the state directory; this is orthogonal to the *_passthrough toggles
+  # because state cannot be remounted into a container home.
+  if [[ "${SELECTED_TOOL:-}" == "opencode" ]]; then
+    _seatbelt_add_dir \
+      "$(host_canonicalize_path "${XDG_STATE_HOME:-$HOME/.local/state}/opencode")"
   fi
   return 0
 }
