@@ -10,7 +10,7 @@ export default defineConfig({
     starlight({
       title: 'ai-sandbox',
       description:
-        'Run Claude Code, Codex CLI, and OpenCode inside a Docker or bubblewrap sandbox, with workspace-only mounts and a deterministic git policy.',
+        'Run Claude Code, Codex CLI, and OpenCode inside a Docker, bubblewrap, or macOS Seatbelt sandbox, with workspace-scoped writes and a deterministic git policy.',
       logo: {
         src: './src/assets/logo.svg',
         alt: 'ai-sandbox',
