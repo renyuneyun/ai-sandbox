@@ -203,6 +203,17 @@ if [[ -s "$AI_COMP" ]]; then
     && ok "completion: ai-sandbox offers oc, not serve/openchamber" || bad "completion: ai-sandbox subcommands ($j)"
 else bad "completion: ai-sandbox.bash exists"; fi
 
+# zsh _arguments ends an option explanation at the first `]`; nested brackets or
+# unescaped colons inside the explanation produce "invalid option definition".
+for zc in "$ROOT/share/ai-sandbox/completions/_ai-sandbox" \
+          "$ROOT/share/ai-sandbox/completions/_oc-sandbox"; do
+  if grep -Eq "^[[:space:]]*'--[^']*=\[[^]]*(\[|:)[^]]*\]" "$zc"; then
+    bad "completion: $(basename "$zc") option explanation has nested brackets/colons"
+  else
+    ok "completion: $(basename "$zc") option explanations are zsh-safe"
+  fi
+done
+
 echo ""
 echo "$pass passed, $fail failed"
 [[ $fail -eq 0 ]]

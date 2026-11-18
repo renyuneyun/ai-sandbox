@@ -1,6 +1,8 @@
 #compdef oc-sandbox ocs
 # zsh completion for oc-sandbox and its alias (ocs). Keep in sync with the
-# oc-sandbox --help text (see docs/development.md).
+# oc-sandbox --help text (see docs/development.md). Keep _arguments
+# explanation strings free of nested [ ] and unescaped colons; zsh ends the
+# explanation at the first ] and reports "invalid option definition".
 
 _oc-sandbox() {
     if [[ "${words[2]:-}" == serve ]]; then
@@ -14,7 +16,7 @@ _oc-sandbox() {
             '--hostname=[Server listen address]:address:(all lo)' \
             '--port=[Server port]:port:' \
             '--headless[API-only server (v1 only; no-op for v2)]' \
-            '--mount=[Extra host path mount (HOST[:CONTAINER[:FLAGS]])]:spec:' \
+            '--mount=[Extra host path mount (HOST, optional container path and flags)]:spec:' \
             '--allow-local-git[Block only git push]' \
             '*:workspace:_files -/'
         return
@@ -32,7 +34,7 @@ _oc-sandbox() {
             '--ui-port=[OpenChamber UI port]:port:' \
             '--ui-host=[OpenChamber UI listen address]:address:(all lo)' \
             '--keep-server[Stop the UI but leave the server running (openchamber stop)]' \
-            '--mount=[Extra host path mount (HOST[:CONTAINER[:FLAGS]])]:spec:' \
+            '--mount=[Extra host path mount (HOST, optional container path and flags)]:spec:' \
             '--allow-local-git[Block only git push]' \
             '*:workspace:_files -/'
         return

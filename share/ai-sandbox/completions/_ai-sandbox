@@ -2,7 +2,9 @@
 # zsh completion for ai-sandbox and its aliases (interactive surface). The
 # OpenCode server/UI subcommands moved to oc-sandbox; `oc` is a temporary
 # alias. Keep in sync with the launcher's --help text when options or aliases
-# change (see docs/development.md).
+# change (see docs/development.md). Keep _arguments explanation strings
+# free of nested [ ] and unescaped colons; zsh ends the explanation at the
+# first ] and reports "invalid option definition".
 
 _ai-sandbox() {
     local -a opts
@@ -13,7 +15,7 @@ _ai-sandbox() {
         '--git-preset=[Git policy preset]:preset:(strict daily relaxed)'
         '--runtime=[Sandbox backend]:backend:(auto docker bwrap seatbelt)'
         '--read-home[Make the whole real home readable (bwrap only)]'
-        '--mount=[Extra host path mount (HOST[:SANDBOX_PATH[:MODE]], ,symlinks=N)]:spec:'
+        '--mount=[Extra host path mount (HOST, optional path and mode, or symlinks=N)]:spec:'
         '--allow-local-git[Block only git push; allow other local git operations]'
     )
     _arguments -s -S $opts \
