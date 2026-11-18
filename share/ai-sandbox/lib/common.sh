@@ -8,7 +8,7 @@
 PROG="${PROG:-ai-sandbox}"
 
 # Package version. Single source in code; packaging/PKGBUILD holds pkgver.
-VERSION="0.9.1"
+VERSION="0.10.0"
 
 
 # --- Config resolution helpers (defined outside main guard for testability) ---
