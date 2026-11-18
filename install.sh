@@ -3,15 +3,20 @@ set -e
 
 usage() {
     cat <<'EOF'
-Usage: install.sh [--prefix DIR] [--no-systemd]
+Usage: install.sh [--prefix DIR] [--no-systemd] [--uninstall]
 
-Install ai-sandbox (asb, oc-sandbox) and its data files under DIR.
+Install ai-sandbox (asb, oc-sandbox) and its data files under DIR, or remove
+them again with --uninstall.
 
 Options:
   --prefix DIR   Install prefix; binaries go to DIR/bin, data to
                  DIR/share/ai-sandbox. Default: /usr/local.
   --no-systemd   Do not install the systemd user unit (used when a package
                  manager installs the unit itself, e.g. packaging/PKGBUILD).
+                 With --uninstall, leave that unit in place.
+  --uninstall    Remove the files installed under DIR. User configuration and
+                 state (config/ai-sandbox and local state) are left untouched.
+                 Package installs should be removed with the package manager.
   -h, --help     Show this help and exit.
 
 The PREFIX environment variable is also supported when --prefix is omitted;
@@ -21,6 +26,7 @@ Examples:
   sudo ./install.sh
   ./install.sh --prefix "$HOME/.local"
   ./install.sh --prefix "$pkgdir/usr" --no-systemd
+  ./install.sh --prefix "$HOME/.local" --uninstall
 EOF
 }
 
@@ -28,6 +34,7 @@ EOF
 # and for packaging scripts.
 PREFIX_ARG=""
 SKIP_SYSTEMD=false
+UNINSTALL=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --prefix|--prefix=*)
@@ -43,6 +50,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --no-systemd)
             SKIP_SYSTEMD=true
+            shift
+            ;;
+        --uninstall)
+            UNINSTALL=true
             shift
             ;;
         -h|--help)
@@ -70,8 +81,49 @@ case "$PREFIX" in
 esac
 BIN_DIR="$PREFIX/bin"
 DATA_DIR="$PREFIX/share/ai-sandbox"
+USER_UNIT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/systemd/user"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Remove one installed artifact, tolerating an already-absent path.
+remove_installed() {  # PATH
+    if [[ -e "$1" || -L "$1" ]]; then
+        rm -f -- "$1"
+        echo "Removed $1"
+    fi
+}
+
+uninstall() {
+    local f
+    echo "Uninstalling ai-sandbox from $PREFIX"
+    for f in ai-sandbox oc-sandbox asb asb-claude asb-codex asb-opencode ocs; do
+        remove_installed "$BIN_DIR/$f"
+    done
+    if [[ -d "$DATA_DIR" ]]; then
+        rm -rf -- "$DATA_DIR"
+        echo "Removed $DATA_DIR"
+    fi
+    for f in ai-sandbox asb asb-claude asb-codex asb-opencode oc-sandbox ocs; do
+        remove_installed "$PREFIX/share/bash-completion/completions/$f"
+    done
+    for f in _ai-sandbox _oc-sandbox; do
+        remove_installed "$PREFIX/share/zsh/site-functions/$f"
+    done
+    if [[ "$SKIP_SYSTEMD" == "true" ]]; then
+        echo "Leaving the systemd user unit in place (--no-systemd)."
+    else
+        remove_installed "$USER_UNIT_DIR/ai-sandbox-playwright.service"
+    fi
+    echo "User configuration and state were left in place:"
+    echo "  config: ${XDG_CONFIG_HOME:-$HOME/.config}/ai-sandbox"
+    echo "  state:  ${XDG_STATE_HOME:-$HOME/.local/state}/ai-sandbox"
+    echo "If the systemd unit was removed, run: systemctl --user daemon-reload"
+}
+
+if [[ "$UNINSTALL" == "true" ]]; then
+    uninstall
+    exit 0
+fi
 
 echo "Installing ai-sandbox (asb) to $PREFIX"
 
@@ -139,7 +191,6 @@ install -m644 "$SCRIPT_DIR/share/ai-sandbox/completions/_oc-sandbox" "$PREFIX/sh
 if [[ "$SKIP_SYSTEMD" == "true" ]]; then
     echo "Skipping the systemd browser-service unit (--no-systemd)."
 elif [[ "$(uname -s)" == Linux ]] && command -v systemctl >/dev/null 2>&1; then
-    USER_UNIT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/systemd/user"
     mkdir -p "$USER_UNIT_DIR"
     sed "s|@PLAYWRIGHT_MCP_BIN@|$DATA_DIR/playwright-mcp|g" \
         "$SCRIPT_DIR/share/ai-sandbox/systemd/ai-sandbox-playwright.service" \

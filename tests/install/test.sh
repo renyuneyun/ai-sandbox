@@ -19,8 +19,8 @@ trap 'rm -rf "$TMP"' EXIT
 
 # --help documents the prefix flag and exits successfully.
 help_out="$(bash "$INSTALL" --help 2>&1)" || true
-[[ "$help_out" == *"--prefix DIR"* && "$help_out" == *"--no-systemd"* && "$help_out" == *"PREFIX environment variable"* ]] &&
-  ok "install: --help documents --prefix, --no-systemd, and PREFIX" ||
+[[ "$help_out" == *"--prefix DIR"* && "$help_out" == *"--no-systemd"* && "$help_out" == *"--uninstall"* && "$help_out" == *"PREFIX environment variable"* ]] &&
+  ok "install: --help documents --prefix, --no-systemd, --uninstall, and PREFIX" ||
   bad "install: --help output"
 
 bash "$INSTALL" --help >/dev/null 2>&1 &&
@@ -72,6 +72,44 @@ if [[ -x "$NODST/bin/asb" && ! -e "$TMP/xdg-data/systemd/user/ai-sandbox-playwri
   ok "install: --no-systemd skips the per-user unit"
 else
   bad "install: --no-systemd unit handling"
+fi
+
+# Uninstall removes installed files but keeps user config/state and does not
+# touch unrelated files in the prefix.
+UNDST="$TMP/uninstall target"
+U_HOME="$TMP/uninstall-home"
+U_XDG="$TMP/uninstall-xdg"
+mkdir -p "$U_HOME/.config/ai-sandbox" "$U_HOME/.local/state/ai-sandbox"
+printf 'user config\n' > "$U_HOME/.config/ai-sandbox/config.yaml"
+printf 'user state\n' > "$U_HOME/.local/state/ai-sandbox/serve.state"
+XDG_DATA_HOME="$U_XDG" HOME="$U_HOME" bash "$INSTALL" --prefix "$UNDST" --no-systemd >/dev/null 2>&1 || true
+printf 'not ours\n' > "$UNDST/bin/unrelated-tool"
+mkdir -p "$U_XDG/systemd/user"
+printf 'dummy unit\n' > "$U_XDG/systemd/user/ai-sandbox-playwright.service"
+
+XDG_DATA_HOME="$U_XDG" HOME="$U_HOME" \
+  bash "$INSTALL" --prefix "$UNDST" --no-systemd --uninstall >/dev/null 2>&1 || true
+if [[ ! -e "$UNDST/bin/asb" && ! -e "$UNDST/bin/oc-sandbox" &&
+      ! -e "$UNDST/share/ai-sandbox" &&
+      ! -e "$UNDST/share/bash-completion/completions/ai-sandbox" &&
+      ! -e "$UNDST/share/zsh/site-functions/_ai-sandbox" &&
+      -e "$UNDST/bin/unrelated-tool" &&
+      -e "$U_HOME/.config/ai-sandbox/config.yaml" &&
+      -e "$U_HOME/.local/state/ai-sandbox/serve.state" &&
+      -e "$U_XDG/systemd/user/ai-sandbox-playwright.service" ]]; then
+  ok "install: --uninstall removes installed files, keeps config/state, honors --no-systemd"
+else
+  bad "install: --uninstall behavior"
+fi
+
+# A second uninstall (without --no-systemd) is idempotent and removes the unit.
+XDG_DATA_HOME="$U_XDG" HOME="$U_HOME" \
+  bash "$INSTALL" --prefix "$UNDST" --uninstall >/dev/null 2>&1
+rc=$?
+if [[ "$rc" -eq 0 && ! -e "$U_XDG/systemd/user/ai-sandbox-playwright.service" ]]; then
+  ok "install: --uninstall is idempotent and removes the systemd unit"
+else
+  bad "install: --uninstall systemd/idempotence (rc=$rc)"
 fi
 
 # Bad arguments fail before installing anything.

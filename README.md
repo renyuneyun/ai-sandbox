@@ -48,6 +48,15 @@ PREFIX=~/.local ./install.sh     # equivalent env-var form
 
 Any standard `<prefix>/bin` + `<prefix>/share` layout works (Homebrew `/opt/homebrew`, `/usr/local`, `~/.local`, etc.).
 
+To uninstall the files installed under the same prefix (user configuration and state are kept):
+
+```sh
+sudo ./install.sh --uninstall
+./install.sh --prefix ~/.local --uninstall
+```
+
+Package installs should be removed with the package manager instead (for example `pacman -R ai-sandbox`).
+
 On macOS this installs the launcher, data, and completions but skips the systemd browser-service unit (starting a Playwright MCP service on a Mac is manual; see below). Stock `/bin/bash` 3.2 is supported; no Homebrew bash is required. The same install works under WSL and on Linux, where the systemd unit is installed.
 
 ## Usage
