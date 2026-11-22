@@ -310,6 +310,21 @@ else
 fi
 unset TEST_SERVER_PASSWORD TEST_OPENCODE_PASSWORD
 
+# --- the UI password follows the server's precedence when both are set ---
+# The server exports OPENCODE_SERVER_PASSWORD when it is set, so a differing
+# OPENCODE_PASSWORD must not be what the UI is given.
+if TEST_SERVER_PASSWORD='server-secret' TEST_OPENCODE_PASSWORD='other-secret' \
+   run_launcher openchamber start --tool opencode@2.0.0 "$TMP/project"; then
+  if [[ "$(oenv OPENCODE_PASSWORD)" == 'server-secret' ]]; then
+    echo 'PASS: the UI password follows the server precedence when both vars are set'
+  else
+    echo "FAIL: password precedence: docker=$(dcalls) env=$(oenv OPENCODE_PASSWORD)"; fail=1
+  fi
+else
+  echo "FAIL: both-passwords start rejected: $(cat "$TMP/err")"; fail=1
+fi
+unset TEST_SERVER_PASSWORD TEST_OPENCODE_PASSWORD
+
 # --- a missing openchamber binary is refused before Docker (explicit cli) ---
 if SANDBOX_OPENCHAMBER_BIN="$TMP/no-such-openchamber" run_launcher openchamber start --openchamber-mode cli --tool opencode@2.0.0 "$TMP/project"; then
   echo 'FAIL: start accepted without openchamber installed'; fail=1

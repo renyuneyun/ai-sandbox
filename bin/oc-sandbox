@@ -351,10 +351,13 @@ openchamber_load_config() {
   OC_APP_BIN="$(resolve SANDBOX_OPENCHAMBER_APP .openchamber.app "")"
 
   # Passwords: use the user's, or the insecure default we print and warn about.
-  if [[ -n "${OPENCODE_PASSWORD:-}" ]]; then
-    OC_SERVER_PASSWORD="$OPENCODE_PASSWORD"; OC_SERVER_PASSWORD_DEFAULT=false
-  elif [[ -n "${OPENCODE_SERVER_PASSWORD:-}" ]]; then
+  # Order mirrors what the server actually runs with: v2 exports
+  # OPENCODE_SERVER_PASSWORD when it is set and only falls back to
+  # OPENCODE_PASSWORD, so the UI must prefer the same one.
+  if [[ -n "${OPENCODE_SERVER_PASSWORD:-}" ]]; then
     OC_SERVER_PASSWORD="$OPENCODE_SERVER_PASSWORD"; OC_SERVER_PASSWORD_DEFAULT=false
+  elif [[ -n "${OPENCODE_PASSWORD:-}" ]]; then
+    OC_SERVER_PASSWORD="$OPENCODE_PASSWORD"; OC_SERVER_PASSWORD_DEFAULT=false
   else
     OC_SERVER_PASSWORD="$OPENCHAMBER_DEFAULT_SERVER_PASSWORD"; OC_SERVER_PASSWORD_DEFAULT=true
   fi
