@@ -46,6 +46,7 @@ if [[ "$1" == inspect ]]; then
   fi
   [[ "${DOCKER_EXISTS:-0}" == 1 ]] || exit 1
   case " $* " in
+    *'.Config.Env'*) printf 'OPENCODE_PASSWORD=%s\nPATH=/usr/bin\n' "${DOCKER_STUB_PASSWORD:-opencode}" ;;
     *ai-sandbox.serve.port*) echo "${DOCKER_STUB_PORT:-4096}" ;;
     *ai-sandbox.serve.hostname*) echo "${DOCKER_STUB_HOSTNAME:-0.0.0.0}" ;;
     *ai-sandbox.serve.package*) echo "${DOCKER_STUB_PACKAGE:-@opencode/cli@2.0.0}" ;;
@@ -105,6 +106,7 @@ run_launcher() {
     DOCKER_RUNNING="${TEST_DOCKER_RUNNING:-true}" \
     DOCKER_STUB_PORT="${TEST_DOCKER_STUB_PORT:-4096}" \
     DOCKER_STUB_PACKAGE="${TEST_DOCKER_STUB_PACKAGE-}" \
+    DOCKER_STUB_PASSWORD="${TEST_DOCKER_STUB_PASSWORD:-opencode}" \
     DOCKER_STUB_HOSTNAME="${TEST_DOCKER_STUB_HOSTNAME:-0.0.0.0}" \
     AI_SANDBOX_DIR="$ROOT/share/ai-sandbox" \
     bash "$LAUNCHER" "$@" >"$TMP/out" 2>"$TMP/err"
@@ -365,6 +367,7 @@ TEST_DOCKER_EXISTS=1
 TEST_DOCKER_RUNNING=true
 TEST_DOCKER_STUB_PORT=5090
 TEST_DOCKER_STUB_PACKAGE='@opencode/cli@2.0.0'
+TEST_DOCKER_STUB_PASSWORD='reuse-secret'
 if run_launcher openchamber start --tool opencode@2.0.0 "$TMP/project"; then
   if ! dcalls | grep -q 'run --remove-orphans -d'; then
     echo 'PASS: an already-running server is reused, not restarted'
@@ -376,10 +379,15 @@ if run_launcher openchamber start --tool opencode@2.0.0 "$TMP/project"; then
   else
     echo "FAIL: reuse port: $(oenv OPENCODE_HOST)"; fail=1
   fi
+  if [[ "$(oenv OPENCODE_PASSWORD)" == 'reuse-secret' ]]; then
+    echo "PASS: reuse hands the UI the running server's password, not the caller's"
+  else
+    echo "FAIL: reuse password: got '$(oenv OPENCODE_PASSWORD)'"; fail=1
+  fi
 else
   echo "FAIL: reuse start rejected: $(cat "$TMP/err")"; fail=1
 fi
-unset TEST_DOCKER_EXISTS TEST_DOCKER_RUNNING TEST_DOCKER_STUB_PORT TEST_DOCKER_STUB_PACKAGE
+unset TEST_DOCKER_EXISTS TEST_DOCKER_RUNNING TEST_DOCKER_STUB_PORT TEST_DOCKER_STUB_PACKAGE TEST_DOCKER_STUB_PASSWORD
 
 # --- stop: stops the UI instance and the sandboxed server ---
 # (state from the explicit --ui-port 3001 run above is still on disk)

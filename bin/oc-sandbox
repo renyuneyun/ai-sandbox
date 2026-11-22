@@ -401,6 +401,30 @@ openchamber_prepare_start() {
   fi
 }
 
+# A reused server was started by an earlier invocation, so its password comes
+# from that server rather than this shell: host backends keep it in the state
+# dir, Docker passes it through the container environment. Handing the UI a
+# different value would leave it unable to authenticate.
+openchamber_sync_reused_password() {
+  local pw="" env_dump
+  [[ "${SERVE_REUSE:-false}" == true ]] || return 0
+
+  if [[ -n "${SERVE_STATE_DIR:-}" && -f "$SERVE_STATE_DIR/server-password" ]]; then
+    pw="$(cat "$SERVE_STATE_DIR/server-password" 2>/dev/null || true)"
+  elif command -v docker >/dev/null 2>&1; then
+    # The starting invocation exported exactly one of these (v2 prefers
+    # OPENCODE_SERVER_PASSWORD when the user set it).
+    env_dump="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$SERVE_NAME" 2>/dev/null || true)"
+    pw="$(printf '%s\n' "$env_dump" | sed -n 's/^OPENCODE_SERVER_PASSWORD=//p' | head -1)"
+    [[ -n "$pw" ]] || pw="$(printf '%s\n' "$env_dump" | sed -n 's/^OPENCODE_PASSWORD=//p' | head -1)"
+  fi
+
+  [[ -n "$pw" ]] || return 0
+  OC_SERVER_PASSWORD="$pw"
+  OC_SERVER_PASSWORD_DEFAULT=false
+  return 0
+}
+
 # Launch the macOS desktop app attached to the sandboxed server. The app picks
 # its own UI port, so the URL is read back from its log file; the detached
 # process group is recorded so 'stop' can target exactly this instance.
@@ -1325,6 +1349,11 @@ if [[ "$SERVE_ACTION" == start ]]; then
       launcher_error "server already exists for $WORKSPACE_DIR; use 'oc-sandbox serve stop' first"
       exit 2
     fi
+  fi
+  if [[ -n "$OPENCHAMBER_ACTION" ]]; then
+    # Only relevant when the server was reused; a fresh server is started below
+    # with this invocation's password.
+    openchamber_sync_reused_password
   fi
   mkdir -p -m 700 "$SERVE_STATE_DIR"
 fi
