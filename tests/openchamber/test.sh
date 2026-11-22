@@ -10,8 +10,25 @@ set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 LAUNCHER="$ROOT/bin/oc-sandbox"
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+trap 'pkill -f "$TMP/fake-openchamber-app" 2>/dev/null || true; rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/dockerbin" "$TMP/ocbin" "$TMP/home" "$TMP/project"
+
+# --- stub OpenChamber.app executable (the macOS desktop fallback) ---
+cat > "$TMP/fake-openchamber-app" <<'EOF'
+#!/usr/bin/env bash
+{
+  printf 'OPENCODE_HOST=%s\n' "${OPENCODE_HOST-}"
+  printf 'OPENCODE_SKIP_START=%s\n' "${OPENCODE_SKIP_START-}"
+  printf 'OPENCODE_PASSWORD=%s\n' "${OPENCODE_PASSWORD-}"
+  printf 'OPENCHAMBER_UI_PASSWORD=%s\n' "${OPENCHAMBER_UI_PASSWORD-}"
+  printf 'OPENCHAMBER_DATA_DIR=%s\n' "${OPENCHAMBER_DATA_DIR-}"
+} >> "$OPENCHAMBER_APP_ENV"
+mkdir -p "$HOME/Library/Logs/OpenChamber"
+printf '[info]  Web interface: http://127.0.0.1:%s\n' "${OPENCHAMBER_APP_PORT:-7123}" \
+  >> "$HOME/Library/Logs/OpenChamber/main.log"
+exec sleep 120
+EOF
+chmod +x "$TMP/fake-openchamber-app"
 
 # --- stub docker (mirrors tests/serve/test.sh) ---
 cat > "$TMP/dockerbin/docker" <<'EOF'
@@ -78,6 +95,7 @@ run_launcher() {
     SANDBOX_RUNTIME=${TEST_SANDBOX_RUNTIME:-docker} \
     SANDBOX_UID=1234 SANDBOX_GID=1234 SANDBOX_USERNAME=tester SANDBOX_HOME=/home/tester \
     OPENCODE_VERSION=1.18.31 \
+    OPENCHAMBER_APP_ENV="$TMP/aenv" OPENCHAMBER_APP_PORT="${TEST_APP_PORT:-7123}" \
     OPENCODE_SERVER_PASSWORD="${TEST_SERVER_PASSWORD-test password}" \
     OPENCODE_PASSWORD="${TEST_OPENCODE_PASSWORD-}" \
     OPENCHAMBER_UI_PASSWORD="${TEST_UI_PASSWORD-ui pass}" \
@@ -96,6 +114,11 @@ dcalls() { tr '\0' ' ' < "$TMP/dcalls"; }
 oargv()  { tr '\0' ' ' < "$TMP/oargv"; }
 oenv()   { grep "^$1=" "$TMP/oenv" 2>/dev/null | head -1 | cut -d= -f2-; }
 state_port() { cat "$(find "$TMP/home/.local/state/ai-sandbox/serve" -name openchamber.port 2>/dev/null | head -1)" 2>/dev/null; }
+state_field() {  # KEY
+  local f
+  f="$(find "$TMP/home/.local/state/ai-sandbox/serve" -name openchamber.state 2>/dev/null | head -1)"
+  [[ -n "$f" ]] && sed -n "s/^$1=//p" "$f" | head -1
+}
 
 # --- bwrap harness (for --runtime bwrap) ---
 mkdir -p "$TMP/bwrapbin"
@@ -285,8 +308,8 @@ else
 fi
 unset TEST_SERVER_PASSWORD TEST_OPENCODE_PASSWORD
 
-# --- a missing openchamber binary is refused before Docker ---
-if SANDBOX_OPENCHAMBER_BIN="$TMP/no-such-openchamber" run_launcher openchamber start --tool opencode@2.0.0 "$TMP/project"; then
+# --- a missing openchamber binary is refused before Docker (explicit cli) ---
+if SANDBOX_OPENCHAMBER_BIN="$TMP/no-such-openchamber" run_launcher openchamber start --openchamber-mode cli --tool opencode@2.0.0 "$TMP/project"; then
   echo 'FAIL: start accepted without openchamber installed'; fail=1
 else
   if grep -q 'no-such-openchamber' "$TMP/err" && [[ ! -s "$TMP/dcalls" ]]; then
@@ -445,5 +468,81 @@ else
 fi
 kill -KILL -- "-$(cat "$TMP/oc.pgid")" 2>/dev/null || true
 rm -rf "$TMP/home/.local/state"
+
+# --- auto mode falls back to the macOS desktop app, announcing it ---
+rm -rf "$TMP/home/.local/state"; : > "$TMP/aenv"
+if TEST_APP_PORT=7124 \
+   SANDBOX_OPENCHAMBER_BIN="$TMP/no-such-openchamber" \
+   SANDBOX_OPENCHAMBER_APP="$TMP/fake-openchamber-app" \
+   AI_SANDBOX_PLATFORM=macos \
+   run_launcher openchamber start --tool opencode@2.0.0 "$TMP/project"; then
+  if grep -q 'using the OpenChamber.app desktop UI' "$TMP/err" \
+     && grep -q 'OpenChamber app ready' "$TMP/out" \
+     && [[ "$(grep '^OPENCODE_HOST=' "$TMP/aenv" | cut -d= -f2-)" == "http://127.0.0.1:4096" ]] \
+     && [[ "$(grep '^OPENCODE_SKIP_START=' "$TMP/aenv" | cut -d= -f2-)" == "true" ]] \
+     && [[ "$(state_field mode)" == "app" ]] \
+     && [[ "$(state_port)" == "7124" ]]; then
+    echo 'PASS: auto falls back to the desktop app with a warning and records it'
+  else
+    echo "FAIL: app fallback: out=$(cat "$TMP/out") err=$(cat "$TMP/err") env=$(cat "$TMP/aenv")"; fail=1
+  fi
+else
+  echo "FAIL: app fallback start failed: $(cat "$TMP/err")"; fail=1
+fi
+
+# --- stopping an app-mode instance kills the recorded process group ---
+app_pid="$(state_field pid)"
+if run_launcher openchamber stop --tool opencode@2.0.0 "$TMP/project"; then
+  if [[ -n "$app_pid" ]] && ! kill -0 -- "-$app_pid" 2>/dev/null \
+     && grep -qE 'UI: +stopped' "$TMP/out"; then
+    echo 'PASS: app mode records a pid and stop terminates it'
+  else
+    echo "FAIL: app stop: out=$(cat "$TMP/out") err=$(cat "$TMP/err") pid=$app_pid"; fail=1
+  fi
+else
+  echo "FAIL: app stop failed: $(cat "$TMP/err")"; fail=1
+fi
+
+# --- explicit cli keeps using the CLI even when the app is installed ---
+: > "$TMP/aenv"
+if TEST_APP_PORT=7125 \
+   SANDBOX_OPENCHAMBER_APP="$TMP/fake-openchamber-app" \
+   AI_SANDBOX_PLATFORM=macos \
+   run_launcher openchamber start --openchamber-mode cli --tool opencode@2.0.0 "$TMP/project"; then
+  if oargv | grep -q 'serve' && [[ ! -s "$TMP/aenv" ]] && [[ "$(state_field mode)" == "cli" ]]; then
+    echo 'PASS: --openchamber-mode cli never launches the desktop app'
+  else
+    echo "FAIL: cli mode: argv=$(oargv) appenv=$(cat "$TMP/aenv")"; fail=1
+  fi
+else
+  echo "FAIL: cli mode start failed: $(cat "$TMP/err")"; fail=1
+fi
+run_launcher openchamber stop --tool opencode@2.0.0 "$TMP/project" >/dev/null 2>&1
+rm -rf "$TMP/home/.local/state"
+
+# --- explicit app mode without the app is refused before Docker ---
+: > "$TMP/aenv"
+if SANDBOX_OPENCHAMBER_APP="$TMP/no-such-app" AI_SANDBOX_PLATFORM=macos \
+   run_launcher openchamber start --openchamber-mode app --tool opencode@2.0.0 "$TMP/project"; then
+  echo 'FAIL: app mode accepted without OpenChamber.app installed'; fail=1
+else
+  if grep -q 'brew install --cask openchamber' "$TMP/err" && [[ ! -s "$TMP/dcalls" ]]; then
+    echo 'PASS: --openchamber-mode app without the app is refused before Docker'
+  else
+    echo "FAIL: app-mode prerequisite: $(cat "$TMP/err")"; fail=1
+  fi
+fi
+
+# --- app mode is macOS-only ---
+if SANDBOX_OPENCHAMBER_APP="$TMP/fake-openchamber-app" AI_SANDBOX_PLATFORM=linux \
+   run_launcher openchamber start --openchamber-mode app --tool opencode@2.0.0 "$TMP/project"; then
+  echo 'FAIL: app mode accepted on a non-macOS host'; fail=1
+else
+  if grep -q 'requires the macOS desktop app' "$TMP/err"; then
+    echo 'PASS: --openchamber-mode app is refused on non-macOS hosts'
+  else
+    echo "FAIL: app-mode platform guard: $(cat "$TMP/err")"; fail=1
+  fi
+fi
 
 exit "$fail"

@@ -66,6 +66,8 @@ opencode:
 
 openchamber:
   bin: openchamber              # string,  default: openchamber (resolved on PATH)
+  mode: auto                    # auto|cli|app, default: auto - auto prefers the CLI and falls back to the macOS desktop app
+  app: /Applications/OpenChamber.app/Contents/MacOS/OpenChamber  # string, default: the installed app's executable
   ui_port: 3000                 # integer, default: unset - 3000 or a free port; an explicit occupied value is an error
   ui_host: all                  # all|lo|ADDRESS, default: all (0.0.0.0)
   data_dir: ~/.config/openchamber  # string, default: OpenChamber's own default (~/.config/openchamber)
@@ -316,6 +318,8 @@ oc-sandbox openchamber stop --tool opencode@2.0.18 ~/project
 ```
 
 - `openchamber.bin` / `SANDBOX_OPENCHAMBER_BIN` (default: `openchamber`) - the UI binary, resolved on `PATH` (an absolute path is accepted).
+- `openchamber.mode` / `SANDBOX_OPENCHAMBER_MODE` (default: `auto`; also `--openchamber-mode <auto|cli|app>`) - which UI to run. `cli` uses the `openchamber` binary. `app` uses the macOS desktop app (`/Applications/OpenChamber.app/Contents/MacOS/OpenChamber`, overridable with `openchamber.app` / `SANDBOX_OPENCHAMBER_APP`). `auto` uses the CLI when it is installed and falls back to the app on macOS, printing a warning that names the switch. `app` is refused on other platforms, and `cli` fails if the binary is missing.
+- In app mode the desktop app picks the UI port and bind itself, so `--ui-port` / `--ui-host` and `openchamber.ui_port` / `openchamber.ui_host` do not apply there; the launcher reports the URL it reads back from `~/Library/Logs/OpenChamber/main.log`. Both modes launch the UI attached to the sandboxed server (`OPENCODE_HOST` + `OPENCODE_SKIP_START`), so the agent stays sandboxed either way.
 - `openchamber.ui_port` / `SANDBOX_OPENCHAMBER_UI_PORT` (default: unset) - the UI port; also `--ui-port`. Unset, OpenChamber uses 3000 or the next free port and the launcher reports the actual port. Set explicitly, an occupied port is an error.
 - `openchamber.ui_host` / `SANDBOX_OPENCHAMBER_UI_HOST` (default: `all`, i.e. `0.0.0.0`) - the UI bind address; also `--ui-host <all|lo|ADDRESS>`. The UI uses the password below; `--ui-host lo` keeps it loopback-only.
 - `openchamber.data_dir` / `SANDBOX_OPENCHAMBER_DATA_DIR` (default: OpenChamber's own default, `~/.config/openchamber`) - the UI's data directory. Sharing the default means the sandboxed UI shares projects, model settings (including TypeSafe/classification and protection settings), and the session list with any other OpenChamber instance on the host; a separate directory gives per-instance isolation at the cost of re-configuring each.
@@ -323,7 +327,7 @@ oc-sandbox openchamber stop --tool opencode@2.0.18 ~/project
 - The sandboxed server's bind uses `--port` / `--hostname` (and `serve`'s config), not the openchamber knobs.
 - `--keep-server` (openchamber stop only) stops the UI but leaves the sandboxed server running.
 
-OpenChamber requires OpenCode 2.0.20+, so use a v2 tool (`--tool opencode@2.x`). `stop` records and targets only the instance the launcher started (by port), so it never touches another OpenChamber sharing the data directory.
+OpenChamber requires OpenCode 2.0.20+, so use a v2 tool (`--tool opencode@2.x`). `stop` records and targets only the instance the launcher started - by port in CLI mode, by process group in app mode - so it never touches another OpenChamber sharing the data directory.
 
 ## Proxy environment passthrough
 

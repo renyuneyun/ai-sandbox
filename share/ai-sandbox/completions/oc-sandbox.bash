@@ -22,6 +22,10 @@ _oc_sandbox() {
             COMPREPLY=($(compgen -W "all lo" -- "$cur"))
             return 0
             ;;
+        --openchamber-mode)
+            COMPREPLY=($(compgen -W "auto cli app" -- "$cur"))
+            return 0
+            ;;
         --mount)
             COMPREPLY=($(compgen -d -- "$cur"))
             return 0
@@ -50,7 +54,7 @@ _oc_sandbox() {
 
     if [[ "${COMP_WORDS[1]:-}" == openchamber ]]; then
         if [[ "$cur" == -* ]]; then
-            COMPREPLY=($(compgen -W "-h --help --tool --git-preset --hostname --port --ui-port --ui-host --keep-server --allow-local-git --runtime --read-home --mount" -- "$cur"))
+            COMPREPLY=($(compgen -W "-h --help --tool --git-preset --hostname --port --ui-port --ui-host --openchamber-mode --keep-server --allow-local-git --runtime --read-home --mount" -- "$cur"))
         else
             COMPREPLY=($(compgen -d -- "$cur"))
         fi

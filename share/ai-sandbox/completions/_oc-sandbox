@@ -33,6 +33,7 @@ _oc-sandbox() {
             '--port=[Server port]:port:' \
             '--ui-port=[OpenChamber UI port]:port:' \
             '--ui-host=[OpenChamber UI listen address]:address:(all lo)' \
+            '--openchamber-mode=[OpenChamber UI backend]:mode:(auto cli app)' \
             '--keep-server[Stop the UI but leave the server running (openchamber stop)]' \
             '--mount=[Extra host path mount (HOST, optional container path and flags)]:spec:' \
             '--allow-local-git[Block only git push]' \

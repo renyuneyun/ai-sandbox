@@ -126,6 +126,18 @@ openchamber:
   # Default: openchamber. Env: SANDBOX_OPENCHAMBER_BIN.
   # bin: openchamber
 
+  # Which UI to run: auto | cli | app. auto (default) uses the CLI when it is
+  # installed and otherwise falls back to the macOS desktop app
+  # (/Applications/OpenChamber.app), printing a warning. cli and app force one
+  # backend; app is macOS-only and is refused elsewhere. CLI: --openchamber-mode.
+  # Env: SANDBOX_OPENCHAMBER_MODE.
+  # mode: auto
+
+  # The desktop app's executable, used in app mode. Default: the first of
+  # /Applications/OpenChamber.app and ~/Applications/OpenChamber.app.
+  # Env: SANDBOX_OPENCHAMBER_APP.
+  # app: /Applications/OpenChamber.app/Contents/MacOS/OpenChamber
+
   # UI port. Unset, OpenChamber uses 3000 or the next free port and the
   # launcher reports the actual port. When set (or via --ui-port), an
   # occupied port is an error. Default: unset. Env: SANDBOX_OPENCHAMBER_UI_PORT.

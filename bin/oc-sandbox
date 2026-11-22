@@ -44,6 +44,11 @@ OPTIONS:
   --headless                       API-only server (OpenCode v1 only; no-op v2).
   --ui-port <PORT>                 openchamber only: UI port (default 3000/free).
   --ui-host <ADDRESS|all|lo>       openchamber only: UI bind (default all).
+  --openchamber-mode <auto|cli|app>
+                                   openchamber only: which UI to run. auto
+                                   (default) prefers the openchamber CLI and
+                                   falls back to the macOS OpenChamber.app
+                                   desktop app, with a warning.
   --keep-server                    openchamber stop only: stop the UI, keep the
                                    server running.
   -h, --help                       Show this help and exit.
@@ -74,6 +79,7 @@ parse_oc_args() {
   OPENCHAMBER_ACTION=""
   OPENCHAMBER_UI_PORT=""
   OPENCHAMBER_UI_HOST=""
+  OPENCHAMBER_MODE=""
   OPENCHAMBER_KEEP_SERVER=false
   LIST_ACTION=false
   WORKSPACE_ARG=""
@@ -82,7 +88,7 @@ parse_oc_args() {
   local _asb_args=()
   while (($#)); do
     case "$1" in
-      --tool=*|--git-preset=*|--hostname=*|--port=*|--runtime=*|--ui-port=*|--ui-host=*|--mount=*)
+      --tool=*|--git-preset=*|--hostname=*|--port=*|--runtime=*|--ui-port=*|--ui-host=*|--openchamber-mode=*|--mount=*)
         _asb_args+=("${1%%=*}" "${1#*=}")
         ;;
       *)
@@ -202,6 +208,15 @@ parse_oc_args() {
         OPENCHAMBER_UI_HOST="$2"
         shift 2
         ;;
+      --openchamber-mode)
+        [[ -n "$OPENCHAMBER_ACTION" && $# -ge 2 ]] || { launcher_error "--openchamber-mode requires auto, cli or app for openchamber"; return; }
+        case "$2" in
+          auto|cli|app) ;;
+          *) launcher_error "invalid --openchamber-mode '$2'; use auto, cli or app"; return ;;
+        esac
+        OPENCHAMBER_MODE="$2"
+        shift 2
+        ;;
       --keep-server)
         [[ "$OPENCHAMBER_ACTION" == stop ]] || { launcher_error "--keep-server is valid only for openchamber stop"; return; }
         OPENCHAMBER_KEEP_SERVER=true
@@ -242,6 +257,64 @@ openchamber_ui_host() {  # VALUE
 OPENCHAMBER_DEFAULT_SERVER_PASSWORD="opencode"
 OPENCHAMBER_DEFAULT_UI_PASSWORD="openchamber"
 
+# The macOS desktop app's executable, or failure when it is not installed. The
+# app's own binary is used rather than `open -a`: only a direct launch passes
+# OPENCODE_HOST / OPENCODE_SKIP_START, which is what attaches the UI to the
+# sandboxed server instead of the app's own (unsandboxed) one.
+openchamber_app_bin() {
+  local candidate
+  if [[ -n "$OC_APP_BIN" ]]; then
+    [[ -x "$OC_APP_BIN" ]] && { printf '%s' "$OC_APP_BIN"; return 0; }
+    return 1
+  fi
+  for candidate in "/Applications/OpenChamber.app/Contents/MacOS/OpenChamber" \
+                   "$HOME/Applications/OpenChamber.app/Contents/MacOS/OpenChamber"; do
+    [[ -x "$candidate" ]] && { printf '%s' "$candidate"; return 0; }
+  done
+  return 1
+}
+
+# Pick the UI backend for this run and set OC_BACKEND (cli|app). auto prefers
+# the CLI and falls back to the desktop app on macOS, always announcing it.
+openchamber_select_backend() {
+  local cli_ok=false app_ok=false
+  command -v "$OC_BIN" >/dev/null 2>&1 && cli_ok=true
+  openchamber_app_bin >/dev/null 2>&1 && app_ok=true
+
+  case "$OC_MODE" in
+    cli)
+      $cli_ok || {
+        launcher_error "openchamber CLI '$OC_BIN' not found; install it with 'npm install -g @openchamber/web', put it on PATH, set openchamber.bin, or use --openchamber-mode app"
+        return 1
+      }
+      OC_BACKEND=cli
+      ;;
+    app)
+      [[ "$(host_platform)" == macos ]] || {
+        launcher_error "--openchamber-mode app requires the macOS desktop app; use --openchamber-mode cli here"
+        return 1
+      }
+      $app_ok || {
+        launcher_error "OpenChamber.app not found; install it with 'brew install --cask openchamber', set openchamber.app to its executable, or use --openchamber-mode cli"
+        return 1
+      }
+      OC_BACKEND=app
+      ;;
+    *)
+      if $cli_ok; then
+        OC_BACKEND=cli
+      elif $app_ok; then
+        OC_BACKEND=app
+        warn_msg "openchamber CLI not found; using the OpenChamber.app desktop UI instead (set openchamber.mode or --openchamber-mode to choose cli or app)"
+      else
+        launcher_error "neither the openchamber CLI nor OpenChamber.app was found; install one with 'npm install -g @openchamber/web' or 'brew install --cask openchamber'"
+        return 1
+      fi
+      ;;
+  esac
+  return 0
+}
+
 # Load the OpenChamber-specific configuration into OC_* globals. Precedence:
 # CLI flag > env var > workspace config > user config > default.
 openchamber_load_config() {
@@ -264,6 +337,19 @@ openchamber_load_config() {
   OC_DATA_DIR="$(resolve SANDBOX_OPENCHAMBER_DATA_DIR .openchamber.data_dir "")"
   OC_BIN="$(resolve SANDBOX_OPENCHAMBER_BIN .openchamber.bin openchamber)"
 
+  # Which UI to run: auto (CLI if installed, else the macOS desktop app), cli,
+  # or app. The CLI flag wins over the env var and config.
+  if [[ -n "$OPENCHAMBER_MODE" ]]; then
+    OC_MODE="$OPENCHAMBER_MODE"
+  else
+    OC_MODE="$(resolve SANDBOX_OPENCHAMBER_MODE .openchamber.mode auto)"
+    case "$OC_MODE" in
+      auto|cli|app) ;;
+      *) warn_msg "invalid openchamber.mode '$OC_MODE'; using auto"; OC_MODE=auto ;;
+    esac
+  fi
+  OC_APP_BIN="$(resolve SANDBOX_OPENCHAMBER_APP .openchamber.app "")"
+
   # Passwords: use the user's, or the insecure default we print and warn about.
   if [[ -n "${OPENCODE_PASSWORD:-}" ]]; then
     OC_SERVER_PASSWORD="$OPENCODE_PASSWORD"; OC_SERVER_PASSWORD_DEFAULT=false
@@ -281,12 +367,11 @@ openchamber_load_config() {
 }
 
 # Prerequisites that must fail before any container is touched, plus the
-# default-password hints. The binary must exist and the tool must be OpenCode v2
-# (OpenChamber requires 2.0.20+). A missing password is not fatal: it falls back
-# to a weak, printed default with a warning.
+# default-password hints. The chosen UI backend must exist and the tool must be
+# OpenCode v2 (OpenChamber requires 2.0.20+). A missing password is not fatal:
+# it falls back to a weak, printed default with a warning.
 openchamber_prepare_start() {
-  command -v "$OC_BIN" >/dev/null 2>&1 ||
-    { launcher_error "openchamber binary '$OC_BIN' not found; install it with 'npm install -g @openchamber/web', put it on PATH, or set openchamber.bin"; return 1; }
+  openchamber_select_backend || return 1
   local effective="${TOOL_PACKAGE}"
   if runtime_is_host "$RUNTIME"; then
     local hv; hv="$(detect_host_version opencode)"
@@ -316,9 +401,98 @@ openchamber_prepare_start() {
   fi
 }
 
+# Launch the macOS desktop app attached to the sandboxed server. The app picks
+# its own UI port, so the URL is read back from its log file; the detached
+# process group is recorded so 'stop' can target exactly this instance.
+openchamber_start_app() {
+  local app_bin log="$HOME/Library/Logs/OpenChamber/main.log" before=0 pgid i
+  local pgid_file="$SERVE_STATE_DIR/openchamber.pgid" out="$SERVE_STATE_DIR/openchamber.log"
+  local raw="" url="" host="" port=""
+
+  app_bin="$(openchamber_app_bin)" || {
+    launcher_error "OpenChamber.app executable not found; install it with 'brew install --cask openchamber' or set openchamber.app"
+    return 1
+  }
+  [[ -n "$OC_UI_PORT" ]] &&
+    warn_msg "openchamber.ui_port / --ui-port is ignored in app mode; OpenChamber.app chooses its own UI port"
+  [[ "$OC_UI_HOST" != "0.0.0.0" ]] &&
+    warn_msg "openchamber.ui_host / --ui-host is ignored in app mode; the desktop app manages its own bind address"
+
+  [[ -f "$log" ]] && before="$(wc -c < "$log" 2>/dev/null | tr -d ' ')"
+  [[ "$before" =~ ^[0-9]+$ ]] || before=0
+
+  rm -f -- "$pgid_file"
+  (
+    export OPENCODE_HOST="http://127.0.0.1:${SERVE_PORT}"
+    export OPENCODE_SKIP_START=true
+    export OPENCODE_PASSWORD="$OC_SERVER_PASSWORD"
+    export OPENCHAMBER_UI_PASSWORD="$OC_UI_PASSWORD"
+    [[ -n "$OC_DATA_DIR" ]] && export OPENCHAMBER_DATA_DIR="$OC_DATA_DIR"
+    host_detach "$pgid_file" "$out" "$app_bin"
+  )
+  for ((i = 0; i < 100; i++)); do [[ -s "$pgid_file" ]] && break; sleep 0.02; done
+  pgid="$(cat "$pgid_file" 2>/dev/null || true)"
+  if [[ -z "$pgid" ]]; then
+    launcher_error "failed to launch OpenChamber.app; see $out"
+    return 1
+  fi
+
+  # The app logs "Web interface: http://host:port" once its server is up. Only
+  # bytes appended since this launch are read, so a previous run's line is
+  # never mistaken for the current port.
+  for ((i = 0; i < 60; i++)); do
+    if ! kill -0 -- "-$pgid" 2>/dev/null; then
+      launcher_error "OpenChamber.app exited immediately; if another instance was already running, quit it and retry. See $out"
+      return 1
+    fi
+    if [[ -f "$log" ]]; then
+      raw="$(tail -c "+$((before + 1))" "$log" 2>/dev/null |
+        grep -o 'Web interface: http://[^[:space:]]*' | tail -1)"
+      [[ -n "$raw" ]] && break
+    fi
+    sleep 0.5
+  done
+
+  if [[ -n "$raw" ]]; then
+    url="${raw#Web interface: }"
+    url="${url#http://}"
+    host="${url%%:*}"
+    port="${url##*:}"
+    case "$port" in ''|*[!0-9]*) port="" ;; esac
+  fi
+
+  if [[ -n "$SERVE_STATE_DIR" ]]; then
+    [[ -n "$port" ]] && printf '%s\n' "$port" > "$SERVE_STATE_DIR/openchamber.port"
+    {
+      printf 'mode=app\n'
+      printf 'pid=%s\n' "$pgid"
+      [[ -n "$port" ]] && printf 'port=%s\n' "$port"
+      [[ -n "$host" ]] && printf 'host=%s\n' "$host"
+      printf 'workspace=%s\n' "$WORKSPACE_DIR"
+      printf 'server=%s\n' "$SERVE_NAME"
+      [[ -n "$OC_DATA_DIR" ]] && printf 'data_dir=%s\n' "$OC_DATA_DIR"
+    } > "$SERVE_STATE_DIR/openchamber.state"
+  fi
+
+  local shown="OpenChamber.app window (desktop app)"
+  [[ -n "$port" ]] && shown="http://${host:-127.0.0.1}:$port (desktop app)"
+  local server_host="$SERVE_HOSTNAME"
+  [[ "$server_host" == "0.0.0.0" ]] && server_host="127.0.0.1"
+  local server_url="http://$server_host:$SERVE_PORT"
+  [[ "$SERVE_HOSTNAME" == "127.0.0.1" ]] && server_url+=" (loopback only)"
+  info_block "OpenChamber app ready" \
+    "UI:      $shown" \
+    "Server:  $server_url" \
+    "Stop:    oc-sandbox openchamber stop $WORKSPACE_DIR"
+}
+
 # Start the host-side OpenChamber UI attached to the sandboxed server, and record
 # its resolved port so 'openchamber stop' can target exactly this instance.
 openchamber_start_ui() {
+  if [[ "${OC_BACKEND:-cli}" == app ]]; then
+    openchamber_start_app
+    return $?
+  fi
   local ui_port out rc=0
   # 'serve' is the default command, but naming it is explicit and future-proof.
   # --quiet prints just the resolved port on stdout (the parseable contract).
@@ -348,6 +522,7 @@ openchamber_start_ui() {
   if [[ -n "$SERVE_STATE_DIR" ]]; then
     printf '%s\n' "$ui_port" > "$SERVE_STATE_DIR/openchamber.port"
     {
+      printf 'mode=cli\n'
       printf 'port=%s\n' "$ui_port"
       printf 'host=%s\n' "$OC_UI_HOST"
       printf 'workspace=%s\n' "$WORKSPACE_DIR"
@@ -376,12 +551,60 @@ openchamber_start_ui() {
     "Stop:    oc-sandbox openchamber stop $WORKSPACE_DIR"
 }
 
-# Stop the recorded OpenChamber UI instance. It targets one port, so a shared
-# data dir with another OpenChamber instance is left untouched.
+# Stop a recorded desktop-app instance: signal its process group, escalate to
+# SIGKILL if it lingers. Sets OC_APP_WAS_RUNNING so callers can tell "stopped"
+# from "was not running". Returns 0 when the group is gone.
+openchamber_stop_app() {  # PID
+  local pid="$1" i
+  OC_APP_WAS_RUNNING=false
+  if [[ -n "$pid" ]] && kill -0 -- "-$pid" 2>/dev/null; then
+    OC_APP_WAS_RUNNING=true
+    kill -TERM -- "-$pid" 2>/dev/null || true
+    for ((i = 0; i < 50; i++)); do
+      kill -0 -- "-$pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    if kill -0 -- "-$pid" 2>/dev/null; then
+      kill -KILL -- "-$pid" 2>/dev/null || true
+      for ((i = 0; i < 20; i++)); do
+        kill -0 -- "-$pid" 2>/dev/null || break
+        sleep 0.1
+      done
+    fi
+    kill -0 -- "-$pid" 2>/dev/null && return 1
+  fi
+  return 0
+}
+
+# Stop the recorded OpenChamber UI instance. CLI mode targets one port, so a
+# shared data dir with another OpenChamber instance is left untouched; app mode
+# targets the process group this launcher started.
 openchamber_stop_ui() {
   local ui_port="$OC_UI_PORT" stop_rc=0 stop_output=""
+  local rec_mode="" rec_pid="" rec_port=""
   OC_UI_STOPPED=false
   OC_UI_STOPPED_PORT=""
+
+  if [[ -n "$SERVE_STATE_DIR" && -f "$SERVE_STATE_DIR/openchamber.state" ]]; then
+    rec_mode="$(_state_get "$SERVE_STATE_DIR/openchamber.state" mode 2>/dev/null || true)"
+    rec_pid="$(_state_get "$SERVE_STATE_DIR/openchamber.state" pid 2>/dev/null || true)"
+    rec_port="$(_state_get "$SERVE_STATE_DIR/openchamber.state" port 2>/dev/null || true)"
+  fi
+
+  if [[ "$rec_mode" == app ]]; then
+    if ! openchamber_stop_app "$rec_pid"; then
+      warn_msg "OpenChamber.app did not stop; its record is kept in $SERVE_STATE_DIR"
+      return 1
+    fi
+    [[ -n "$SERVE_STATE_DIR" ]] && rm -f "$SERVE_STATE_DIR/openchamber.port" \
+      "$SERVE_STATE_DIR/openchamber.state" "$SERVE_STATE_DIR/openchamber.pgid"
+    if [[ "$OC_APP_WAS_RUNNING" == true ]]; then
+      OC_UI_STOPPED=true
+      OC_UI_STOPPED_PORT="$rec_port"
+    fi
+    return 0
+  fi
+
   if [[ -z "$ui_port" && -n "$SERVE_STATE_DIR" && -f "$SERVE_STATE_DIR/openchamber.port" ]]; then
     ui_port="$(cat "$SERVE_STATE_DIR/openchamber.port")"
   fi
@@ -733,7 +956,7 @@ oc_sandbox_list() {
   local name_prefix="ai-sandbox-serve-${SANDBOX_UID}-"
   local -a srv_rows=() ui_rows=() out_rows=()
   local -a server_names=() ui_names=()
-  local d st ust ws pkg bind port be st_status pgid n r name a b c e f g h
+  local d st ust ws pkg bind port be st_status pgid n r name a b c e f g h oc_mode oc_pid
 
   # Servers: bwrap records.
   if [[ -d "$state_root" ]]; then
@@ -785,9 +1008,25 @@ oc_sandbox_list() {
       [[ -n "$name" ]] || name="$(basename "$d")"
       port="$(_state_get "$ust" port 2>/dev/null || true)"
       bind="$(_state_get "$ust" host 2>/dev/null || true)"
-      if _port_reachable "$bind" "$port"; then st_status=running; else st_status=stale; fi
+      oc_mode="$(_state_get "$ust" mode 2>/dev/null || true)"
+      oc_pid="$(_state_get "$ust" pid 2>/dev/null || true)"
+      # A desktop-app UI has no port contract: its liveness is the recorded
+      # process group. CLI instances are probed on their recorded port.
+      if [[ "$oc_mode" == app ]]; then
+        if [[ -n "$oc_pid" ]] && kill -0 -- "-$oc_pid" 2>/dev/null; then
+          st_status=running
+        else
+          st_status=stale
+        fi
+      elif _port_reachable "$bind" "$port"; then
+        st_status=running
+      else
+        st_status=stale
+      fi
       [[ -n "$ws" ]] || ws="unknown"
-      ui_rows+=("${name}|openchamber|${ws}|host|-|${bind:--}|${port:--}|${st_status}")
+      be=host
+      [[ "$oc_mode" == app ]] && be=app
+      ui_rows+=("${name}|openchamber|${ws}|${be}|-|${bind:--}|${port:--}|${st_status}")
       _name_in "$name" "${ui_names[@]}" || ui_names+=("$name")
     done
   fi
@@ -911,7 +1150,11 @@ if [[ "$SERVE_ACTION" == stop ]]; then
     progress_stop
     if [[ "$OPENCHAMBER_KEEP_SERVER" == true ]]; then
       if [[ "$OC_UI_STOPPED" == true ]]; then
-        ui_status="stopped (port $OC_UI_STOPPED_PORT)"
+        if [[ -n "$OC_UI_STOPPED_PORT" ]]; then
+          ui_status="stopped (port $OC_UI_STOPPED_PORT)"
+        else
+          ui_status="stopped (OpenChamber.app)"
+        fi
       else
         ui_status="not running"
       fi
@@ -963,7 +1206,11 @@ if [[ "$SERVE_ACTION" == stop ]]; then
   progress_stop
   if [[ -n "$OPENCHAMBER_ACTION" ]]; then
     if [[ "$OC_UI_STOPPED" == true ]]; then
-      ui_status="stopped (port $OC_UI_STOPPED_PORT)"
+      if [[ -n "$OC_UI_STOPPED_PORT" ]]; then
+        ui_status="stopped (port $OC_UI_STOPPED_PORT)"
+      else
+        ui_status="stopped (OpenChamber.app)"
+      fi
     else
       ui_status="not running"
     fi
