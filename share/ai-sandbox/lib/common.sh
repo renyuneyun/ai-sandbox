@@ -10,6 +10,12 @@ PROG="${PROG:-ai-sandbox}"
 # Package version. Single source in code; packaging/PKGBUILD holds pkgver.
 VERSION="0.10.0"
 
+# Field separator for the records yq emits when a list-shaped config value is
+# resolved (mounts.extra). It must be a real byte: yq supports \n, \t and \\
+# in expression strings but not \uXXXX/\xXX, so writing the escape in the
+# filter yields literal text instead of a separator.
+EXTRA_MOUNT_FS=$'\x1f'
+
 
 # --- Config resolution helpers (defined outside main guard for testability) ---
 
@@ -69,7 +75,7 @@ resolve_list() {  # ENV_NAME YQ_PATH
 # syntax.
 _serialize_extra_mounts() {  # FS_LINES
   local kind path sandbox_path mode symlinks spec
-  while IFS=$'\x1f' read -r kind path sandbox_path mode symlinks; do
+  while IFS=$EXTRA_MOUNT_FS read -r kind path sandbox_path mode symlinks; do
     case "$kind" in
       s) printf '%s\n' "$path" ;;
       m)
@@ -96,15 +102,19 @@ _serialize_extra_mounts() {  # FS_LINES
 resolve_extra_mounts() {
   if [[ -n "${SANDBOX_EXTRA_MOUNTS:-}" ]]; then printf '%s\n' "$SANDBOX_EXTRA_MOUNTS"; return; fi
   local raw filter
+  # Field separator for the records yq emits. It must be embedded as a real
+  # byte: yq supports \n, \t and \\ in expression strings but NOT \uXXXX or
+  # \xXX, so join("\u001f") yields the literal text `\u001f` and every entry
+  # would be dropped as a single unknown field.
   filter='
       .mounts.extra[] |
-      if type == "string" then ["s", .]
+      if (type == "string" or type == "!!str") then ["s", .]
       else ["m", (.path // ""), (.sandbox_path // ""), (.mode // ""),
             (if .symlinks == null then ""
              elif .symlinks == true then "true"
              elif .symlinks == false then "false"
              else (.symlinks | tostring) end)]
-      end | join("\u001f")'
+      end | join("'"$EXTRA_MOUNT_FS"'")'
   if [[ "$WORKSPACE_CONFIG_VALID" == "true" ]]; then
     raw=$(yq -r "$filter" "$WORKSPACE_CONFIG" 2>/dev/null) || raw=""
     [[ -n "$raw" ]] && { _serialize_extra_mounts "$raw"; return; }
