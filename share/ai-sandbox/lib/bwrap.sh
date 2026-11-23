@@ -35,7 +35,7 @@ bwrap_assemble() {  # TOOL_PATH ARGS...
   local tool_path="$1"; shift
   BWRAP_HOST_PATH="${PATH}"
   bwrap_prepare_base
-  bwrap_prepare_git
+  bwrap_prepare_git || return 1
   # GIT_POLICY_VOLUME_ARGS and BROWSER_VOLUME_ARGS target /etc/ai-sandbox, which
   # is inside the read-only /etc bind; translate everything else generically and
   # relocate those two under the writable /run/ai-sandbox.
@@ -86,7 +86,7 @@ run_bwrap_agent() {
     fi
   done
 
-  bwrap_assemble "$tool_path" "${tool_args[@]}" "${TOOL_USER_ARGS[@]}"
+  bwrap_assemble "$tool_path" "${tool_args[@]}" "${TOOL_USER_ARGS[@]}" || return 2
   bwrap "${BWRAP_ALL_ARGS[@]}"
 }
 
@@ -303,28 +303,28 @@ bwrap_prepare_base() {
   return 0
 }
 
-# Rebind the existing git wrapper over the host git inside the namespace and
-# generate a read-only system gitconfig that blocks SSH pushes and rewrites
-# GitHub URLs (the bwrap analogue of the Docker entrypoint's /usr/bin/git
-# config --system). Populates BWRAP_GIT_ARGS and BWRAP_GITCONFIG.
+# Rebind the existing git wrapper over the host git inside the namespace, plus the
+# ssh wrapper git calls for SSH remotes, and generate a read-only system
+# gitconfig that blocks pushes only (the bwrap analogue of the Docker
+# entrypoint's /usr/bin/git config --system). Populates BWRAP_GIT_ARGS and
+# BWRAP_GITCONFIG.
 bwrap_prepare_git() {
+  local git_wrapper="$SANDBOX_COMPOSE_DIR/git-wrapper"
+  local ssh_wrapper="$SANDBOX_COMPOSE_DIR/git-ssh-wrapper"
+  [[ -f "$git_wrapper" && -f "$ssh_wrapper" ]] ||
+    { launcher_error "git wrappers not found under $SANDBOX_COMPOSE_DIR"; return 1; }
   BWRAP_GIT_ARGS=(
     --dir /run/ai-sandbox/bin
-    --ro-bind "$SANDBOX_COMPOSE_DIR/git-wrapper" /run/ai-sandbox/bin/git
+    --ro-bind "$git_wrapper" /run/ai-sandbox/bin/git
+    --ro-bind "$ssh_wrapper" /run/ai-sandbox/bin/ai-sandbox-ssh
   )
   if [[ -n "${BWRAP_GENERATED_DIR:-}" ]]; then
     BWRAP_GITCONFIG="$(mktemp "$BWRAP_GENERATED_DIR/gitconfig.XXXXXX")"
   else
     BWRAP_GITCONFIG="$(mktemp "${TMPDIR:-/tmp}/ai-sandbox-gitconfig.XXXXXX")"
   fi
-  cat > "$BWRAP_GITCONFIG" <<'EOF'
-[core]
-	sshCommand = echo "[SECURITY] Remote push operations are prohibited inside this sandbox." && false
-[url "https://prohibited/"]
-	insteadOf = https://github.com/
-[url "https://prohibited/"]
-	insteadOf = git@github.com:
-EOF
+  git_push_block_gitconfig /run/ai-sandbox/bin/ai-sandbox-ssh > "$BWRAP_GITCONFIG" ||
+    { launcher_error "cannot write the generated gitconfig"; return 1; }
   BWRAP_GIT_ARGS+=(--ro-bind "$BWRAP_GITCONFIG" /run/ai-sandbox/gitconfig)
   return 0
 }

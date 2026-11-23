@@ -332,6 +332,26 @@ resolve_git_preset() {
   echo "$selected"
 }
 
+# Print the system-level gitconfig that blocks remote pushes: the config half of
+# the defense-in-depth pair (the git-wrapper is the primary layer). It must not
+# break reads, so it rewrites **push** URLs only (pushInsteadOf, not insteadOf)
+# and routes ssh through git-ssh-wrapper, which rejects git-receive-pack. Used
+# by the host backends; the Docker entrypoint sets the same keys with
+# `git config --system`. $1 is the sshCommand path (the ssh wrapper).
+git_push_block_gitconfig() {  # SSH_COMMAND
+  local ssh_command="$1"
+  cat <<EOF
+[core]
+	sshCommand = $ssh_command
+[url "https://prohibited.invalid/"]
+	pushInsteadOf = https://github.com/
+[url "https://prohibited.invalid/"]
+	pushInsteadOf = git@github.com:
+[url "https://prohibited.invalid/"]
+	pushInsteadOf = ssh://git@github.com/
+EOF
+}
+
 # Resolve the runtime backend setting. CLI --runtime wins, else env > workspace
 # > user > default (auto). Validation and availability probing happen in
 # select_runtime during launcher_init.

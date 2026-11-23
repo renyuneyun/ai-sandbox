@@ -151,6 +151,7 @@ ln -sf oc-sandbox "$BIN_DIR/ocs"
 mkdir -p "$DATA_DIR"
 install -m644 "$SCRIPT_DIR/share/ai-sandbox/docker-compose.yml" "$DATA_DIR/docker-compose.yml"
 install -m755 "$SCRIPT_DIR/share/ai-sandbox/git-wrapper" "$DATA_DIR/git-wrapper"
+install -m755 "$SCRIPT_DIR/share/ai-sandbox/git-ssh-wrapper" "$DATA_DIR/git-ssh-wrapper"
 install -m644 "$SCRIPT_DIR/share/ai-sandbox/config.example.yaml" "$DATA_DIR/config.example.yaml"
 # Launcher for the optional host-side Playwright MCP browser service. It is a
 # secondary helper invoked by the systemd user unit, so it lives in the package

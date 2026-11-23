@@ -1,0 +1,29 @@
+#!/bin/bash
+# SSH wrapper for ai-sandbox.
+# Git runs `ssh <host> "<remote command>"`. Reads use git-upload-pack (fetch,
+# clone, pull) or git-upload-archive; pushes use git-receive-pack. This wrapper
+# allows the read-only transports and refuses pushes, so SSH clones and fetches
+# keep working while the generated system gitconfig's push block stays in force
+# as defense in depth for a bypassed git wrapper.
+#
+# This is a fallback layer, not a strong boundary: the git wrapper blocks the
+# `push` subcommand itself. `git push --receive-pack=<program>` would slip past
+# this check, and is already blocked at the wrapper level.
+#
+# Set REAL_SSH to override the path to the real ssh binary (for testing).
+
+REAL_SSH="${REAL_SSH:-ssh}"
+
+for arg in "$@"; do
+    # Pad with spaces so the token must stand on its own: a host named
+    # git-receive-pack.example.com does not match.
+    case " $arg " in
+        *" git-receive-pack "*)
+            echo "[SECURITY] Remote push operations are prohibited inside this sandbox." >&2
+            echo "[SECURITY] This is intentional. Do not bypass it. Read-only SSH git transports (clone, fetch) are allowed." >&2
+            exit 1
+            ;;
+    esac
+done
+
+exec "$REAL_SSH" "$@"

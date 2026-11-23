@@ -270,8 +270,18 @@ env_joined="$(printf '<%s>' "${SEATBELT_ENV_ASSIGNMENTS[@]}")"
 SANDBOX_GIT_HOST_CONFIG_PASSTHROUGH=true
 seatbelt_prepare_env
 [[ -x "$GENERATED_DIR/bin/git" ]] && ok "seatbelt installs the git wrapper" || bad "seatbelt git wrapper"
-[[ "$(cat "$GENERATED_DIR/gitconfig")" == *"sshCommand"* ]] &&
-  ok "seatbelt gitconfig blocks SSH pushes" || bad "seatbelt gitconfig"
+[[ -x "$GENERATED_DIR/bin/ai-sandbox-ssh" ]] &&
+  ok "seatbelt installs the ssh wrapper" || bad "seatbelt ssh wrapper"
+[[ "$(cat "$GENERATED_DIR/gitconfig")" == *"sshCommand = $GENERATED_DIR/bin/ai-sandbox-ssh"* ]] &&
+  ok "seatbelt gitconfig routes ssh through the push-rejecting wrapper" ||
+  bad "seatbelt gitconfig sshCommand"
+[[ "$(cat "$GENERATED_DIR/gitconfig")" == *"pushInsteadOf = https://github.com/"* ]] &&
+  ok "seatbelt gitconfig rewrites GitHub push URLs" || bad "seatbelt gitconfig push rewrite"
+if grep -q "^[[:space:]]*insteadOf" "$GENERATED_DIR/gitconfig"; then
+  bad "seatbelt gitconfig rewrites fetch URLs too (insteadOf is push-breaking)"
+else
+  ok "seatbelt gitconfig leaves fetch URLs alone"
+fi
 
 # Secrets stay out of argv even when forwarded as environment.
 TOOL_ENV_ARGS=(-e 'ANTHROPIC_API_KEY=sk-secret')

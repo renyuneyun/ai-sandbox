@@ -135,6 +135,14 @@ assert_blocked "git --namespace foo push" --namespace foo push
 assert_blocked "git --config-env user.name=ENVVAR push" --config-env user.name=ENVVAR push
 assert_allowed "git --git-dir /tmp status" --git-dir /tmp status
 
+# remote set-url --push installs a pushurl, which git exempts from the system
+# config's url.<base>.pushInsteadOf push block; setting the fetch URL is allowed.
+assert_blocked "git remote set-url --push origin URL" remote set-url --push origin https://github.com/o/r.git
+assert_blocked "git remote set-url --push name URL" remote set-url --push https://github.com/o/r.git
+assert_allowed "git remote set-url origin URL" remote set-url origin https://github.com/o/r.git
+assert_allowed "git remote add origin URL" remote add origin https://github.com/o/r.git
+assert_allowed "git remote -v" remote -v
+
 # Task 3: conditionally blocked subcommands
 assert_blocked "git reflog expire" reflog expire
 assert_blocked "git reflog delete" reflog delete

@@ -122,6 +122,31 @@ else
     bad "bwrap generated gitconfig ignored BWRAP_GENERATED_DIR: $(tr '\0' ' ' < "$ARGS3")"
 fi
 
+# The generated system config must block pushes only: pushInsteadOf (not
+# insteadOf, which would break clone/fetch) plus the push-rejecting ssh wrapper.
+GITCONFIG_PATH="$(tr '\0' '\n' < "$ARGS3" | grep -B1 -x "/run/ai-sandbox/gitconfig" | head -1)"
+if [[ -f "$GITCONFIG_PATH" ]]; then
+    ok "bwrap generated gitconfig file exists"
+else
+    bad "bwrap generated gitconfig file is missing (path: $GITCONFIG_PATH)"
+    GITCONFIG_PATH=""
+fi
+if [[ -n "$GITCONFIG_PATH" ]] && grep -q "pushInsteadOf = https://github.com/" "$GITCONFIG_PATH"; then
+    ok "bwrap generated gitconfig rewrites GitHub push URLs"
+else
+    bad "bwrap generated gitconfig push rewrite"
+fi
+if [[ -n "$GITCONFIG_PATH" ]] && grep -q "^[[:space:]]*insteadOf" "$GITCONFIG_PATH"; then
+    bad "bwrap generated gitconfig rewrites fetch URLs too (insteadOf is push-breaking)"
+else
+    ok "bwrap generated gitconfig leaves fetch URLs alone"
+fi
+if tr '\0' ' ' < "$ARGS3" | grep -q -- 'ai-sandbox-ssh'; then
+    ok "bwrap binds the ssh wrapper"
+else
+    bad "bwrap ssh wrapper bind: $(tr '\0' ' ' < "$ARGS3")"
+fi
+
 # --- detached bwrap serve lifecycle with a fake opencode (real bwrap) ---
 if command -v node >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
     FAKE="$TMP/fakebin"; mkdir -p "$FAKE"

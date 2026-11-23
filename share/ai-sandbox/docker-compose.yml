@@ -16,6 +16,9 @@ services:
       # 4. GIT WRAPPER: Intercepts git calls to block destructive operations.
       #    Read-only; /usr/local/bin precedes /usr/bin in PATH inside node:22-bookworm.
       - ./git-wrapper:/usr/local/bin/git:ro
+      # 5. GIT SSH WRAPPER: core.sshCommand for the push-blocking system config
+      #    below. Refuses git-receive-pack (push) and passes reads through.
+      - ./git-ssh-wrapper:/usr/local/bin/ai-sandbox-ssh:ro
     working_dir: ${WORKSPACE_DIR}
     tty: true
     stdin_open: true
@@ -25,7 +28,10 @@ services:
     network_mode: host
     # This runs once on startup to:
     #   1. Create the target user/group (mirroring host UID/GID) so exec'd processes own their files.
-    #   2. Block git pushes globally across all workspaces.
+    #   2. Block git pushes globally across all workspaces: ssh goes through the
+    #      push-rejecting wrapper, and GitHub push URLs are rewritten to an
+    #      unresolvable host. URLs are rewritten for pushes only (pushInsteadOf),
+    #      so clone/fetch/ls-remote keep working.
     # Uses /usr/bin/git (not git) for config --system: the wrapper at /usr/local/bin/git blocks
     # the config subcommand, which would break the && chain and skip the runuser step (running as root).
     entrypoint: >
@@ -35,9 +41,10 @@ services:
       getent passwd ${SANDBOX_UID} >/dev/null 2>&1 || useradd -u ${SANDBOX_UID} -g ${SANDBOX_GID} -d ${SANDBOX_HOME} -s /bin/bash -M ${SANDBOX_USERNAME};
       mkdir -p ${SANDBOX_HOME} && chown ${SANDBOX_UID}:${SANDBOX_GID} ${SANDBOX_HOME};
       fi &&
-      /usr/bin/git config --system core.sshCommand 'echo \"[SECURITY] Remote push operations are prohibited inside this sandbox.\" && false' &&
-      /usr/bin/git config --system url.'https://prohibited/'.insteadOf 'https://github.com/' &&
-      /usr/bin/git config --system url.'https://prohibited/'.insteadOf 'git@github.com:' &&
+      /usr/bin/git config --system core.sshCommand /usr/local/bin/ai-sandbox-ssh &&
+      /usr/bin/git config --system --add url.'https://prohibited.invalid/'.pushInsteadOf 'https://github.com/' &&
+      /usr/bin/git config --system --add url.'https://prohibited.invalid/'.pushInsteadOf 'git@github.com:' &&
+      /usr/bin/git config --system --add url.'https://prohibited.invalid/'.pushInsteadOf 'ssh://git@github.com/' &&
       [ '${SANDBOX_UID}' != '0' ] && exec runuser -u ${SANDBOX_USERNAME} -- \"$$@\" || exec \"$$@\"
       " --
 

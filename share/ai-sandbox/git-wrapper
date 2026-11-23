@@ -179,6 +179,23 @@ case "$subcommand" in
             block "git worktree remove --force is blocked by ai-sandbox."
         fi
         ;;
+    remote)
+        # `git remote set-url --push` installs an explicit pushurl, which git
+        # exempts from url.<base>.pushInsteadOf, so it would defeat the system
+        # config's push block. Setting the fetch URL is harmless: the push URL
+        # still goes through pushInsteadOf.
+        rt_seturl=false
+        rt_push=false
+        for ((j=subcommand_idx+1; j<=$#; j++)); do
+            case "${!j}" in
+                set-url) rt_seturl=true ;;
+                --push) rt_push=true ;;
+            esac
+        done
+        if $rt_seturl && $rt_push; then
+            block "git remote set-url --push is blocked by ai-sandbox."
+        fi
+        ;;
     commit)
         # --amend/--reset-author rewrite only the latest commit (reflog-
         # recoverable); relaxed by "amend" (daily, relaxed).

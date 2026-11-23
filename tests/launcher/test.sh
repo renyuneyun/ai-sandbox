@@ -2008,6 +2008,7 @@ if declare -F bwrap_prepare_git >/dev/null; then
   SANDBOX_COMPOSE_DIR="$GITPREP_DIR/data"
   mkdir -p "$SANDBOX_COMPOSE_DIR"
   printf '#!/bin/sh\n' > "$SANDBOX_COMPOSE_DIR/git-wrapper"
+  printf '#!/bin/sh\n' > "$SANDBOX_COMPOSE_DIR/git-ssh-wrapper"
   SANDBOX_HOME="/home/tester"
   BWRAP_HOME="/host/tester"
   BWRAP_GITCONFIG=""
@@ -2015,12 +2016,20 @@ if declare -F bwrap_prepare_git >/dev/null; then
   GIT_JOINED="$(printf '<%s>' "${BWRAP_GIT_ARGS[@]}")"
   [[ "$GIT_JOINED" == *"<--ro-bind><$SANDBOX_COMPOSE_DIR/git-wrapper></run/ai-sandbox/bin/git>"* ]] &&
     ok "bwrap git: wrapper rebound under /run/ai-sandbox/bin" || bad "bwrap git: wrapper rebind ($GIT_JOINED)"
+  [[ "$GIT_JOINED" == *"<--ro-bind><$SANDBOX_COMPOSE_DIR/git-ssh-wrapper></run/ai-sandbox/bin/ai-sandbox-ssh>"* ]] &&
+    ok "bwrap git: ssh wrapper rebound under /run/ai-sandbox/bin" || bad "bwrap git: ssh wrapper rebind ($GIT_JOINED)"
   [[ "$GIT_JOINED" == *"<$BWRAP_GITCONFIG></run/ai-sandbox/gitconfig>"* ]] &&
     ok "bwrap git: generated system config bound" || bad "bwrap git: generated config ($GIT_JOINED)"
   [[ -n "$BWRAP_GITCONFIG" && -f "$BWRAP_GITCONFIG" ]] &&
     ok "bwrap git: generated config file exists" || bad "bwrap git: generated config file"
-  grep -q "insteadOf" "$BWRAP_GITCONFIG" &&
-    ok "bwrap git: config blocks remote URLs" || bad "bwrap git: config blocks remote URLs"
+  grep -q "sshCommand = /run/ai-sandbox/bin/ai-sandbox-ssh" "$BWRAP_GITCONFIG" &&
+    ok "bwrap git: config routes ssh through the push-rejecting wrapper" ||
+    bad "bwrap git: config sshCommand"
+  grep -q "pushInsteadOf = https://github.com/" "$BWRAP_GITCONFIG" &&
+    ok "bwrap git: config rewrites GitHub push URLs" || bad "bwrap git: config push rewrite"
+  grep -q "^[[:space:]]*insteadOf" "$BWRAP_GITCONFIG" &&
+    bad "bwrap git: config rewrites fetch URLs too (insteadOf is push-breaking)" ||
+    ok "bwrap git: config leaves fetch URLs alone"
   rm -f "$BWRAP_GITCONFIG"
   unset SANDBOX_COMPOSE_DIR BWRAP_HOME BWRAP_GITCONFIG
 else

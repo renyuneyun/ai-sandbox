@@ -176,15 +176,22 @@ seatbelt_generate_profile() {  # OUT
   return 0
 }
 
-# Install the git wrapper into a generated bin dir and write the push-blocking
-# system gitconfig (the Seatbelt analogue of the bwrap rebind).
+# Install the git wrapper (and the ssh wrapper it hands to git) into a
+# generated bin dir and write the push-blocking system gitconfig (the Seatbelt
+# analogue of the bwrap rebind).
 seatbelt_prepare_git() {
   [[ -n "${SEATBELT_GENERATED_DIR:-}" ]] || { seatbelt_prepare_generated_dir || return 1; }
   local bin="$SEATBELT_GENERATED_DIR/bin" real_git
+  local git_wrapper="$SANDBOX_COMPOSE_DIR/git-wrapper"
+  local ssh_wrapper="$SANDBOX_COMPOSE_DIR/git-ssh-wrapper"
+  [[ -f "$git_wrapper" && -f "$ssh_wrapper" ]] ||
+    { launcher_error "git wrappers not found under $SANDBOX_COMPOSE_DIR"; return 1; }
   mkdir -p "$bin" || { launcher_error "cannot create $bin"; return 1; }
-  cp "$SANDBOX_COMPOSE_DIR/git-wrapper" "$bin/git" &&
-    chmod 755 "$bin/git" ||
-    { launcher_error "cannot install the git wrapper into $bin"; return 1; }
+  cp "$git_wrapper" "$bin/git" &&
+    chmod 755 "$bin/git" &&
+    cp "$ssh_wrapper" "$bin/ai-sandbox-ssh" &&
+    chmod 755 "$bin/ai-sandbox-ssh" ||
+    { launcher_error "cannot install the git wrappers into $bin"; return 1; }
   real_git="$(command -v git 2>/dev/null)" || real_git=""
   if [[ -z "$real_git" || "$real_git" == "$SANDBOX_COMPOSE_DIR/git-wrapper" ]]; then
     [[ -x /usr/bin/git ]] && real_git=/usr/bin/git
@@ -192,14 +199,8 @@ seatbelt_prepare_git() {
   [[ -n "$real_git" ]] || { launcher_error "git is not installed on the host; --runtime seatbelt uses the host git"; return 1; }
   SEATBELT_REAL_GIT="$real_git"
   SEATBELT_GITCONFIG="$SEATBELT_GENERATED_DIR/gitconfig"
-  cat > "$SEATBELT_GITCONFIG" <<'EOF'
-[core]
-	sshCommand = echo "[SECURITY] Remote push operations are prohibited inside this sandbox." && false
-[url "https://prohibited/"]
-	insteadOf = https://github.com/
-[url "https://prohibited/"]
-	insteadOf = git@github.com:
-EOF
+  git_push_block_gitconfig "$bin/ai-sandbox-ssh" > "$SEATBELT_GITCONFIG" ||
+    { launcher_error "cannot write $SEATBELT_GITCONFIG"; return 1; }
   chmod 644 "$SEATBELT_GITCONFIG"
   return 0
 }
