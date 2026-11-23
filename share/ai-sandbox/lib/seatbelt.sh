@@ -28,16 +28,16 @@ seatbelt_regex_quote() {  # STR
 }
 
 # Reject paths SBPL cannot represent safely (any ASCII control byte).
+# Match on the character class instead of decoding each character's code:
+# bash 3.2's `printf '%d' "'$c"` reads only the first byte of a multibyte
+# character and signs it, so every UTF-8 character looked like a control byte.
 _seatbelt_check_path() {  # PATH
-  local i n c
-  for ((i = 0; i < ${#1}; i++)); do
-    c="${1:i:1}"
-    n="$(printf '%d' "'$c" 2>/dev/null)" || n=0
-    if (( n < 32 || n == 127 )); then
+  case "$1" in
+    *[[:cntrl:]]*)
       launcher_error "cannot represent a path containing a control character in the Seatbelt profile: $1"
       return 1
-    fi
-  done
+      ;;
+  esac
   return 0
 }
 

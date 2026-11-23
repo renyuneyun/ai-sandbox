@@ -243,6 +243,27 @@ else
   ok "seatbelt profile rejects control bytes in a path"
 fi
 
+# Non-ASCII (UTF-8) paths are legal: only control bytes are unrepresentable.
+# bash 3.2's `printf '%d' "'$c"` reads just the first byte of a multibyte
+# character and signs it, so a naive check mistakes 报销 for a control byte.
+UNICODE_DIR="$TMP/报销/工作区"
+mkdir -p "$UNICODE_DIR"
+if _seatbelt_check_path "$UNICODE_DIR"; then
+  ok "seatbelt path check accepts non-ASCII characters"
+else
+  bad "seatbelt path check rejects non-ASCII characters"
+fi
+SEATBELT_WRITE_DIRS=("$(host_canonicalize_path "$UNICODE_DIR")")
+SEATBELT_WRITE_FILES=(); SEATBELT_DENY_PATHS=()
+if seatbelt_generate_profile "$TMP/unicode.sb"; then
+  ok "seatbelt profile generation accepts a non-ASCII writable root"
+else
+  bad "seatbelt profile generation rejects a non-ASCII writable root"
+fi
+grep -qF "(subpath \"$(host_canonicalize_path "$UNICODE_DIR")\")" "$TMP/unicode.sb" 2>/dev/null &&
+  ok "seatbelt profile quotes a non-ASCII writable root" ||
+  bad "seatbelt profile non-ASCII writable root"
+
 # --- argv/env assembly: pinned binary, profile file, no secrets in argv ---
 SEATBELT_WRITE_DIRS=(); SEATBELT_WRITE_FILES=(); SEATBELT_DENY_PATHS=()
 seatbelt_collect_denies
