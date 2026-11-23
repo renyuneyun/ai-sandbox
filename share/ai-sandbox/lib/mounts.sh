@@ -156,18 +156,19 @@ _auto_add_mount() {
   EXTRA_MOUNT_VOLUME_ARGS+=(-v "$spec")
 }
 
-# --- Common package-manager / language-tool cache passthrough ---
-# A curated catalog of well-known cache directories for common programming
-# languages and build tools, so a sandbox reuses the host's downloads instead of
-# re-fetching them. Entries are "HOST|REL": HOST is the host cache directory,
-# REL is where a container expects it relative to the sandbox home (bwrap
-# rewrites SANDBOX_HOME to the real home; Seatbelt only needs HOST for its write
-# grants). Only default locations are listed; a cache relocated with an env var
-# can be added with mounts.extra. The Docker backend always uses the Linux
-# catalog because its image is Linux regardless of the host platform.
+# --- Language-tool cache passthrough ---
+# A curated catalog of well-known package-manager / language-tool cache
+# directories, so a sandbox reuses the host's downloads instead of re-fetching
+# them. Entries are "HOST|REL": HOST is the host cache directory, REL is where a
+# container expects it relative to the sandbox home (bwrap rewrites SANDBOX_HOME
+# to the real home; Seatbelt only needs HOST for its write grants). Only default
+# locations are listed; a cache relocated with an env var can be added with
+# mounts.extra. The Docker backend always uses the Linux catalog because its
+# image is Linux regardless of the host platform. This is distinct from the
+# whole XDG cache root (mounts.xdg_cache): only known download caches are here.
 
 # Print the catalog for the active runtime/platform as "HOST|REL" lines.
-_cache_catalog() {
+_language_cache_catalog() {
   local cache
   case "${RUNTIME:-docker}" in
     seatbelt)
@@ -227,33 +228,63 @@ _cache_catalog() {
   esac
 }
 
-# Resolve the cache passthrough knobs. Opt-in (default false): mounting host
-# caches read-write lets the sandbox update host state, which is a deliberate
-# break from the default "packages never touch the host" isolation model.
-resolve_cache_mounts() {
-  CACHE_MOUNTS_ENABLED="$(resolve SANDBOX_CACHE_MOUNTS_ENABLED .mounts.caches.enabled false)"
-  CACHE_MOUNTS_MODE="$(resolve SANDBOX_CACHE_MOUNTS_MODE .mounts.caches.mode rw)"
-  case "$CACHE_MOUNTS_MODE" in
-    ro|rw) ;;
+# Validate a cache mount mode into VAR, warning and falling back to the safe
+# read-only default when the value is neither ro nor rw.
+_normalize_cache_mode() {  # VAR VALUE KNOB_NAME
+  case "$2" in
+    ro|rw) printf -v "$1" '%s' "$2" ;;
     *)
-      warn_msg "invalid mounts.caches.mode '$CACHE_MOUNTS_MODE'; using ro"
-      CACHE_MOUNTS_MODE=ro
+      warn_msg "invalid $3 '$2'; using ro"
+      printf -v "$1" '%s' "ro"
       ;;
   esac
+}
+
+# Resolve the language-cache knobs. Enabled by default so installs reuse the
+# host's downloads instead of fetching them again; set
+# mounts.language_caches.enabled: false to keep those caches separate from the
+# host (a shared cache is writable host state by default).
+resolve_language_caches() {
+  LANGUAGE_CACHES_ENABLED="$(resolve SANDBOX_LANGUAGE_CACHES_ENABLED .mounts.language_caches.enabled true)"
+  LANGUAGE_CACHES_MODE="$(resolve SANDBOX_LANGUAGE_CACHES_MODE .mounts.language_caches.mode rw)"
+  _normalize_cache_mode LANGUAGE_CACHES_MODE "$LANGUAGE_CACHES_MODE" mounts.language_caches.mode
   return 0
 }
 
-# Mount every existing catalog cache dir at CACHE_MOUNTS_MODE. Missing host
+# Mount every existing catalog cache dir at LANGUAGE_CACHES_MODE. Missing host
 # dirs are skipped (never created): a bind mount of a missing path would make
 # Docker create a root-owned stub on the host, and a tool that has never run
 # has nothing to share.
-detect_cache_mounts() {
+detect_language_cache_mounts() {
   local host rel
   while IFS='|' read -r host rel; do
     [[ -n "$host" && -n "$rel" ]] || continue
     [[ -d "$host" ]] || continue
-    _auto_add_mount "$host" "${SANDBOX_HOME}/$rel" "$CACHE_MOUNTS_MODE"
-  done < <(_cache_catalog)
+    _auto_add_mount "$host" "${SANDBOX_HOME}/$rel" "$LANGUAGE_CACHES_MODE"
+  done < <(_language_cache_catalog)
+  return 0
+}
+
+# --- Whole XDG cache root (~/.cache) ---
+# A separate, broader switch: share every tool's cache under the XDG cache root,
+# not just the known package-manager downloads above. Off by default because it
+# straddles more than package caches.
+
+resolve_xdg_cache() {
+  XDG_CACHE_ENABLED="$(resolve SANDBOX_XDG_CACHE_ENABLED .mounts.xdg_cache.enabled false)"
+  XDG_CACHE_MODE="$(resolve SANDBOX_XDG_CACHE_MODE .mounts.xdg_cache.mode rw)"
+  _normalize_cache_mode XDG_CACHE_MODE "$XDG_CACHE_MODE" mounts.xdg_cache.mode
+  return 0
+}
+
+# Mount $XDG_CACHE_HOME (default ~/.cache) at the sandbox-home cache path. It is
+# applied before the language catalog, so a nested language cache keeps its own
+# mode (later mounts win).
+detect_xdg_cache_mount() {
+  local host="${XDG_CACHE_HOME:-$HOME/.cache}"
+  if [[ -d "$host" ]]; then
+    _auto_add_mount "$host" "${SANDBOX_HOME}/.cache" "$XDG_CACHE_MODE"
+  fi
   return 0
 }
 
@@ -525,9 +556,13 @@ configure_auto_mounts() {
   if [[ "$SANDBOX_AUTO_GIT_WORKTREE" == "true" ]]; then
     detect_git_worktree_mount
   fi
-  resolve_cache_mounts
-  if [[ "$CACHE_MOUNTS_ENABLED" == "true" ]]; then
-    detect_cache_mounts
+  resolve_xdg_cache
+  if [[ "$XDG_CACHE_ENABLED" == "true" ]]; then
+    detect_xdg_cache_mount
+  fi
+  resolve_language_caches
+  if [[ "$LANGUAGE_CACHES_ENABLED" == "true" ]]; then
+    detect_language_cache_mounts
   fi
   resolve_symlinks
   _init_symlink_roots

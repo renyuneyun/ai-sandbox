@@ -290,9 +290,10 @@ fpath+=(<prefix>/share/ai-sandbox/completions)
     - [x] **Additional mountpoints** - Additional paths to mount into the container
         - [x] Manual list (`mounts.extra`, or a repeatable `--mount SPEC` on the CLI; read-only by default, `:rw` to allow writes, e.g. CC Switch's own settings directory; map entries set the destination, mode, and a per-mount symlink scan depth)
         - [x] Automatic-sensing for known cases: linked git worktree / submodule git-dir and its common git dir (objects/refs) (`mounts.auto.git_worktree`) and config-dir, workspace, or extra-mount symlinks that point outside their mounted roots (`mounts.auto.symlinks`)
-        - [x] Common package/language caches (`mounts.caches`, opt-in): npm, Yarn, pnpm, pip, uv, Poetry, Cargo, Go, Gradle, Maven, Composer, Bundler, pre-commit, Deno, Bun, Playwright, node-gyp, NuGet, and Cypress
+        - [x] Language/package-manager caches (`mounts.language_caches`, on by default): npm, Yarn, pnpm, pip, uv, Poetry, Cargo, Go, Gradle, Maven, Composer, Bundler, pre-commit, Deno, Bun, Playwright, node-gyp, NuGet, and Cypress
+        - [x] Whole XDG cache root (`mounts.xdg_cache`, off by default): share `${XDG_CACHE_HOME:-~/.cache}` as a separate, broader switch
         - [ ] General intelligent-sensing beyond those cases
-    - [x] **Safe passthrough** - manually mount arbitrary host paths (`mounts.extra` / `--mount`) and opt into reusable package caches (`mounts.caches`), with read-only defaults and explicit `:rw` opt-in where writes are needed
+    - [x] **Safe passthrough** - manually mount arbitrary host paths (`mounts.extra` / `--mount`), share language/package caches (`mounts.language_caches`, on by default), and optionally share the whole XDG cache root (`mounts.xdg_cache`)
 - [x] **Parallel sessions** - each invocation runs as an independent one-shot container, so multiple sandboxed sessions can run concurrently
 - [x] **Startup progress** - a self-erasing spinner covers numbered preparation steps (tool/version, mounts, git protection, optional browser check, optional package warm-up); the warm-up uses a short elapsed-time line and shows its Docker/npm diagnostics only if it fails; disable with `progress.enabled: false` / `SANDBOX_PROGRESS=false`
 - [x] **Pinnable Claude version** - set `CLAUDE_VERSION` to lock a specific Claude Code release inside the container
@@ -311,7 +312,8 @@ fpath+=(<prefix>/share/ai-sandbox/completions)
     - [x] **Claude config passthrough** - toggle `~/.claude` mount via `claude.config_passthrough`
     - [x] **Cleanup** - toggle cleanup container via `sandbox.cleanup`
     - [x] **Additional paths** - mount arbitrary host paths via `mounts.extra` (or a repeatable `--mount SPEC` flag) with per-mount destination, mode, and symlink scan depth, and auto-detect a linked worktree's git-dir + common git dir and out-of-tree config/workspace/extra-mount symlinks via `mounts.auto`
-    - [x] **Package caches** - opt into sharing host language/tool caches (npm, pip, Cargo, Go, Gradle, Maven, ...) with `mounts.caches`, read-write by default or read-only with `mode: ro`
+    - [x] **Package caches** - share host language/package-manager caches (npm, pip, Cargo, Go, Gradle, Maven, ...) by default with `mounts.language_caches`; `mode: ro` reuses without writes and `enabled: false` keeps them separate
+    - [x] **XDG cache root** - optionally share the whole `~/.cache` with `mounts.xdg_cache` (off by default, since it covers non-package tool caches too)
 - [x] **Alternative Claude config and env** - use dedicated Claude config paths, disable config passthrough, or authenticate with `ANTHROPIC_API_KEY`
 - [ ] **Network isolation** - container has its own network, isolated from the host
 - [x] **More tools** - first-class Claude Code, Codex CLI, and OpenCode profiles

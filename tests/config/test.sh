@@ -1039,32 +1039,58 @@ result=$(resolve SANDBOX_PROGRESS .progress.enabled false)
 [[ "$result" == "true" ]] && ok "resolve: progress.enabled env beats config" || bad "resolve: progress.enabled env beats config (got '$result')"
 unset SANDBOX_PROGRESS
 
-# --- resolve tests for mounts.caches ---
+# --- resolve tests for mounts.language_caches ---
 
-printf 'mounts:\n  caches:\n    enabled: true\n    mode: ro\n' > "$TMPDIR/caches-workspace.yaml"
+printf 'mounts:\n  language_caches:\n    enabled: false\n    mode: ro\n' > "$TMPDIR/caches-workspace.yaml"
 
 WORKSPACE_CONFIG="$TMPDIR/nonexistent.yaml"
 USER_CONFIG="$TMPDIR/nonexistent.yaml"
 WORKSPACE_CONFIG_VALID=false
 USER_CONFIG_VALID=false
-unset SANDBOX_CACHE_MOUNTS_ENABLED SANDBOX_CACHE_MOUNTS_MODE
-result=$(resolve SANDBOX_CACHE_MOUNTS_ENABLED .mounts.caches.enabled false)
-[[ "$result" == "false" ]] && ok "resolve: mounts.caches.enabled default false" || bad "resolve: mounts.caches.enabled default (got '$result')"
-result=$(resolve SANDBOX_CACHE_MOUNTS_MODE .mounts.caches.mode rw)
-[[ "$result" == "rw" ]] && ok "resolve: mounts.caches.mode default rw" || bad "resolve: mounts.caches.mode default (got '$result')"
+unset SANDBOX_LANGUAGE_CACHES_ENABLED SANDBOX_LANGUAGE_CACHES_MODE
+result=$(resolve SANDBOX_LANGUAGE_CACHES_ENABLED .mounts.language_caches.enabled true)
+[[ "$result" == "true" ]] && ok "resolve: mounts.language_caches.enabled default true" || bad "resolve: mounts.language_caches.enabled default (got '$result')"
+result=$(resolve SANDBOX_LANGUAGE_CACHES_MODE .mounts.language_caches.mode rw)
+[[ "$result" == "rw" ]] && ok "resolve: mounts.language_caches.mode default rw" || bad "resolve: mounts.language_caches.mode default (got '$result')"
 
 WORKSPACE_CONFIG="$TMPDIR/caches-workspace.yaml"
 WORKSPACE_CONFIG_VALID=true
-result=$(resolve SANDBOX_CACHE_MOUNTS_ENABLED .mounts.caches.enabled false)
-[[ "$result" == "true" ]] && ok "resolve: mounts.caches.enabled workspace true" || bad "resolve: mounts.caches.enabled workspace (got '$result')"
-result=$(resolve SANDBOX_CACHE_MOUNTS_MODE .mounts.caches.mode rw)
-[[ "$result" == "ro" ]] && ok "resolve: mounts.caches.mode workspace ro" || bad "resolve: mounts.caches.mode workspace (got '$result')"
+result=$(resolve SANDBOX_LANGUAGE_CACHES_ENABLED .mounts.language_caches.enabled true)
+[[ "$result" == "false" ]] && ok "resolve: mounts.language_caches.enabled workspace false wins" || bad "resolve: mounts.language_caches.enabled workspace (got '$result')"
+result=$(resolve SANDBOX_LANGUAGE_CACHES_MODE .mounts.language_caches.mode rw)
+[[ "$result" == "ro" ]] && ok "resolve: mounts.language_caches.mode workspace ro" || bad "resolve: mounts.language_caches.mode workspace (got '$result')"
 
-SANDBOX_CACHE_MOUNTS_ENABLED=false
-SANDBOX_CACHE_MOUNTS_MODE=rw
-result=$(resolve SANDBOX_CACHE_MOUNTS_ENABLED .mounts.caches.enabled false)
-[[ "$result" == "false" ]] && ok "resolve: mounts.caches.enabled env beats config" || bad "resolve: mounts.caches.enabled env (got '$result')"
-unset SANDBOX_CACHE_MOUNTS_ENABLED SANDBOX_CACHE_MOUNTS_MODE
+SANDBOX_LANGUAGE_CACHES_ENABLED=true
+SANDBOX_LANGUAGE_CACHES_MODE=rw
+result=$(resolve SANDBOX_LANGUAGE_CACHES_ENABLED .mounts.language_caches.enabled true)
+[[ "$result" == "true" ]] && ok "resolve: mounts.language_caches.enabled env beats config" || bad "resolve: mounts.language_caches.enabled env (got '$result')"
+unset SANDBOX_LANGUAGE_CACHES_ENABLED SANDBOX_LANGUAGE_CACHES_MODE
+
+# --- resolve tests for mounts.xdg_cache ---
+
+printf 'mounts:\n  xdg_cache:\n    enabled: true\n    mode: ro\n' > "$TMPDIR/xdg-workspace.yaml"
+
+WORKSPACE_CONFIG="$TMPDIR/nonexistent.yaml"
+USER_CONFIG="$TMPDIR/nonexistent.yaml"
+WORKSPACE_CONFIG_VALID=false
+USER_CONFIG_VALID=false
+unset SANDBOX_XDG_CACHE_ENABLED SANDBOX_XDG_CACHE_MODE
+result=$(resolve SANDBOX_XDG_CACHE_ENABLED .mounts.xdg_cache.enabled false)
+[[ "$result" == "false" ]] && ok "resolve: mounts.xdg_cache.enabled default false" || bad "resolve: mounts.xdg_cache.enabled default (got '$result')"
+result=$(resolve SANDBOX_XDG_CACHE_MODE .mounts.xdg_cache.mode rw)
+[[ "$result" == "rw" ]] && ok "resolve: mounts.xdg_cache.mode default rw" || bad "resolve: mounts.xdg_cache.mode default (got '$result')"
+
+WORKSPACE_CONFIG="$TMPDIR/xdg-workspace.yaml"
+WORKSPACE_CONFIG_VALID=true
+result=$(resolve SANDBOX_XDG_CACHE_ENABLED .mounts.xdg_cache.enabled false)
+[[ "$result" == "true" ]] && ok "resolve: mounts.xdg_cache.enabled workspace true" || bad "resolve: mounts.xdg_cache.enabled workspace (got '$result')"
+result=$(resolve SANDBOX_XDG_CACHE_MODE .mounts.xdg_cache.mode rw)
+[[ "$result" == "ro" ]] && ok "resolve: mounts.xdg_cache.mode workspace ro" || bad "resolve: mounts.xdg_cache.mode workspace (got '$result')"
+
+SANDBOX_XDG_CACHE_ENABLED=false
+result=$(resolve SANDBOX_XDG_CACHE_ENABLED .mounts.xdg_cache.enabled false)
+[[ "$result" == "false" ]] && ok "resolve: mounts.xdg_cache.enabled env beats config" || bad "resolve: mounts.xdg_cache.enabled env (got '$result')"
+unset SANDBOX_XDG_CACHE_ENABLED SANDBOX_XDG_CACHE_MODE
 
 echo ""
 echo "Results: $pass passed, $fail failed"

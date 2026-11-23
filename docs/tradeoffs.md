@@ -160,7 +160,7 @@ A `node:22-bookworm` image runs the agent with the workspace bind-mounted and th
 **Trade-offs:**
 
 - **Weaker read isolation than bwrap.** The whole home is readable except the deny list; `config_passthrough: false` is not a privacy boundary on macOS (Docker/bwrap remain the choice for credential isolation).
-- **No writable scratch home.** Global installs/caches (`~/.npm`, `~/.local`, ...) are read-only; workspace-local installs, `--mount PATH:rw`, or opt-in `mounts.caches` (`mode: rw`) are the workarounds.
+- **No writable scratch home.** Global installs/caches (`~/.npm`, `~/.local`, ...) are read-only by default; workspace-local installs, `--mount PATH:rw`, or the default `mounts.language_caches` / opt-in `mounts.xdg_cache` are the workarounds.
 - **Shared tool state with the host.** With no private home layer, OpenCode's state directory and session database are the real host paths. Concurrent sessions coexist through OpenCode's per-key file locks but are not isolated; `XDG_STATE_HOME` can scope the lock/history state per instance, and `bwrap` remains the backend with a per-workspace home layer. See `docs/architecture.md` for the lock behavior.
 - **Temporary directories are writable wholesale** (`/tmp`, `$TMPDIR`).
 - **Deprecated CLI.** `sandbox-exec` is deprecated but still functional (the Seatbelt engine also backs the App Sandbox and Chrome's renderer sandbox). The launcher pins `/usr/bin/sandbox-exec` and fails closed with guidance if it disappears, rather than running unsandboxed.
@@ -170,12 +170,14 @@ A `node:22-bookworm` image runs the agent with the workspace bind-mounted and th
 
 ## Package caches: private sandbox vs shared host caches
 
-By default the sandbox starts with an empty (Docker volume) or per-workspace (bwrap layer) home, so npm, pip, Cargo, and friends download everything again on first use. `mounts.caches` optionally mounts a curated catalog of host cache directories, at their conventional sandbox paths, so a sandbox reuses what the host already fetched.
+By default the sandbox starts with an empty (Docker volume) or per-workspace (bwrap layer) home, so npm, pip, Cargo, and friends download everything again on first use. `mounts.language_caches` mounts a curated catalog of host package/language cache directories, at their conventional sandbox paths, so a sandbox reuses what the host already fetched. A separate `mounts.xdg_cache` switch can additionally share the whole `${XDG_CACHE_HOME:-~/.cache}` root for tools outside that catalog.
 
-**Why opt-in:** a shared cache is mutable state crossing the isolation boundary. With `mode: rw` (the default when enabled) the sandbox can add to and modify the host's cache. That is normally fine — the content-addressed caches verify integrity on use — but it is still a deliberate exception to "packages and global tools never touch the host". The cache set is capped at known download caches (not config/toolchain dirs, and not credentials), only existing host dirs are mounted, and `mode: ro` shares without allowing writes.
+**Why language caches are on by default:** without them every fresh Docker volume or bwrap home layer re-downloads everything, which is slow and wasteful; sharing the host's package downloads is the sensible default for a developer sandbox. A shared cache is nevertheless mutable state crossing the isolation boundary: with `mode: rw` (the default) the sandbox can add to and modify the host's cache. That is normally fine — the content-addressed caches verify integrity on use — but it is a deliberate exception to "packages and global tools never touch the host". The cache set is capped at known download caches (not config/toolchain dirs, and not credentials), only existing host dirs are mounted, `mode: ro` shares without allowing writes, and `enabled: false` restores strict separation.
+
+**Why the XDG root is off by default:** it holds every tool's cache, not just package downloads (including state that is not a package cache), so it is a broader boundary with a different purpose. Users who want full cache reuse opt in; everybody else keeps only the curated, predictable set.
 
 **Not chosen:**
 
-- **Always-on sharing.** Cheap, but silently weakens the isolation guarantee and can surprise users with a large host-cache footprint.
+- **Opt-in language caches.** Safest, but the first run of every sandbox re-downloads the world; the friction outweighed the isolation gain for the project's non-adversarial threat model.
 - **Seed the sandbox home from the host cache.** Copies gigabytes per workspace, duplicates storage, and diverges as soon as either side updates.
-- **Mount only `~/.cache` wholesale.** Too broad: it also exposes unrelated state and secrets that happen to live under the XDG cache root.
+- **One switch for both catalogs and the whole XDG root.** The purposes differ: curated package caches are safe to share by default, while the whole root is broader and should stay explicit.

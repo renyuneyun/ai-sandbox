@@ -45,7 +45,7 @@ Binds are applied in order (later wins):
 3. Per-user toolchain directories (`.nvm`, `.cargo`, ...) and configured `bwrap.passthrough` paths read-only (or `:rw`).
 4. Tool-config passthrough directories read-write (the same arrays the Docker backend mounts).
 5. The workspace read-write.
-6. `mounts.caches` host cache dirs (opt-in; `rw` binds, or `ro` when configured), then `mounts.extra` / auto-detected mounts.
+6. `mounts.language_caches` host cache dirs (on by default; `rw` binds, or `ro` when configured), the whole `mounts.xdg_cache` root when enabled, then `mounts.extra` / auto-detected mounts.
 7. Secret `bwrap.deny` paths shadowed (read-home mode only).
 
 With `--read-home`, step 2 is an overlayfs whose lower layer is the real home and whose upper is the same layer, so the real home is readable but writes still land in the layer. The home layer lives under `${XDG_STATE_HOME:-~/.local/state}/ai-sandbox/runtime/bwrap/<hash>/home`.
@@ -117,7 +117,7 @@ A selected agent does not get a browser inside the container. Instead, browser a
 | Host `/etc/localtime` bind | Host system timezone, when the file exists | Read-only for each agent container |
 | Host `/etc/timezone` bind | Host timezone name, when the file exists | Read-only for each agent container |
 | Extra/auto passthrough bind | Host paths from `mounts.extra` / `mounts.auto` | Host files persist; read-only by default (manual `:rw` opts in; auto git-worktree is read-write) |
-| Cache passthrough bind | Host cache dirs from `mounts.caches` (opt-in) | Host files persist; `mounts.caches.mode` (default read-write) |
+| Cache passthrough bind | Language/package caches from `mounts.language_caches` (default on) and the XDG root from `mounts.xdg_cache` (default off) | Host files persist; per-switch `mode` (default read-write) |
 
 The tool-config bind targets `${SANDBOX_HOME}/.claude` and `${SANDBOX_HOME}/.claude.json` for Claude, or `${SANDBOX_HOME}/.codex` for Codex. Each can be disabled independently. Bind mounts follow their host files' lifecycle; unlike them, the Docker-managed named volume outlives each ephemeral container.
 

@@ -202,23 +202,36 @@ mounts:
   #     mode: rw
   #     symlinks: 2                                           # per-mount depth
   #
-  # Common package/language caches (opt-in). When enabled, the launcher mounts
+  # Language / package-manager caches (enabled by default). The launcher mounts
   # well-known host cache directories for common programming languages and
   # build tools at their conventional sandbox-home locations, so installs in
   # the sandbox reuse the host's downloads. Only existing host dirs are
   # mounted (nothing is created). Docker always uses the Linux cache layout;
-  # bwrap and Seatbelt use the host platform's layout.
-  #   enabled: false   # bool, default false - caches are opt-in
+  # bwrap and Seatbelt use the host platform's layout. Set enabled: false to
+  # keep these caches separated from the host. This is NOT the whole cache
+  # dir - see xdg_cache below for that.
+  #   enabled: true    # bool, default true
   #   mode: rw         # ro | rw, default rw - rw lets sandbox installs update
   #                    #                     the host cache; ro reuses only
   # Covered caches include npm (~/.npm), Yarn, pnpm, pip, uv, Poetry, Cargo's
   # registry/git caches, Go's module + build caches, Gradle, Maven, Composer,
   # Bundler, pre-commit, Deno, Bun, Playwright browsers, node-gyp, NuGet, and
   # Cypress. Caches relocated by an env var can be added with mounts.extra.
-  # Env overrides: SANDBOX_CACHE_MOUNTS_ENABLED (bool),
-  # SANDBOX_CACHE_MOUNTS_MODE (ro|rw).
-  # caches:
+  # Env overrides: SANDBOX_LANGUAGE_CACHES_ENABLED (bool),
+  # SANDBOX_LANGUAGE_CACHES_MODE (ro|rw).
+  # language_caches:
   #   enabled: true
+  #   mode: rw
+  #
+  # Whole XDG cache root, separate from the language caches above and off by
+  # default. When enabled, ${XDG_CACHE_HOME:-~/.cache} is mounted at
+  # ${SANDBOX_HOME}/.cache (rw or ro), sharing every tool's cache. It is
+  # mounted before the language catalog, so a nested language cache keeps its
+  # own mode.
+  # Env overrides: SANDBOX_XDG_CACHE_ENABLED (bool),
+  # SANDBOX_XDG_CACHE_MODE (ro|rw).
+  # xdg_cache:
+  #   enabled: false
   #   mode: rw
   #
   # Automatic mount detection (only triggers when the situation exists):
