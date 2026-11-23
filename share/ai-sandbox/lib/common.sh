@@ -8,7 +8,7 @@
 PROG="${PROG:-ai-sandbox}"
 
 # Package version. Single source in code; packaging/PKGBUILD holds pkgver.
-VERSION="0.10.1"
+VERSION="0.10.2"
 
 # Field separator for the records yq emits when a list-shaped config value is
 # resolved (mounts.extra). It must be a real byte: yq supports \n, \t and \\
