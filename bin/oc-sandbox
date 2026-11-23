@@ -60,8 +60,10 @@ OPTIONS:
   -V, --version                    Show the version and exit.
 
 PASSWORDS:
-  Server: OPENCODE_SERVER_PASSWORD (preferred) or OPENCODE_PASSWORD, or
-          --server-password-file FILE; required for serve start.
+  Server: OPENCODE_PASSWORD (preferred by OpenCode v2), or
+          OPENCODE_SERVER_PASSWORD (what v1 reads; v2 falls back to it), or
+          --server-password-file FILE, which sets both names and so wins over
+          the environment. Required for serve start.
   UI:     OPENCHAMBER_UI_PASSWORD, or --ui-password-file FILE (openchamber
           only). When unset, an insecure default is printed with a warning.
   A file may end with a newline; it is ignored, and the rest is used verbatim,
@@ -391,13 +393,13 @@ openchamber_load_config() {
   OC_APP_BIN="$(resolve SANDBOX_OPENCHAMBER_APP .openchamber.app "")"
 
   # Passwords: use the user's, or the insecure default we print and warn about.
-  # Order mirrors what the server actually runs with: v2 exports
-  # OPENCODE_SERVER_PASSWORD when it is set and only falls back to
-  # OPENCODE_PASSWORD, so the UI must prefer the same one.
-  if [[ -n "${OPENCODE_SERVER_PASSWORD:-}" ]]; then
-    OC_SERVER_PASSWORD="$OPENCODE_SERVER_PASSWORD"; OC_SERVER_PASSWORD_DEFAULT=false
-  elif [[ -n "${OPENCODE_PASSWORD:-}" ]]; then
+  # Order mirrors OpenCode's own resolution: v2 reads OPENCODE_PASSWORD and only
+  # falls back to OPENCODE_SERVER_PASSWORD (v1 reads the latter), so the UI must
+  # prefer the same one or it would be handed a value the server never had.
+  if [[ -n "${OPENCODE_PASSWORD:-}" ]]; then
     OC_SERVER_PASSWORD="$OPENCODE_PASSWORD"; OC_SERVER_PASSWORD_DEFAULT=false
+  elif [[ -n "${OPENCODE_SERVER_PASSWORD:-}" ]]; then
+    OC_SERVER_PASSWORD="$OPENCODE_SERVER_PASSWORD"; OC_SERVER_PASSWORD_DEFAULT=false
   else
     OC_SERVER_PASSWORD="$OPENCHAMBER_DEFAULT_SERVER_PASSWORD"; OC_SERVER_PASSWORD_DEFAULT=true
   fi
@@ -455,11 +457,11 @@ openchamber_sync_reused_password() {
   if [[ -n "${SERVE_STATE_DIR:-}" && -f "$SERVE_STATE_DIR/server-password" ]]; then
     pw="$(cat "$SERVE_STATE_DIR/server-password" 2>/dev/null || true)"
   elif command -v docker >/dev/null 2>&1; then
-    # The starting invocation exported exactly one of these (v2 prefers
-    # OPENCODE_SERVER_PASSWORD when the user set it).
+    # OpenCode v2 prefers OPENCODE_PASSWORD; a container run by an older
+    # launcher may only have the OPENCODE_SERVER_PASSWORD fallback set.
     env_dump="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$SERVE_NAME" 2>/dev/null || true)"
-    pw="$(printf '%s\n' "$env_dump" | sed -n 's/^OPENCODE_SERVER_PASSWORD=//p' | head -1)"
-    [[ -n "$pw" ]] || pw="$(printf '%s\n' "$env_dump" | sed -n 's/^OPENCODE_PASSWORD=//p' | head -1)"
+    pw="$(printf '%s\n' "$env_dump" | sed -n 's/^OPENCODE_PASSWORD=//p' | head -1)"
+    [[ -n "$pw" ]] || pw="$(printf '%s\n' "$env_dump" | sed -n 's/^OPENCODE_SERVER_PASSWORD=//p' | head -1)"
   fi
 
   [[ -n "$pw" ]] || return 0
@@ -774,8 +776,21 @@ serve_resolve_shape() {
 # when the user set that, else OPENCODE_PASSWORD.
 serve_pw_var() {  # PACKAGE
   case "$1" in
-    opencode-ai*) printf '%s' OPENCODE_SERVER_PASSWORD ;;
-    *) if [[ -n "${OPENCODE_SERVER_PASSWORD:-}" ]]; then printf '%s' OPENCODE_SERVER_PASSWORD; else printf '%s' OPENCODE_PASSWORD; fi ;;
+    # v1 only ever read OPENCODE_SERVER_PASSWORD.
+    opencode-ai*)
+      printf '%s' OPENCODE_SERVER_PASSWORD
+      ;;
+    # v2 resolves OPENCODE_PASSWORD first and falls back to
+    # OPENCODE_SERVER_PASSWORD, so mirror that: with both set, exporting only
+    # the fallback name would start the server on a password the caller (and
+    # our own UI resolution) did not intend.
+    *)
+      if [[ -n "${OPENCODE_PASSWORD:-}" ]]; then
+        printf '%s' OPENCODE_PASSWORD
+      else
+        printf '%s' OPENCODE_SERVER_PASSWORD
+      fi
+      ;;
   esac
 }
 
@@ -830,7 +845,7 @@ serve_start_host() {
   local pwfile="$SERVE_STATE_DIR/server-password" pw
   case "$SERVER_PACKAGE" in
     opencode-ai*) pw="${OPENCODE_SERVER_PASSWORD:-}" ;;
-    *) pw="${OPENCODE_SERVER_PASSWORD:-${OPENCODE_PASSWORD:-}}" ;;
+    *) pw="${OPENCODE_PASSWORD:-${OPENCODE_SERVER_PASSWORD:-}}" ;;
   esac
   printf '%s' "$pw" > "$pwfile"
   chmod 600 "$pwfile"
@@ -1189,8 +1204,14 @@ esac
 # exported into the standard variables so every backend forwards the value
 # (never the contents) the same way it already does for env-set passwords.
 if [[ -n "$CLI_SERVER_PASSWORD_FILE" ]]; then
-  OPENCODE_SERVER_PASSWORD="$(read_password_file "$CLI_SERVER_PASSWORD_FILE" "server password")" || exit 2
-  export OPENCODE_SERVER_PASSWORD
+  # Set BOTH names to the file's value: OpenCode v2 reads OPENCODE_PASSWORD and
+  # falls back to OPENCODE_SERVER_PASSWORD, v1 reads the latter, and overriding
+  # both keeps a stale shell value from taking precedence over the file.
+  _pw="$(read_password_file "$CLI_SERVER_PASSWORD_FILE" "server password")" || exit 2
+  OPENCODE_PASSWORD="$_pw"
+  OPENCODE_SERVER_PASSWORD="$_pw"
+  export OPENCODE_PASSWORD OPENCODE_SERVER_PASSWORD
+  unset _pw
 fi
 if [[ -n "$CLI_UI_PASSWORD_FILE" ]]; then
   OPENCHAMBER_UI_PASSWORD="$(read_password_file "$CLI_UI_PASSWORD_FILE" "OpenChamber UI password")" || exit 2
@@ -1430,10 +1451,12 @@ if [[ "$SERVE_ACTION" == start ]]; then
       ;;
     @opencode/cli*)
       # v2: --headless has no API-only equivalent; serve always runs web+API.
-      if [[ -n "${OPENCODE_SERVER_PASSWORD:-}" ]]; then
-        SERVER_ENV_ARGS=(-e OPENCODE_SERVER_PASSWORD)
-      else
+      # Forward the variable v2 actually prefers, matching its own resolution
+      # (OPENCODE_PASSWORD, falling back to OPENCODE_SERVER_PASSWORD).
+      if [[ -n "${OPENCODE_PASSWORD:-}" ]]; then
         SERVER_ENV_ARGS=(-e OPENCODE_PASSWORD)
+      else
+        SERVER_ENV_ARGS=(-e OPENCODE_SERVER_PASSWORD)
       fi
       ;;
   esac
@@ -1510,8 +1533,9 @@ if [[ "$SERVE_ACTION" == start ]]; then
     0.0.0.0)   ready_url+=" (all interfaces)" ;;
     127.0.0.1) ready_url+=" (loopback only)" ;;
   esac
-  login_var="OPENCODE_SERVER_PASSWORD"
-  [[ -n "${OPENCODE_SERVER_PASSWORD:-}" ]] || login_var="OPENCODE_PASSWORD"
+  # Name the variable the server was actually given, not a guess: v1 only reads
+  # OPENCODE_SERVER_PASSWORD, v2 prefers OPENCODE_PASSWORD.
+  login_var="$(serve_pw_var "$SERVER_PACKAGE")"
   ready_details=(
     "URL:      $ready_url"
     "Login:    ${OPENCODE_SERVER_USERNAME:-opencode} / \$$login_var"

@@ -317,7 +317,7 @@ if run_launcher openchamber start --tool opencode@2.0.0 \
      --server-password-file "$TMP/server.pw" --ui-password-file "$TMP/ui.pw" "$TMP/project"; then
   if [[ "$(oenv OPENCODE_PASSWORD)" == 'file secret' ]] \
      && [[ "$(oenv OPENCHAMBER_UI_PASSWORD)" == 'ui secret' ]] \
-     && dcalls | grep -q -- '-e OPENCODE_SERVER_PASSWORD' \
+     && dcalls | grep -q -- '-e OPENCODE_PASSWORD' \
      && ! oargv | grep -q 'file secret'; then
     echo 'PASS: password files reach the server and UI, never an argument list'
   else
@@ -329,7 +329,7 @@ fi
 
 # --- serve start accepts the server password file too ---
 if run_launcher serve start --tool opencode@2.0.0 --server-password-file "$TMP/server.pw" "$TMP/project"; then
-  if dcalls | grep -q -- '-e OPENCODE_SERVER_PASSWORD'; then
+  if dcalls | grep -q -- '-e OPENCODE_PASSWORD'; then
     echo 'PASS: serve start forwards the password-file value by variable name'
   else
     echo "FAIL: serve password file: $(dcalls)"; fail=1
@@ -370,12 +370,12 @@ else
   fi
 fi
 
-# --- the UI password follows the server's precedence when both are set ---
-# The server exports OPENCODE_SERVER_PASSWORD when it is set, so a differing
-# OPENCODE_PASSWORD must not be what the UI is given.
+# --- the UI password follows OpenCode's own precedence when both are set ---
+# v2 reads OPENCODE_PASSWORD and falls back to OPENCODE_SERVER_PASSWORD, so the
+# UI must be given the former when both are present.
 if TEST_SERVER_PASSWORD='server-secret' TEST_OPENCODE_PASSWORD='other-secret' \
    run_launcher openchamber start --tool opencode@2.0.0 "$TMP/project"; then
-  if [[ "$(oenv OPENCODE_PASSWORD)" == 'server-secret' ]]; then
+  if [[ "$(oenv OPENCODE_PASSWORD)" == 'other-secret' ]]; then
     echo 'PASS: the UI password follows the server precedence when both vars are set'
   else
     echo "FAIL: password precedence: docker=$(dcalls) env=$(oenv OPENCODE_PASSWORD)"; fail=1
