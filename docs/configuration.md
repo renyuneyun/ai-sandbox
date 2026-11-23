@@ -84,6 +84,9 @@ mounts:
       sandbox_path: ~/workspaces/ac/Misc  # string, default: path (same location)
       mode: rw                  # ro|rw,  default: ro
       symlinks: 2               # int|bool, default: inherit the workspace scan depth
+  caches:                       # opt-in passthrough of common language/tool caches
+    enabled: false              # bool,    default: false - caches are opt-in
+    mode: rw                    # ro|rw,   default: rw - rw lets installs update the host cache
   auto:
     git_worktree: true          # bool,    default: true - mount a linked worktree/submodule git-dir + common git dir
     symlinks: true              # bool|int|map, default: config on + workspace depth 3 - see "Automatic mount detection"
@@ -174,7 +177,7 @@ Known Seatbelt limitations:
 - **Config passthrough is not a privacy boundary.** The host tool reads its real config automatically; `claude.config_passthrough: false` / `codex.config_passthrough` / `opencode.*_passthrough` do **not** hide those files because reads are open. Use Docker or bwrap when credential isolation matters.
 - **`git.host_config_passthrough: false` is honored** through `GIT_CONFIG_GLOBAL=/dev/null`.
 - **`sandbox.home` is not remapped** on macOS; `HOME` stays the real home.
-- **No writable scratch home.** Global installs/caches (`~/.npm`, `~/.local`, ...) are read-only; use workspace-local installs or `--mount PATH:rw`.
+- **No writable scratch home.** Global installs/caches (`~/.npm`, `~/.local`, ...) are read-only; use workspace-local installs, `--mount PATH:rw`, or `mounts.caches` with `mode: rw`.
 - **Tool state and data are shared with the host.** With no private home layer, OpenCode's state directory and session database are the real host paths. See [faq.md](faq.md#running-multiple-sessions-at-once) for concurrent-session behavior and the `XDG_STATE_HOME` isolation workaround.
 - **Temporary directories are writable wholesale** (`/tmp`, `$TMPDIR`).
 - **`sandbox-exec` is a deprecated CLI** but remains functional; if it ever disappears, the launcher fails closed with guidance instead of running unsandboxed.
@@ -410,6 +413,28 @@ ai-sandbox --mount ~/.config/cc-switch --mount ~/.cache/npm:rw ~/my-project
 - Extra mounts are read-only by default. This differs from the tool-config passthroughs (`.claude`, `.codex`, ...), which mount read/write by default — those are trusted, well-known paths, whereas extra mounts are arbitrary and opt-in.
 - The host path must already exist; Docker does not create empty stub dirs for bind mounts passed via `-v` to `docker compose run`, so a missing host path makes the invocation fail loudly rather than silently creating a host directory.
 - Extra mount specs are appended very late in the `docker compose run` argument list, so they are mounted in addition to, and cannot accidentally replace, the tool/git/browser mounts.
+
+## Common cache passthrough
+
+Package managers and language toolchains keep large download caches (npm tarballs, pip wheels, Cargo crates, Go modules, Gradle/Maven artifacts, browser binaries, ...). By default the sandbox cannot see them, so every fresh environment re-downloads. `mounts.caches` opts into sharing a curated set of well-known host cache directories:
+
+```yaml
+mounts:
+  caches:
+    enabled: true       # default: false
+    mode: rw            # ro|rw, default: rw
+```
+
+- **`enabled`** *(default `false`)* — turn cache passthrough on. It is opt-in because a writable cache lets the sandbox modify host files, which departs from the default "packages install into the sandbox, never touching the host" model. Environment override: `SANDBOX_CACHE_MOUNTS_ENABLED`.
+- **`mode`** *(default `rw`)* — `rw` lets installs in the sandbox populate and update the host cache; `ro` reuses existing entries without allowing writes (some package managers fail or fall back to re-downloading when their cache is read-only). Environment override: `SANDBOX_CACHE_MOUNTS_MODE`; an invalid value warns and falls back to `ro`.
+
+Only host directories that **already exist** are mounted; the launcher never creates them (a missing tool has nothing to share, and a bind mount of a missing path would make Docker create a root-owned stub). A host-side directory is mounted at the matching location in the sandbox home on Docker (for example host `~/.npm` → `${SANDBOX_HOME}/.npm`), and at its real host path under bwrap/Seatbelt, which use the host's own toolchain.
+
+The catalog covers **npm** (`~/.npm`), **Yarn** (`.cache/yarn`, `~/Library/Caches/Yarn`, `~/.yarn/berry/cache`), **pnpm** (`~/.local/share/pnpm/store`, `~/Library/pnpm/store`), **pip**, **uv**, **Poetry**, **Cargo** (`.cargo/registry` and `.cargo/git`), **Go** (module cache `~/go/pkg/mod` and build cache), **Gradle**, **Maven**, **Composer**, **Bundler**, **pre-commit**, **Deno**, **Bun**, **Playwright** browsers, **node-gyp**, **NuGet**, and **Cypress**, at their standard Linux or macOS locations. Docker always uses the Linux layout because its image is Linux; bwrap uses Linux and Seatbelt the macOS layout. Caches relocated with an environment variable or non-standard tool are not discovered automatically; add them with `mounts.extra` (for example `~/.cache/npm:/home/user/.cache/npm:rw`).
+
+`mounts.enabled: false` (or `SANDBOX_EXTRA_MOUNTS_ENABLED=false`) disables cache mounts along with every other extra and auto mount. Explicit `mounts.extra` / `--mount` entries are applied after auto-detected mounts, so they win on a same-path overlap. A workspace or extra-mount symlink whose target is inside an auto-mounted cache is not re-mounted read-only, so the cache stays writable.
+
+**Security note:** a `rw` cache is shared mutable state. Content-addressed caches (npm's cacache, pip's wheel cache, Cargo's registry) verify integrity hashes on use, which limits cache poisoning, but the sandbox can still delete or corrupt host cache entries. Use `mode: ro`, `mounts.caches.enabled: false`, or the Docker/bwrap backends when stronger isolation matters.
 
 ## Automatic mount detection
 

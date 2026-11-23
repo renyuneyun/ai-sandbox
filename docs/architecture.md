@@ -45,7 +45,7 @@ Binds are applied in order (later wins):
 3. Per-user toolchain directories (`.nvm`, `.cargo`, ...) and configured `bwrap.passthrough` paths read-only (or `:rw`).
 4. Tool-config passthrough directories read-write (the same arrays the Docker backend mounts).
 5. The workspace read-write.
-6. `mounts.extra` / auto-detected mounts.
+6. `mounts.caches` host cache dirs (opt-in; `rw` binds, or `ro` when configured), then `mounts.extra` / auto-detected mounts.
 7. Secret `bwrap.deny` paths shadowed (read-home mode only).
 
 With `--read-home`, step 2 is an overlayfs whose lower layer is the real home and whose upper is the same layer, so the real home is readable but writes still land in the layer. The home layer lives under `${XDG_STATE_HOME:-~/.local/state}/ai-sandbox/runtime/bwrap/<hash>/home`.
@@ -55,7 +55,7 @@ With `--read-home`, step 2 is an overlayfs whose lower layer is the real home an
 The profile is `(version 1)` + `(deny default)` from `base.sbpl` (process, curated mach-lookup, sysctls, IOKit, AF_SYSTEM sockets, `/dev`/pty rules, `network*`), then the generated overlay in this order (Seatbelt is **last-match-wins**, so ordering is the contract):
 
 1. Broad reads: `(allow file-read* file-test-existence)` and `(allow file-read-metadata)`.
-2. Writes: an `(allow file-write* ...)` list of canonical paths — the workspace, `$TMPDIR` and `/private/tmp`, the tool config/data/cache sources from `TOOL_VOLUME_ARGS`, OpenCode's state directory (`${XDG_STATE_HOME:-$HOME/.local/state}/opencode`, for locks and prompt history), and `:rw` extra/auto mounts. Directory sources use `subpath`; file sources use `literal` plus a sibling regex so adjacent lock/temp/backup files stay writable.
+2. Writes: an `(allow file-write* ...)` list of canonical paths — the workspace, `$TMPDIR` and `/private/tmp`, the tool config/data/cache sources from `TOOL_VOLUME_ARGS`, OpenCode's state directory (`${XDG_STATE_HOME:-$HOME/.local/state}/opencode`, for locks and prompt history), `rw` cache mounts, and `:rw` extra/auto mounts. Directory sources use `subpath`; file sources use `literal` plus a sibling regex so adjacent lock/temp/backup files stay writable.
 3. Secret denies, last: `file-read*`, `file-write*`, and `file-write-unlink` for each built-in/`seatbelt.deny` path, so denied paths cannot be read or moved into a writable root.
 
 Reads are not restricted to an allowlist: the whole home is visible except the deny list. There is no container-path emulation (no `/run/ai-sandbox` relocation); the generated wrapper/gitconfig/profile use real host paths, and `HOME` is the real home. Paths are canonicalized and escaped; a newline in a path is rejected. `sandbox-exec` is pinned to `/usr/bin/sandbox-exec` (a test-only `SEATBELT_EXEC` override exists).
@@ -117,6 +117,7 @@ A selected agent does not get a browser inside the container. Instead, browser a
 | Host `/etc/localtime` bind | Host system timezone, when the file exists | Read-only for each agent container |
 | Host `/etc/timezone` bind | Host timezone name, when the file exists | Read-only for each agent container |
 | Extra/auto passthrough bind | Host paths from `mounts.extra` / `mounts.auto` | Host files persist; read-only by default (manual `:rw` opts in; auto git-worktree is read-write) |
+| Cache passthrough bind | Host cache dirs from `mounts.caches` (opt-in) | Host files persist; `mounts.caches.mode` (default read-write) |
 
 The tool-config bind targets `${SANDBOX_HOME}/.claude` and `${SANDBOX_HOME}/.claude.json` for Claude, or `${SANDBOX_HOME}/.codex` for Codex. Each can be disabled independently. Bind mounts follow their host files' lifecycle; unlike them, the Docker-managed named volume outlives each ephemeral container.
 

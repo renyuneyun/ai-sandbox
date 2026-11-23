@@ -32,3 +32,11 @@ XDG_STATE_HOME="$state" asb --tool opencode ~/code/my-project
 ```
 
 This isolates `locks/`, `prompt-history.jsonl`, `model.json`, and service metadata. The session database, config, cache, and auth remain shared. `XDG_STATE_HOME` also relocates ai-sandbox's own per-user state for that launch (serve records, bwrap's home layer). Use `bwrap` when you need per-workspace state isolation.
+
+## Does the sandbox share package caches with the host?
+
+Not by default, except for the selected tool's own cache (OpenCode's `~/.cache/opencode`). Package managers inside the sandbox (npm, pip, Cargo, Go, Gradle, ...) start with no host downloads, so the first install re-fetches everything.
+
+Opt in with `mounts.caches.enabled: true` to mount a curated catalog of well-known host cache directories (npm's `~/.npm`, pip/uv/Poetry caches, Cargo's registry/git caches, Go's module/build caches, Gradle, Maven, Composer, Bundler, Playwright browsers, and more). The default `mounts.caches.mode: rw` lets sandbox installs update the host cache; `ro` reuses existing entries without writes. Only directories that already exist on the host are mounted, and `mounts.enabled: false` disables cache passthrough along with every other mount.
+
+Because the cache is host state, concurrent sandboxes share it, and a sandbox can add to or corrupt it — use `mode: ro`, or leave caches off, when that boundary matters. A custom cache location (for example one set with `NPM_CONFIG_CACHE`) is not auto-detected; add it with `mounts.extra`.

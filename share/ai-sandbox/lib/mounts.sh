@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Mount detection and assembly (manual --mount/mounts.extra plus auto-detected
-# git-worktree and symlink mounts). Sourced by both entry scripts.
+# cache, git-worktree, and symlink mounts). Sourced by both entry scripts.
 
 
 # Parse one extra-mount spec (HOST[:SANDBOX_PATH[:MODE]]) and append the matching
@@ -137,7 +137,9 @@ configure_cli_mounts() {
 # container path was already mounted by an earlier auto detector (dedup).
 # Auto mounts are ordered before the explicit extra mounts (configure_auto_mounts
 # replays the latter afterwards), so an explicit mount wins on overlap and a
-# broad auto ro bind cannot shadow an explicitly mounted rw subdir.
+# broad auto ro bind cannot shadow an explicitly mounted rw subdir. The host
+# side is recorded too so symlink detection treats an auto-mounted tree as
+# already visible instead of re-mounting its targets read-only over it.
 _auto_add_mount() {
   local host="$1" cont="$2" flags="$3" m
   for m in "${AUTO_MOUNTED_CONTS[@]:-}"; do
@@ -146,11 +148,113 @@ _auto_add_mount() {
     fi
   done
   AUTO_MOUNTED_CONTS+=("$cont")
+  [[ -d "$host" ]] && AUTO_MOUNT_HOSTS+=("$host")
   local spec="$host:$cont"
   if [[ -n "$flags" ]]; then
     spec="$spec:$flags"
   fi
   EXTRA_MOUNT_VOLUME_ARGS+=(-v "$spec")
+}
+
+# --- Common package-manager / language-tool cache passthrough ---
+# A curated catalog of well-known cache directories for common programming
+# languages and build tools, so a sandbox reuses the host's downloads instead of
+# re-fetching them. Entries are "HOST|REL": HOST is the host cache directory,
+# REL is where a container expects it relative to the sandbox home (bwrap
+# rewrites SANDBOX_HOME to the real home; Seatbelt only needs HOST for its write
+# grants). Only default locations are listed; a cache relocated with an env var
+# can be added with mounts.extra. The Docker backend always uses the Linux
+# catalog because its image is Linux regardless of the host platform.
+
+# Print the catalog for the active runtime/platform as "HOST|REL" lines.
+_cache_catalog() {
+  local cache
+  case "${RUNTIME:-docker}" in
+    seatbelt)
+      # macOS defaults: XDG-style caches live under ~/Library/Caches for
+      # appdirs-based tools, with pnpm/Yarn using their own macOS locations.
+      cache="$HOME/Library/Caches"
+      printf '%s|%s\n' \
+        "$HOME/.npm"                     ".npm" \
+        "$cache/Yarn"                    ".cache/yarn" \
+        "$HOME/.yarn/berry/cache"        ".yarn/berry/cache" \
+        "$HOME/Library/pnpm/store"       ".local/share/pnpm/store" \
+        "$cache/pip"                     ".cache/pip" \
+        "$cache/uv"                      ".cache/uv" \
+        "$cache/pypoetry"                ".cache/pypoetry" \
+        "$HOME/.cargo/registry"          ".cargo/registry" \
+        "$HOME/.cargo/git"               ".cargo/git" \
+        "$cache/go-build"                ".cache/go-build" \
+        "$HOME/go/pkg/mod"               "go/pkg/mod" \
+        "$HOME/.gradle/caches"           ".gradle/caches" \
+        "$HOME/.m2/repository"           ".m2/repository" \
+        "$cache/composer"                ".cache/composer" \
+        "$HOME/.bundle/cache"            ".bundle/cache" \
+        "$HOME/.cache/pre-commit"        ".cache/pre-commit" \
+        "$cache/deno"                    ".cache/deno" \
+        "$HOME/.bun/install/cache"       ".bun/install/cache" \
+        "$cache/ms-playwright"           ".cache/ms-playwright" \
+        "$cache/node-gyp"                ".cache/node-gyp" \
+        "$HOME/.nuget/packages"          ".nuget/packages" \
+        "$cache/Cypress"                 ".cache/Cypress"
+      ;;
+    *)
+      cache="${XDG_CACHE_HOME:-$HOME/.cache}"
+      printf '%s|%s\n' \
+        "$HOME/.npm"                     ".npm" \
+        "$cache/yarn"                    ".cache/yarn" \
+        "$HOME/.yarn/berry/cache"        ".yarn/berry/cache" \
+        "$HOME/.local/share/pnpm/store"  ".local/share/pnpm/store" \
+        "$cache/pip"                     ".cache/pip" \
+        "$cache/uv"                      ".cache/uv" \
+        "$cache/pypoetry"                ".cache/pypoetry" \
+        "$HOME/.cargo/registry"          ".cargo/registry" \
+        "$HOME/.cargo/git"               ".cargo/git" \
+        "$cache/go-build"                ".cache/go-build" \
+        "$HOME/go/pkg/mod"               "go/pkg/mod" \
+        "$HOME/.gradle/caches"           ".gradle/caches" \
+        "$HOME/.m2/repository"           ".m2/repository" \
+        "$cache/composer"                ".cache/composer" \
+        "$HOME/.bundle/cache"            ".bundle/cache" \
+        "$cache/pre-commit"              ".cache/pre-commit" \
+        "$cache/deno"                    ".cache/deno" \
+        "$HOME/.bun/install/cache"       ".bun/install/cache" \
+        "$cache/ms-playwright"           ".cache/ms-playwright" \
+        "$cache/node-gyp"                ".cache/node-gyp" \
+        "$HOME/.nuget/packages"          ".nuget/packages" \
+        "$cache/Cypress"                 ".cache/Cypress"
+      ;;
+  esac
+}
+
+# Resolve the cache passthrough knobs. Opt-in (default false): mounting host
+# caches read-write lets the sandbox update host state, which is a deliberate
+# break from the default "packages never touch the host" isolation model.
+resolve_cache_mounts() {
+  CACHE_MOUNTS_ENABLED="$(resolve SANDBOX_CACHE_MOUNTS_ENABLED .mounts.caches.enabled false)"
+  CACHE_MOUNTS_MODE="$(resolve SANDBOX_CACHE_MOUNTS_MODE .mounts.caches.mode rw)"
+  case "$CACHE_MOUNTS_MODE" in
+    ro|rw) ;;
+    *)
+      warn_msg "invalid mounts.caches.mode '$CACHE_MOUNTS_MODE'; using ro"
+      CACHE_MOUNTS_MODE=ro
+      ;;
+  esac
+  return 0
+}
+
+# Mount every existing catalog cache dir at CACHE_MOUNTS_MODE. Missing host
+# dirs are skipped (never created): a bind mount of a missing path would make
+# Docker create a root-owned stub on the host, and a tool that has never run
+# has nothing to share.
+detect_cache_mounts() {
+  local host rel
+  while IFS='|' read -r host rel; do
+    [[ -n "$host" && -n "$rel" ]] || continue
+    [[ -d "$host" ]] || continue
+    _auto_add_mount "$host" "${SANDBOX_HOME}/$rel" "$CACHE_MOUNTS_MODE"
+  done < <(_cache_catalog)
+  return 0
 }
 
 # Git worktree / submodule auto-detect. A linked worktree (or submodule) has
@@ -240,10 +344,11 @@ detect_symlink_mounts() {
 # depth 0 => off.
 
 # True when TARGET lies inside (or equals) a root that is already mounted whole:
-# the workspace, a tool config dir, or a mounts.extra host dir.
+# the workspace, a tool config dir, or a mounts.extra / auto-detected host dir.
 _inside_mounted_root() {  # TARGET
   local t="$1" root
-  for root in "${WORKSPACE_DIR:-}" "${AUTO_SYMLINK_ROOTS[@]:-}" "${EXTRA_MOUNT_HOSTS[@]:-}"; do
+  for root in "${WORKSPACE_DIR:-}" "${AUTO_SYMLINK_ROOTS[@]:-}" \
+              "${EXTRA_MOUNT_HOSTS[@]:-}" "${AUTO_MOUNT_HOSTS[@]:-}"; do
     [[ -n "$root" ]] || continue
     case "$t" in
       "$root"|"$root"/*) return 0 ;;
@@ -404,6 +509,7 @@ _normalize_symlinks_workspace() {  # VALUE
 # (a linked worktree / an out-of-tree symlink), so results mirror the host.
 configure_auto_mounts() {
   AUTO_MOUNTED_CONTS=()
+  AUTO_MOUNT_HOSTS=()
   AUTO_SYMLINK_ROOTS=()
   [[ "$SANDBOX_EXTRA_MOUNTS_ENABLED" == "true" ]] || return 0  # global mounts.enabled
 
@@ -418,6 +524,10 @@ configure_auto_mounts() {
 
   if [[ "$SANDBOX_AUTO_GIT_WORKTREE" == "true" ]]; then
     detect_git_worktree_mount
+  fi
+  resolve_cache_mounts
+  if [[ "$CACHE_MOUNTS_ENABLED" == "true" ]]; then
+    detect_cache_mounts
   fi
   resolve_symlinks
   _init_symlink_roots

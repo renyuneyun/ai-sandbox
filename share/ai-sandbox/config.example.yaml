@@ -202,6 +202,25 @@ mounts:
   #     mode: rw
   #     symlinks: 2                                           # per-mount depth
   #
+  # Common package/language caches (opt-in). When enabled, the launcher mounts
+  # well-known host cache directories for common programming languages and
+  # build tools at their conventional sandbox-home locations, so installs in
+  # the sandbox reuse the host's downloads. Only existing host dirs are
+  # mounted (nothing is created). Docker always uses the Linux cache layout;
+  # bwrap and Seatbelt use the host platform's layout.
+  #   enabled: false   # bool, default false - caches are opt-in
+  #   mode: rw         # ro | rw, default rw - rw lets sandbox installs update
+  #                    #                     the host cache; ro reuses only
+  # Covered caches include npm (~/.npm), Yarn, pnpm, pip, uv, Poetry, Cargo's
+  # registry/git caches, Go's module + build caches, Gradle, Maven, Composer,
+  # Bundler, pre-commit, Deno, Bun, Playwright browsers, node-gyp, NuGet, and
+  # Cypress. Caches relocated by an env var can be added with mounts.extra.
+  # Env overrides: SANDBOX_CACHE_MOUNTS_ENABLED (bool),
+  # SANDBOX_CACHE_MOUNTS_MODE (ro|rw).
+  # caches:
+  #   enabled: true
+  #   mode: rw
+  #
   # Automatic mount detection (only triggers when the situation exists):
   #   git_worktree: when the workspace is a linked git worktree or submodule,
   #     mount the worktree's git-dir (its ".git" file's gitdir target) AND the

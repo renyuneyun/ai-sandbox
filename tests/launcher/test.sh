@@ -1141,6 +1141,108 @@ configure_auto_mounts
 assert_eq "auto: global mounted.enabled=false disables all" "0" "${#EXTRA_MOUNT_VOLUME_ARGS[@]}"
 unset SELECTED_TOOL CLAUDE_CONFIG_DIR CLAUDE_CONFIG_PASSTHROUGH SANDBOX_AUTO_GIT_WORKTREE SANDBOX_AUTO_SYMLINKS SANDBOX_AUTO_SYMLINKS_CONFIG SANDBOX_AUTO_SYMLINKS_DEPTH SANDBOX_EXTRA_MOUNTS_ENABLED
 
+# --- Cache passthrough (mounts.caches) tests ---
+CACHE_DIR="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$CACHE_DIR")
+mkdir -p "$CACHE_DIR/.npm" "$CACHE_DIR/.cache/pip" "$CACHE_DIR/.cargo/registry" \
+         "$CACHE_DIR/go/pkg/mod" "$CACHE_DIR/ws"
+HOME="$CACHE_DIR"
+WORKSPACE_DIR="$CACHE_DIR/ws"
+SANDBOX_HOME=/home/tester
+RUNTIME=docker
+WORKSPACE_CONFIG_VALID=false
+USER_CONFIG_VALID=false
+unset SANDBOX_CACHE_MOUNTS_ENABLED SANDBOX_CACHE_MOUNTS_MODE
+
+# Opt-in: a fresh launch mounts no caches even when the dirs exist.
+reset_auto_mounts
+configure_auto_mounts
+assert_eq "cache: disabled by default" "0" "${#EXTRA_MOUNT_VOLUME_ARGS[@]}"
+
+# Enabled: every existing catalog dir is mounted rw at the sandbox-home
+# equivalent; missing dirs are skipped (uv/deno/etc. were not created).
+reset_auto_mounts
+SANDBOX_CACHE_MOUNTS_ENABLED=true
+configure_auto_mounts
+CACHE_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$CACHE_JOINED" == *"<-v><$CACHE_DIR/.npm:/home/tester/.npm:rw>"* ]] &&
+  ok "cache: npm cache mounted rw at the sandbox home" ||
+  bad "cache: npm cache mounted rw at the sandbox home ($CACHE_JOINED)"
+[[ "$CACHE_JOINED" == *"<-v><$CACHE_DIR/.cache/pip:/home/tester/.cache/pip:rw>"* ]] &&
+  ok "cache: pip cache mounted rw" ||
+  bad "cache: pip cache mounted rw ($CACHE_JOINED)"
+[[ "$CACHE_JOINED" == *"<-v><$CACHE_DIR/.cargo/registry:/home/tester/.cargo/registry:rw>"* ]] &&
+  ok "cache: cargo registry mounted rw" ||
+  bad "cache: cargo registry mounted rw ($CACHE_JOINED)"
+[[ "$CACHE_JOINED" == *"<-v><$CACHE_DIR/go/pkg/mod:/home/tester/go/pkg/mod:rw>"* ]] &&
+  ok "cache: Go module cache mounted rw" ||
+  bad "cache: Go module cache mounted rw ($CACHE_JOINED)"
+assert_eq "cache: only the four existing catalog dirs" "8" "${#EXTRA_MOUNT_VOLUME_ARGS[@]}"
+[[ "$CACHE_JOINED" != *".cache/uv"* ]] &&
+  ok "cache: missing host dirs are not mounted" ||
+  bad "cache: missing host dirs are not mounted ($CACHE_JOINED)"
+
+# Read-only mode reuses host caches without letting the sandbox write them.
+reset_auto_mounts
+SANDBOX_CACHE_MOUNTS_ENABLED=true
+SANDBOX_CACHE_MOUNTS_MODE=ro
+configure_auto_mounts
+CACHE_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$CACHE_JOINED" == *"<-v><$CACHE_DIR/.npm:/home/tester/.npm:ro>"* ]] &&
+  ok "cache: mode ro mounts read-only" ||
+  bad "cache: mode ro mounts read-only ($CACHE_JOINED)"
+
+# An unknown mode warns and falls back to the safe read-only default.
+CACHE_WARN="$(SANDBOX_CACHE_MOUNTS_ENABLED=true SANDBOX_CACHE_MOUNTS_MODE=banana bash -c '
+  source "$1" >/dev/null 2>&1 || true
+  CACHE_MOUNTS_MODE=""
+  resolve_cache_mounts
+  printf '%s' "$CACHE_MOUNTS_MODE"
+' _ "$LAUNCHER" 2>&1)"
+[[ "$CACHE_WARN" == *"invalid mounts.caches.mode"* && "$CACHE_WARN" == *"ro"* ]] &&
+  ok "cache: invalid mode warns and falls back to ro" ||
+  bad "cache: invalid mode warns and falls back to ro ($CACHE_WARN)"
+
+# The mounts master switch disables caches too.
+reset_auto_mounts
+SANDBOX_CACHE_MOUNTS_ENABLED=true
+SANDBOX_CACHE_MOUNTS_MODE=rw
+SANDBOX_EXTRA_MOUNTS_ENABLED=false
+configure_auto_mounts
+assert_eq "cache: mounts.enabled=false disables caches" "0" "${#EXTRA_MOUNT_VOLUME_ARGS[@]}"
+SANDBOX_EXTRA_MOUNTS_ENABLED=true
+
+# Seatbelt uses the macOS cache locations (Library/Caches, Library/pnpm).
+mkdir -p "$CACHE_DIR/Library/Caches/pip" "$CACHE_DIR/Library/pnpm/store"
+reset_auto_mounts
+SANDBOX_CACHE_MOUNTS_ENABLED=true
+RUNTIME=seatbelt
+configure_auto_mounts
+CACHE_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$CACHE_JOINED" == *"<-v><$CACHE_DIR/Library/Caches/pip:/home/tester/.cache/pip:rw>"* ]] &&
+  ok "cache: seatbelt uses the macOS pip cache" ||
+  bad "cache: seatbelt uses the macOS pip cache ($CACHE_JOINED)"
+[[ "$CACHE_JOINED" == *"<-v><$CACHE_DIR/Library/pnpm/store:/home/tester/.local/share/pnpm/store:rw>"* ]] &&
+  ok "cache: seatbelt uses the macOS pnpm store" ||
+  bad "cache: seatbelt uses the macOS pnpm store ($CACHE_JOINED)"
+
+# A workspace symlink into an auto-mounted cache is already visible: it is not
+# re-mounted read-only over the writable cache.
+reset_auto_mounts
+SANDBOX_CACHE_MOUNTS_ENABLED=true
+RUNTIME=docker
+SANDBOX_AUTO_SYMLINKS_DEPTH=1
+ln -s "$CACHE_DIR/.npm" "$WORKSPACE_DIR/npm-link"
+configure_auto_mounts
+CACHE_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$CACHE_JOINED" != *"$CACHE_DIR/.npm:$CACHE_DIR/.npm:ro"* ]] &&
+  ok "cache: cache-internal symlink not shadowed read-only" ||
+  bad "cache: cache-internal symlink not shadowed read-only ($CACHE_JOINED)"
+rm -f "$WORKSPACE_DIR/npm-link"
+
+unset SANDBOX_CACHE_MOUNTS_ENABLED SANDBOX_CACHE_MOUNTS_MODE SANDBOX_AUTO_SYMLINKS_DEPTH
+unset HOME WORKSPACE_DIR SANDBOX_HOME RUNTIME
+
 # Auto-detected mounts reach docker compose run (default tool = claude)
 AUTO_INT="$(mktemp -d)"
 PROFILE_TMP_DIRS+=("$AUTO_INT")
@@ -1151,6 +1253,20 @@ CAPTURED_JOINED="$(printf '<%s>' "${CAPTURED_DOCKER_ARGS[@]}")"
 [[ "$CAPTURED_JOINED" == *"<-v><$AUTO_INT/common-git:$AUTO_INT/common-git>"* ]] &&
   ok "auto integration: worktree common git dir reaches docker" ||
   bad "auto integration: worktree common git dir reaches docker ($CAPTURED_JOINED)"
+
+# Cache passthrough reaches docker compose run when opted in.
+CACHE_INT="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$CACHE_INT")
+mkdir -p "$CACHE_INT/home/.npm" "$CACHE_INT/home/.cache/pip" "$CACHE_INT/ws"
+SANDBOX_CACHE_MOUNTS_ENABLED=true \
+run_captured_launcher "$CACHE_INT" "$CACHE_INT/ws"
+CAPTURED_JOINED="$(printf '<%s>' "${CAPTURED_DOCKER_ARGS[@]}")"
+[[ "$CAPTURED_JOINED" == *"<-v><$CACHE_INT/home/.npm:/home/tester/.npm:rw>"* ]] &&
+  ok "cache integration: npm cache reaches docker" ||
+  bad "cache integration: npm cache reaches docker ($CAPTURED_JOINED)"
+[[ "$CAPTURED_JOINED" == *"<-v><$CACHE_INT/home/.cache/pip:/home/tester/.cache/pip:rw>"* ]] &&
+  ok "cache integration: pip cache reaches docker" ||
+  bad "cache integration: pip cache reaches docker ($CAPTURED_JOINED)"
 
 # --- Browser (Playwright MCP) integration tests ---
 CAPTURE_DIR_BROWSER="$(mktemp -d)"

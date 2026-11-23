@@ -1039,6 +1039,33 @@ result=$(resolve SANDBOX_PROGRESS .progress.enabled false)
 [[ "$result" == "true" ]] && ok "resolve: progress.enabled env beats config" || bad "resolve: progress.enabled env beats config (got '$result')"
 unset SANDBOX_PROGRESS
 
+# --- resolve tests for mounts.caches ---
+
+printf 'mounts:\n  caches:\n    enabled: true\n    mode: ro\n' > "$TMPDIR/caches-workspace.yaml"
+
+WORKSPACE_CONFIG="$TMPDIR/nonexistent.yaml"
+USER_CONFIG="$TMPDIR/nonexistent.yaml"
+WORKSPACE_CONFIG_VALID=false
+USER_CONFIG_VALID=false
+unset SANDBOX_CACHE_MOUNTS_ENABLED SANDBOX_CACHE_MOUNTS_MODE
+result=$(resolve SANDBOX_CACHE_MOUNTS_ENABLED .mounts.caches.enabled false)
+[[ "$result" == "false" ]] && ok "resolve: mounts.caches.enabled default false" || bad "resolve: mounts.caches.enabled default (got '$result')"
+result=$(resolve SANDBOX_CACHE_MOUNTS_MODE .mounts.caches.mode rw)
+[[ "$result" == "rw" ]] && ok "resolve: mounts.caches.mode default rw" || bad "resolve: mounts.caches.mode default (got '$result')"
+
+WORKSPACE_CONFIG="$TMPDIR/caches-workspace.yaml"
+WORKSPACE_CONFIG_VALID=true
+result=$(resolve SANDBOX_CACHE_MOUNTS_ENABLED .mounts.caches.enabled false)
+[[ "$result" == "true" ]] && ok "resolve: mounts.caches.enabled workspace true" || bad "resolve: mounts.caches.enabled workspace (got '$result')"
+result=$(resolve SANDBOX_CACHE_MOUNTS_MODE .mounts.caches.mode rw)
+[[ "$result" == "ro" ]] && ok "resolve: mounts.caches.mode workspace ro" || bad "resolve: mounts.caches.mode workspace (got '$result')"
+
+SANDBOX_CACHE_MOUNTS_ENABLED=false
+SANDBOX_CACHE_MOUNTS_MODE=rw
+result=$(resolve SANDBOX_CACHE_MOUNTS_ENABLED .mounts.caches.enabled false)
+[[ "$result" == "false" ]] && ok "resolve: mounts.caches.enabled env beats config" || bad "resolve: mounts.caches.enabled env (got '$result')"
+unset SANDBOX_CACHE_MOUNTS_ENABLED SANDBOX_CACHE_MOUNTS_MODE
+
 echo ""
 echo "Results: $pass passed, $fail failed"
 [[ "$fail" -eq 0 ]] || exit 1

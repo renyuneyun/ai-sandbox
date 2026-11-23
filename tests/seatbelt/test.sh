@@ -84,6 +84,28 @@ grep -qF "(subpath \"$HOME_CANON/.claude\")" "$TMP/profile.sb" &&
   ok "seatbelt profile makes tool config writable" || bad "seatbelt profile tool-config grant"
 ! grep -qF "(subpath \"$TMP/ro\")" "$TMP/profile.sb" &&
   ok "seatbelt profile gives no write grant to :ro mounts" || bad "seatbelt profile ro grant leaked"
+
+# Cache passthrough (mounts.caches.mode: rw) becomes a write grant at the real
+# host cache path.
+mkdir -p "$HOME_DIR/.npm"
+SANDBOX_EXTRA_MOUNTS_ENABLED=true
+SANDBOX_AUTO_GIT_WORKTREE=false
+SANDBOX_AUTO_SYMLINKS=false
+SANDBOX_CACHE_MOUNTS_ENABLED=true
+SANDBOX_CACHE_MOUNTS_MODE=rw
+WORKSPACE_CONFIG_VALID=false
+USER_CONFIG_VALID=false
+RUNTIME=seatbelt
+EXTRA_MOUNT_VOLUME_ARGS=()
+configure_auto_mounts
+seatbelt_collect_grants "${EXTRA_MOUNT_VOLUME_ARGS[@]}"
+seatbelt_generate_profile "$TMP/cache.sb"
+grep -qF "(subpath \"$(host_canonicalize_path "$HOME_DIR/.npm")\")" "$TMP/cache.sb" &&
+  ok "seatbelt cache passthrough grants the real cache path rw" ||
+  bad "seatbelt cache passthrough grant"
+unset SANDBOX_CACHE_MOUNTS_ENABLED SANDBOX_CACHE_MOUNTS_MODE
+unset SANDBOX_EXTRA_MOUNTS_ENABLED SANDBOX_AUTO_GIT_WORKTREE SANDBOX_AUTO_SYMLINKS RUNTIME
+EXTRA_MOUNT_VOLUME_ARGS=()
 grep -qF "(literal \"$HOME_CANON/.claude.json\")" "$TMP/profile.sb" &&
   ok "seatbelt profile grants a writable file literally" || bad "seatbelt profile file grant"
 expected_sibling_regex="(regex #\"^$(seatbelt_regex_quote "$HOME_CANON/.claude.json")\\.[^/]+$\")"
