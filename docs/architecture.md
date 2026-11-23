@@ -156,7 +156,9 @@ Git config precedence is system < global, so a user's `~/.gitconfig` could overr
 
 ## Git operation policy
 
-A wrapper script at `share/ai-sandbox/git-wrapper` is bind-mounted to `/usr/local/bin/git` in the container (read-only). The `node:22-bookworm` image's default `PATH` has `/usr/local/bin` before `/usr/bin`, so `git` invocations hit the wrapper. The wrapper parses argv and applies a strict baseline blocklist, lifted only by the active preset's named relaxations, then `exec`s `/usr/bin/git` for allowed commands. The active preset is chosen by `git.policy.preset` / `SANDBOX_GIT_PRESET` / `--git-preset` (default `daily`; unknown names fall back to `strict`).
+A wrapper script at `share/ai-sandbox/git-wrapper` is bind-mounted to `/usr/local/bin/git` in the container (read-only), installed as `bin/git` for Seatbelt, and bound at `/run/ai-sandbox/bin/git` under bwrap. The `node:22-bookworm` image's default `PATH` has `/usr/local/bin` before `/usr/bin`, so `git` invocations hit the wrapper. The wrapper parses argv and applies a strict baseline blocklist, lifted only by the active preset's named relaxations, then `exec`s `/usr/bin/git` for allowed commands. The active preset is chosen by `git.policy.preset` / `SANDBOX_GIT_PRESET` / `--git-preset` (default `daily`; unknown names fall back to `strict`).
+
+A companion `git-ssh-wrapper` is installed next to it (`/usr/local/bin/ai-sandbox-ssh`, `bin/ai-sandbox-ssh`, `/run/ai-sandbox/bin/ai-sandbox-ssh`). It is the `core.sshCommand` set by the generated system git config: it refuses `git-receive-pack` and passes `git-upload-pack` / `git-upload-archive` through to the real `ssh`.
 
 The wrapper does **not** strip user-supplied `-c` flags or `GIT_CONFIG_*` env vars. The defense is that push is blocked at the subcommand level, and `~/.gitconfig` is read-only.
 
@@ -181,7 +183,7 @@ The policy is a strict baseline plus a preset's named relaxations.
 
 Two independent layers block `git push`:
 
-1. Entrypoint sets `git config --system core.sshCommand ...` and `url.insteadOf` rules (existing).
-2. Wrapper blocks `git push` at the subcommand level (new).
+1. The generated system git config (Docker entrypoint `git config --system`; bwrap and Seatbelt write the same keys via `git_push_block_gitconfig`): `core.sshCommand` points at `git-ssh-wrapper`, which rejects `git-receive-pack`, and `url.<base>.pushInsteadOf` rewrites GitHub push URLs (HTTPS, scp-style, and `ssh://`) to `https://prohibited.invalid/`. The rewrites are **push-only**; `insteadOf` must not be used, because it would also rewrite fetch/clone URLs and block reads.
+2. The wrapper blocks `git push` at the subcommand level (and `remote set-url --push`, since an explicit pushurl is exempt from `pushInsteadOf`).
 
 Either failing leaves the other working.

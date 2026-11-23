@@ -306,7 +306,7 @@ OpenCode splits its state across four host directories. Each of the first three 
 
 - `~/.config/opencode` - `opencode.json`, agent definitions, themes. Mounted read/write at `${SANDBOX_HOME}/.config/opencode`; toggle with `opencode.config_passthrough` / `OPENCODE_CONFIG_PASSTHROUGH`; custom host path via `opencode.config_dir` / `OPENCODE_CONFIG_DIR`.
 - `~/.local/share/opencode` - `auth.json` credentials plus session/storage data. Mounted read/write at `${SANDBOX_HOME}/.local/share/opencode`; toggle with `opencode.data_passthrough` / `OPENCODE_DATA_PASSTHROUGH`; custom host path via `opencode.data_dir` / `OPENCODE_DATA_DIR`.
-- `~/.cache/opencode` - installed git plugins (e.g. the `superpowers` plugin npm-installed from a `git+https://...` spec) and other cache. Mounted read/write at `${SANDBOX_HOME}/.cache/opencode`; toggle with `opencode.cache_passthrough` / `OPENCODE_CACHE_PASSTHROUGH`; custom host path via `opencode.cache_dir` / `OPENCODE_CACHE_DIR`. Without this, a git plugin cannot load: the sandbox blocks the fresh `git clone` it would fall back to (the generated gitconfig rewrites `https://github.com/` to `https://prohibited/`).
+- `~/.cache/opencode` - installed git plugins (e.g. the `superpowers` plugin npm-installed from a `git+https://...` spec) and other cache. Mounted read/write at `${SANDBOX_HOME}/.cache/opencode`; toggle with `opencode.cache_passthrough` / `OPENCODE_CACHE_PASSTHROUGH`; custom host path via `opencode.cache_dir` / `OPENCODE_CACHE_DIR`. Without this, a git plugin that falls back to `git clone` re-installs from scratch in each session (the sandbox home is ephemeral for fresh installs) instead of reusing the installed copy.
 - `${XDG_STATE_HOME:-~/.local/state}/opencode` - per-user locks, prompt history, and service metadata. It has no container-side mount: Docker writes it inside the per-UID `ai-agent-home` volume and bwrap inside its per-workspace home layer. Under Seatbelt the host tool uses the real home, so the launcher grants write access to this directory; it is not toggleable and there is no mount to disable. See [faq.md](faq.md#running-multiple-sessions-at-once) for concurrent-session behavior.
 
 Because the data directory contains session history, mounting it means sessions started in the sandbox appear on the host (and vice versa). Disable the passthroughs for a clean slate and authenticate with `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, which opencode reads from the environment.
@@ -624,7 +624,7 @@ Intended for quick override from the command line when you trust the agent with 
 ai-sandbox --allow-local-git
 ```
 
-Remote push protection is unchanged: the wrapper still blocks `git push`, and the system git config in the container entrypoint still blocks SSH pushes and rewrites GitHub URLs to `https://prohibited/` as defense in depth.
+Remote push protection is unchanged: the wrapper still blocks `git push`, and the system git config installed by every backend still refuses SSH pushes and rewrites GitHub **push** URLs to `https://prohibited.invalid/` as defense in depth (fetch URLs are untouched).
 
 A warning is printed to stderr when `allow_local_operations: true` is combined with non-empty `policy.allow` or `policy.block`, since the policy rules become inert in override mode.
 
@@ -638,12 +638,20 @@ Inside the sandbox, `git` is a wrapper script that blocks destructive operations
 
 Block messages include guidance for the AI agent: the restriction is intentional and must not be bypassed. `git push` is always blocked; other destructive operations are generally prohibited. The agent is prompted to reconsider whether the underlying operation is genuinely needed and aligns with the user's intent, rather than asking the user to authorize individual operations.
 
+**Remote push protection (defense in depth).** Besides the wrapper's `push` block, every backend installs a generated system gitconfig that keeps remote pushes blocked if the wrapper is bypassed:
+
+- GitHub push URLs — HTTPS, scp-style `git@github.com:`, and `ssh://git@github.com/` — are rewritten to the unresolvable `https://prohibited.invalid/` via `url.<base>.pushInsteadOf`. Only **push** URLs are rewritten: `clone`, `fetch`, `pull`, and `ls-remote` use the real URL, so read-only work against GitHub is unaffected.
+- `core.sshCommand` points at `ai-sandbox-ssh`, a wrapper that refuses `git-receive-pack` (push) and passes `git-upload-pack` / `git-upload-archive` (clone, fetch, `archive --remote`) through to the real `ssh`. SSH reads keep working; SSH pushes to any host fail with a `[SECURITY]` message.
+- `git remote set-url --push` is blocked by the wrapper, because an explicit pushurl is exempt from `pushInsteadOf` and would defeat the config layer.
+
+A rewritten push fails with `Could not resolve host: prohibited.invalid` rather than the wrapper's `[SECURITY]` message; that is expected, not a network problem.
+
 The policy is a strict baseline plus a preset's named relaxations (`strict`, `daily` [default], or `relaxed`; see [Git policy config](#git-policy-config) for the table).
 
 **Strict baseline — always applied, in every preset:**
 
 - **Fully blocked subcommands:** `push`, `reset`, `rebase`, `filter-branch`, `filter-repo`, `config`, `commit-tree`, `update-ref`, `replace`, `fast-import`, `prune`, `symbolic-ref`.
-- **Conditionally blocked subcommands:** `reflog expire|delete`, `notes remove|prune`, `worktree prune`, `worktree remove -f|--force` (safe `remove` allowed — git itself refuses to remove a worktree with untracked or modified files unless forced).
+- **Conditionally blocked subcommands:** `reflog expire|delete`, `notes remove|prune`, `worktree prune`, `worktree remove -f|--force` (safe `remove` allowed — git itself refuses to remove a worktree with untracked or modified files unless forced), `remote set-url --push` (an explicit pushurl is exempt from the config-level push rewrite).
 
 `worktree prune` stays fully blocked even though it only deletes admin metadata (under `.git/worktrees`): the sandbox does not mount other host worktrees' directories, so from inside the sandbox prune would consider them stale and delete their admin entries, breaking them on the host.
 
@@ -677,4 +685,5 @@ The policy is a strict baseline plus a preset's named relaxations (`strict`, `da
 **Known limitations:**
 - The wrapper is a soft barrier. Calling `/usr/bin/git` by absolute path bypasses it. This is consistent with the project's threat model (accidental damage, not adversarial resistance).
 - The wrapper does not strip `-c` flags or `GIT_CONFIG_*` env vars. A command like `git -c alias.x='!/usr/bin/git push' x` would bypass the push block. This is acceptable because push is also blocked by system git config (defense in depth), and the threat model is non-adversarial.
+- The config fallback is push-specific but not airtight: `git push --receive-pack=<program>` slips past the ssh wrapper's `git-receive-pack` check (the wrapper still blocks the `push` subcommand), and an explicit `remote.<name>.pushurl` is exempt from `pushInsteadOf` (the wrapper blocks `remote set-url --push` for that reason).
 - Long-flag abbreviations (e.g., `--forc` for `--force`) bypass flag-level checks in subcommands that use exact-match patterns (`commit`, `tag`, `branch`, `checkout`, `restore`, `worktree`). The `rm` and `gc` cases use prefix matching and are not affected. `switch` uses prefix matching too (`--dis*`, `--force-c*`), but a bare `--force` (a full-word abbreviation of `--force-create`) would still slip past `--force-c*`. Claude uses full flag names in practice, so this is a low-risk gap.
