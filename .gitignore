@@ -2,6 +2,11 @@
 .ai-sandbox.yaml
 .playwright-mcp/
 
+# Common editor/OS junk
+*.swp
+*.swo
+*~
+
 # Website build output and generated content
 website/node_modules/
 website/dist/
