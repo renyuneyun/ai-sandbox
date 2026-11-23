@@ -30,6 +30,10 @@ _oc_sandbox() {
             COMPREPLY=($(compgen -d -- "$cur"))
             return 0
             ;;
+        --server-password-file|--ui-password-file)
+            COMPREPLY=($(compgen -f -- "$cur"))
+            return 0
+            ;;
         --port|--ui-port)
             return 0
             ;;
@@ -45,7 +49,7 @@ _oc_sandbox() {
 
     if [[ "${COMP_WORDS[1]:-}" == serve ]]; then
         if [[ "$cur" == -* ]]; then
-            COMPREPLY=($(compgen -W "-h --help --tool --git-preset --hostname --port --headless --allow-local-git --runtime --read-home --mount" -- "$cur"))
+            COMPREPLY=($(compgen -W "-h --help --tool --git-preset --hostname --port --headless --server-password-file --allow-local-git --runtime --read-home --mount" -- "$cur"))
         else
             COMPREPLY=($(compgen -d -- "$cur"))
         fi
@@ -54,7 +58,7 @@ _oc_sandbox() {
 
     if [[ "${COMP_WORDS[1]:-}" == openchamber ]]; then
         if [[ "$cur" == -* ]]; then
-            COMPREPLY=($(compgen -W "-h --help --tool --git-preset --hostname --port --ui-port --ui-host --openchamber-mode --keep-server --allow-local-git --runtime --read-home --mount" -- "$cur"))
+            COMPREPLY=($(compgen -W "-h --help --tool --git-preset --hostname --port --ui-port --ui-host --openchamber-mode --server-password-file --ui-password-file --keep-server --allow-local-git --runtime --read-home --mount" -- "$cur"))
         else
             COMPREPLY=($(compgen -d -- "$cur"))
         fi

@@ -310,6 +310,66 @@ else
 fi
 unset TEST_SERVER_PASSWORD TEST_OPENCODE_PASSWORD
 
+# --- password files: contents reach the children, the path is the only argv ---
+printf 'file secret\n' > "$TMP/server.pw"
+printf 'ui secret\n' > "$TMP/ui.pw"
+if run_launcher openchamber start --tool opencode@2.0.0 \
+     --server-password-file "$TMP/server.pw" --ui-password-file "$TMP/ui.pw" "$TMP/project"; then
+  if [[ "$(oenv OPENCODE_PASSWORD)" == 'file secret' ]] \
+     && [[ "$(oenv OPENCHAMBER_UI_PASSWORD)" == 'ui secret' ]] \
+     && dcalls | grep -q -- '-e OPENCODE_SERVER_PASSWORD' \
+     && ! oargv | grep -q 'file secret'; then
+    echo 'PASS: password files reach the server and UI, never an argument list'
+  else
+    echo "FAIL: password files: env=$(cat "$TMP/oenv") docker=$(dcalls)"; fail=1
+  fi
+else
+  echo "FAIL: password-file start rejected: $(cat "$TMP/err")"; fail=1
+fi
+
+# --- serve start accepts the server password file too ---
+if run_launcher serve start --tool opencode@2.0.0 --server-password-file "$TMP/server.pw" "$TMP/project"; then
+  if dcalls | grep -q -- '-e OPENCODE_SERVER_PASSWORD'; then
+    echo 'PASS: serve start forwards the password-file value by variable name'
+  else
+    echo "FAIL: serve password file: $(dcalls)"; fail=1
+  fi
+else
+  echo "FAIL: serve password-file start rejected: $(cat "$TMP/err")"; fail=1
+fi
+
+# --- a missing or empty password file fails before Docker ---
+if run_launcher openchamber start --tool opencode@2.0.0 --server-password-file "$TMP/nope.pw" "$TMP/project"; then
+  echo 'FAIL: missing password file accepted'; fail=1
+else
+  if grep -q 'server password file not found' "$TMP/err" && [[ ! -s "$TMP/dcalls" ]]; then
+    echo 'PASS: a missing password file is refused before Docker'
+  else
+    echo "FAIL: missing password file: $(cat "$TMP/err")"; fail=1
+  fi
+fi
+: > "$TMP/empty.pw"
+if run_launcher openchamber start --tool opencode@2.0.0 --ui-password-file "$TMP/empty.pw" "$TMP/project"; then
+  echo 'FAIL: empty password file accepted'; fail=1
+else
+  if grep -q 'UI password file is empty' "$TMP/err"; then
+    echo 'PASS: an empty password file is refused'
+  else
+    echo "FAIL: empty password file: $(cat "$TMP/err")"; fail=1
+  fi
+fi
+
+# --- --ui-password-file is openchamber-only ---
+if run_launcher serve start --tool opencode@2.0.0 --ui-password-file "$TMP/ui.pw" "$TMP/project"; then
+  echo 'FAIL: serve accepted --ui-password-file'; fail=1
+else
+  if grep -q -- '--ui-password-file requires a FILE for openchamber' "$TMP/err"; then
+    echo 'PASS: --ui-password-file is rejected for serve'
+  else
+    echo "FAIL: ui-password-file guard: $(cat "$TMP/err")"; fail=1
+  fi
+fi
+
 # --- the UI password follows the server's precedence when both are set ---
 # The server exports OPENCODE_SERVER_PASSWORD when it is set, so a differing
 # OPENCODE_PASSWORD must not be what the UI is given.

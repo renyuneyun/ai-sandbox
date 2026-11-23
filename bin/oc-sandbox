@@ -49,10 +49,23 @@ OPTIONS:
                                    (default) prefers the openchamber CLI and
                                    falls back to the macOS OpenChamber.app
                                    desktop app, with a warning.
+  --server-password-file <FILE>    read the OpenCode server password from FILE
+                                   instead of the environment (see PASSWORDS).
+  --ui-password-file <FILE>        openchamber only: read the OpenChamber UI
+                                   password from FILE instead of the
+                                   environment (see PASSWORDS).
   --keep-server                    openchamber stop only: stop the UI, keep the
                                    server running.
   -h, --help                       Show this help and exit.
   -V, --version                    Show the version and exit.
+
+PASSWORDS:
+  Server: OPENCODE_SERVER_PASSWORD (preferred) or OPENCODE_PASSWORD, or
+          --server-password-file FILE; required for serve start.
+  UI:     OPENCHAMBER_UI_PASSWORD, or --ui-password-file FILE (openchamber
+          only). When unset, an insecure default is printed with a warning.
+  A file may end with a newline; it is ignored, and the rest is used verbatim,
+  so the password itself never appears in an argument list.
 
 ARGUMENTS:
   WORKSPACE   Directory to sandbox (defaults to the current directory).
@@ -81,6 +94,8 @@ parse_oc_args() {
   OPENCHAMBER_UI_HOST=""
   OPENCHAMBER_MODE=""
   OPENCHAMBER_KEEP_SERVER=false
+  CLI_SERVER_PASSWORD_FILE=""
+  CLI_UI_PASSWORD_FILE=""
   LIST_ACTION=false
   WORKSPACE_ARG=""
 
@@ -88,7 +103,7 @@ parse_oc_args() {
   local _asb_args=()
   while (($#)); do
     case "$1" in
-      --tool=*|--git-preset=*|--hostname=*|--port=*|--runtime=*|--ui-port=*|--ui-host=*|--openchamber-mode=*|--mount=*)
+      --tool=*|--git-preset=*|--hostname=*|--port=*|--runtime=*|--ui-port=*|--ui-host=*|--openchamber-mode=*|--server-password-file=*|--ui-password-file=*|--mount=*)
         _asb_args+=("${1%%=*}" "${1#*=}")
         ;;
       *)
@@ -217,6 +232,16 @@ parse_oc_args() {
         OPENCHAMBER_MODE="$2"
         shift 2
         ;;
+      --server-password-file)
+        [[ $# -ge 2 && -n "$2" ]] || { launcher_error "--server-password-file requires a FILE"; return; }
+        CLI_SERVER_PASSWORD_FILE="$2"
+        shift 2
+        ;;
+      --ui-password-file)
+        [[ -n "$OPENCHAMBER_ACTION" && $# -ge 2 && -n "$2" ]] || { launcher_error "--ui-password-file requires a FILE for openchamber"; return; }
+        CLI_UI_PASSWORD_FILE="$2"
+        shift 2
+        ;;
       --keep-server)
         [[ "$OPENCHAMBER_ACTION" == stop ]] || { launcher_error "--keep-server is valid only for openchamber stop"; return; }
         OPENCHAMBER_KEEP_SERVER=true
@@ -236,6 +261,21 @@ parse_oc_args() {
         ;;
     esac
   done
+}
+
+# Read a password from a file so the secret never appears in an argument list.
+# Command substitution drops the trailing newline an editor adds (and the CR of
+# a CRLF file is dropped too); everything else is used verbatim, so a multi-word
+# or unicode password is not modified.
+read_password_file() {  # FILE LABEL
+  local file="$1" label="$2" value
+  [[ -f "$file" ]] || { launcher_error "$label file not found: $file"; return 1; }
+  [[ -r "$file" ]] || { launcher_error "$label file is not readable: $file"; return 1; }
+  value="$(cat -- "$file" 2>/dev/null)" ||
+    { launcher_error "cannot read $label file: $file"; return 1; }
+  value="${value%$'\r'}"
+  [[ -n "$value" ]] || { launcher_error "$label file is empty: $file"; return 1; }
+  printf '%s' "$value"
 }
 
 # --- OpenChamber UI (host-side companion to a sandboxed OpenCode server) ---
@@ -1144,6 +1184,18 @@ case "${CLI_TOOL%%@*}" in
   *) launcher_error "oc-sandbox manages OpenCode only; use 'ai-sandbox --tool ${CLI_TOOL%%@*}'"; exit 2 ;;
 esac
 [[ -n "$CLI_TOOL" ]] || CLI_TOOL=opencode
+
+# Password files are read before any tool, sandbox, or container work, and
+# exported into the standard variables so every backend forwards the value
+# (never the contents) the same way it already does for env-set passwords.
+if [[ -n "$CLI_SERVER_PASSWORD_FILE" ]]; then
+  OPENCODE_SERVER_PASSWORD="$(read_password_file "$CLI_SERVER_PASSWORD_FILE" "server password")" || exit 2
+  export OPENCODE_SERVER_PASSWORD
+fi
+if [[ -n "$CLI_UI_PASSWORD_FILE" ]]; then
+  OPENCHAMBER_UI_PASSWORD="$(read_password_file "$CLI_UI_PASSWORD_FILE" "OpenChamber UI password")" || exit 2
+  export OPENCHAMBER_UI_PASSWORD
+fi
 
 resolve_workspace
 if [[ "$LIST_ACTION" == true ]]; then
