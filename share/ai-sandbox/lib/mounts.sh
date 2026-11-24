@@ -352,15 +352,7 @@ detect_symlink_mounts() {
       fi
       t="$(canonicalize "$t")"
       [[ -e "$t" ]] || continue
-      local inside=0 other
-      for other in "${AUTO_SYMLINK_ROOTS[@]:-}"; do
-        case "$t" in
-          "$other"|"$other"/*) inside=1; break ;;
-        esac
-      done
-      if [[ "$inside" -eq 1 ]]; then
-        continue
-      fi
+      _already_visible_in_sandbox "$t" && continue
       _auto_add_mount "$t" "$t" "ro"
     done < <(find "$root" -type l -print0 2>/dev/null)
   done
@@ -388,6 +380,25 @@ _inside_mounted_root() {  # TARGET
   return 1
 }
 
+# True when PATH already resolves inside the sandbox at its own path, so an
+# auto-detected read-only mount for it is redundant. This covers the roots the
+# launcher mounts whole (workspace, tool config dirs, extra mounts) as well as
+# what the bwrap backend exposes at its host path: its system roots and, with
+# --read-home, the real home. Skipping such targets is not merely an
+# optimization: bwrap refuses to bind over a destination that is a symlink in
+# the namespace (e.g. a Python venv's .venv/bin/python3 -> /usr/bin/python3 on
+# Arch), which aborted the launch before the agent started.
+_already_visible_in_sandbox() {  # PATH
+  _inside_mounted_root "$1" && return 0
+  if [[ "${RUNTIME:-}" == bwrap ]]; then
+    bwrap_path_is_system_visible "$1" && return 0
+    if [[ "${READ_HOME:-false}" == "true" ]]; then
+      case "$1" in "$HOME"|"$HOME"/*) return 0 ;; esac
+    fi
+  fi
+  return 1
+}
+
 # Scan ROOT to DEPTH levels for symlinks whose canonical target is outside every
 # mounted root, and mount each such target read-only at its own path.
 _mount_symlink_targets() {  # ROOT DEPTH
@@ -402,7 +413,7 @@ _mount_symlink_targets() {  # ROOT DEPTH
     fi
     t="$(canonicalize "$t")"
     [[ -e "$t" ]] || continue
-    _inside_mounted_root "$t" && continue
+    _already_visible_in_sandbox "$t" && continue
     _auto_add_mount "$t" "$t" "ro"
   done < <(find "$root" -maxdepth "$depth" -type l -print0 2>/dev/null)
   return 0

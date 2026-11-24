@@ -71,6 +71,35 @@ else
     bad "bwrap integration: launcher called docker"
 fi
 
+# Regression: a workspace symlink whose target is itself a symlink under a
+# system root the backend binds wholesale (e.g. a venv's
+# .venv/bin/python3 -> /usr/bin/python3 on Arch). The target already resolves
+# inside the namespace, so auto-detection must skip it. Re-binding it aborts
+# the launch with "Can't mount on symlink destination /usr/bin/python3".
+SYSLINK="$(find /usr/bin -maxdepth 1 -type l -print -quit 2>/dev/null)"
+syslink_run() {  # TOOLBIN
+    HOME="$TMP/home" XDG_STATE_HOME="$TMP/home/.local/state" \
+        SANDBOX_UID="$(id -u)" SANDBOX_GID="$(id -g)" SANDBOX_USERNAME="$(id -un)" \
+        SANDBOX_CLEANUP=false SANDBOX_PROGRESS=false SANDBOX_PROXY_ENV_PASSTHROUGH=false \
+        SANDBOX_BWRAP_PASSTHROUGH="$1" \
+        AI_SANDBOX_DIR="$SCRIPT_DIR/../../share/ai-sandbox" PATH="$1:$TMP/bin:$PATH" \
+        bash "$LAUNCHER" --runtime bwrap --tool claude "$WS" -- 2>&1 || true
+}
+if [[ -n "$SYSLINK" ]]; then
+    mkdir -p "$WS/.venv/bin"
+    ln -sf "$SYSLINK" "$WS/.venv/bin/python3"
+    out="$(syslink_run "$TOOLBIN")"
+    if echo "$out" | grep -q "IS_SANDBOX=1"; then
+        ok "bwrap auto-mount skips system-root symlink targets (workspace scan)"
+    else
+        bad "bwrap auto-mount did not skip $SYSLINK (workspace scan: $out)"
+    fi
+    rm -f "$WS/.venv/bin/python3"
+    rmdir "$WS/.venv/bin" "$WS/.venv" 2>/dev/null || true
+else
+    skipmsg "no symlink under /usr/bin to exercise the system-root skip"
+fi
+
 # --- bwrap argv assembly: interactive vs detached, generated-file location ---
 mkdir -p "$TMP/stub"
 cat > "$TMP/stub/bwrap" <<'EOF'
@@ -101,6 +130,22 @@ if tr '\0' ' ' < "$ARGS" | grep -q -- '--die-with-parent'; then
     ok "bwrap interactive argv keeps --die-with-parent"
 else
     bad "bwrap interactive argv lost --die-with-parent: $(tr '\0' ' ' < "$ARGS")"
+fi
+
+# Config-dir scan: the same skip applies to a skill symlink pointing into a
+# system root that is already visible in the namespace.
+if [[ -n "$SYSLINK" ]]; then
+    OC_CFG="$TMP/home/.config/opencode"
+    mkdir -p "$OC_CFG/skills"
+    ln -sf "$SYSLINK" "$OC_CFG/skills/syslink"
+    ARGS_CFG="$TMP/bwrap-args-syslink-config"
+    bwrap_argv_run "$ARGS_CFG"
+    if tr '\0' '\n' < "$ARGS_CFG" | grep -Fxq -- "$SYSLINK"; then
+        bad "bwrap auto-mount did not skip $SYSLINK (config scan)"
+    else
+        ok "bwrap auto-mount skips system-root symlink targets (config scan)"
+    fi
+    rm -f "$OC_CFG/skills/syslink"
 fi
 
 # BWRAP_DETACHED omits --die-with-parent (the detached-server mode).

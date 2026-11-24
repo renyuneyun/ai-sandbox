@@ -2,6 +2,26 @@
 # bubblewrap backend: sandbox assembly and the detached-server plumbing shared
 # by the interactive run and `oc-sandbox serve`. Sourced by both entry scripts.
 
+# Host roots bound read-only at their own paths in bwrap_prepare_base. Paths
+# underneath one are already visible inside the namespace, so an auto-detected
+# read-only mount for them is redundant. Skipping them also avoids a hard
+# failure: bwrap refuses to bind over a destination that is a symlink there
+# ("Can't mount on symlink destination"), e.g. a venv's
+# .venv/bin/python3 -> /usr/bin/python3 on Arch.
+BWRAP_SYSTEM_ROOTS=(/usr /bin /sbin /lib /lib64 /lib32 /etc /opt /nix)
+
+# True when PATH is already visible inside the sandbox because a system root is
+# bound wholesale at its host path.
+bwrap_path_is_system_visible() {  # PATH
+  local p="$1" root
+  for root in "${BWRAP_SYSTEM_ROOTS[@]}"; do
+    case "$p" in
+      "$root"|"$root"/*) return 0 ;;
+    esac
+  done
+  return 1
+}
+
 
 # Resolve the selected tool to an absolute host path. Prints the path and
 # returns 0, or prints an error and returns 1 when the tool is not installed.
@@ -212,7 +232,7 @@ bwrap_prepare_base() {
 
   # 1. System toolchain, read-only.
   local d
-  for d in /usr /bin /sbin /lib /lib64 /lib32 /etc /opt /nix; do
+  for d in "${BWRAP_SYSTEM_ROOTS[@]}"; do
     [[ -e "$d" ]] && BWRAP_BASE_ARGS+=(--ro-bind "$d" "$d")
   done
 
