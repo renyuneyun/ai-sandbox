@@ -1219,8 +1219,9 @@ configure_auto_mounts
 assert_eq "lang cache: mounts.enabled=false disables caches" "0" "${#EXTRA_MOUNT_VOLUME_ARGS[@]}"
 SANDBOX_EXTRA_MOUNTS_ENABLED=true
 
-# Seatbelt uses the macOS cache locations (Library/Caches, Library/pnpm).
-mkdir -p "$CACHE_DIR/Library/Caches/pip" "$CACHE_DIR/Library/pnpm/store"
+# Seatbelt uses the macOS cache locations (Library/Caches, Library/pnpm), except
+# for uv, which is XDG-style on macOS and lives under ~/.cache/uv.
+mkdir -p "$CACHE_DIR/Library/Caches/pip" "$CACHE_DIR/Library/pnpm/store" "$CACHE_DIR/.cache/uv"
 reset_auto_mounts
 SANDBOX_LANGUAGE_CACHES_ENABLED=true
 RUNTIME=seatbelt
@@ -1232,6 +1233,12 @@ CACHE_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
 [[ "$CACHE_JOINED" == *"<-v><$CACHE_DIR/Library/pnpm/store:/home/tester/.local/share/pnpm/store:rw>"* ]] &&
   ok "lang cache: seatbelt uses the macOS pnpm store" ||
   bad "lang cache: seatbelt uses the macOS pnpm store ($CACHE_JOINED)"
+[[ "$CACHE_JOINED" == *"<-v><$CACHE_DIR/.cache/uv:/home/tester/.cache/uv:rw>"* ]] &&
+  ok "lang cache: seatbelt uses the XDG uv cache" ||
+  bad "lang cache: seatbelt uses the XDG uv cache ($CACHE_JOINED)"
+[[ "$CACHE_JOINED" != *"Library/Caches/uv"* ]] &&
+  ok "lang cache: seatbelt does not expect a Library/Caches uv cache" ||
+  bad "lang cache: seatbelt does not expect a Library/Caches uv cache ($CACHE_JOINED)"
 
 # A workspace symlink into an auto-mounted cache is already visible: it is not
 # re-mounted read-only over the writable cache.

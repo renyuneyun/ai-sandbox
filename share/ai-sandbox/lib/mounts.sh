@@ -174,6 +174,8 @@ _language_cache_catalog() {
     seatbelt)
       # macOS defaults: XDG-style caches live under ~/Library/Caches for
       # appdirs-based tools, with pnpm/Yarn using their own macOS locations.
+      # uv is the exception: it is XDG-style on macOS too, so it stays under
+      # ${XDG_CACHE_HOME:-$HOME/.cache}/uv like on Linux.
       cache="$HOME/Library/Caches"
       printf '%s|%s\n' \
         "$HOME/.npm"                     ".npm" \
@@ -181,7 +183,7 @@ _language_cache_catalog() {
         "$HOME/.yarn/berry/cache"        ".yarn/berry/cache" \
         "$HOME/Library/pnpm/store"       ".local/share/pnpm/store" \
         "$cache/pip"                     ".cache/pip" \
-        "$cache/uv"                      ".cache/uv" \
+        "${XDG_CACHE_HOME:-$HOME/.cache}/uv" ".cache/uv" \
         "$cache/pypoetry"                ".cache/pypoetry" \
         "$HOME/.cargo/registry"          ".cargo/registry" \
         "$HOME/.cargo/git"               ".cargo/git" \
