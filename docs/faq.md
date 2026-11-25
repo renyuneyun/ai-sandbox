@@ -35,7 +35,7 @@ This isolates `locks/`, `prompt-history.jsonl`, `model.json`, and service metada
 
 ## Does the sandbox share package caches with the host?
 
-Yes, by default. Besides the selected tool's own cache (OpenCode's `~/.cache/opencode`), `mounts.language_caches` mounts a curated catalog of well-known host package caches (npm's `~/.npm`, pip/uv/Poetry caches, Cargo's registry/git caches, Go's module/build caches, Gradle, Maven, Composer, Bundler, Playwright browsers, and more), so installs in the sandbox reuse the host's downloads. The default `mounts.language_caches.mode: rw` lets sandbox installs update the host cache; `ro` reuses existing entries without writes. Only directories that already exist on the host are mounted.
+Yes, by default. Besides the selected tool's own cache (OpenCode's `~/.cache/opencode`), `mounts.language_caches` mounts a curated catalog of well-known host package caches (npm's `~/.npm`, pip/uv/Poetry caches (uv stays XDG-style at `${XDG_CACHE_HOME:-~/.cache}/uv` even on macOS), Cargo's registry/git caches, Go's module/build caches, Gradle, Maven, Composer, Bundler, Playwright browsers, and more), so installs in the sandbox reuse the host's downloads. The default `mounts.language_caches.mode: rw` lets sandbox installs update the host cache; `ro` reuses existing entries without writes. Only directories that already exist on the host are mounted.
 
 The catalog is deliberately limited to package/language downloads. If you want every tool's cache, enable the separate, broader `mounts.xdg_cache`, which mounts `${XDG_CACHE_HOME:-~/.cache}` as a whole (off by default).
 
