@@ -446,9 +446,11 @@ configure_tool() {
       OPENCODE_CONFIG_PASSTHROUGH="$(resolve OPENCODE_CONFIG_PASSTHROUGH .opencode.config_passthrough true)"
       OPENCODE_DATA_PASSTHROUGH="$(resolve OPENCODE_DATA_PASSTHROUGH .opencode.data_passthrough true)"
       OPENCODE_CACHE_PASSTHROUGH="$(resolve OPENCODE_CACHE_PASSTHROUGH .opencode.cache_passthrough true)"
+      OPENCODE_STATE_PASSTHROUGH="$(resolve OPENCODE_STATE_PASSTHROUGH .opencode.state_passthrough true)"
       OPENCODE_CONFIG_DIR="$(resolve OPENCODE_CONFIG_DIR .opencode.config_dir "$HOME/.config/opencode")"
       OPENCODE_DATA_DIR="$(resolve OPENCODE_DATA_DIR .opencode.data_dir "$HOME/.local/share/opencode")"
       OPENCODE_CACHE_DIR="$(resolve OPENCODE_CACHE_DIR .opencode.cache_dir "$HOME/.cache/opencode")"
+      OPENCODE_STATE_DIR="$(resolve OPENCODE_STATE_DIR .opencode.state_dir "${XDG_STATE_HOME:-$HOME/.local/state}/opencode")"
       if [[ "$OPENCODE_CONFIG_PASSTHROUGH" == "true" && -d "$OPENCODE_CONFIG_DIR" ]]; then
         TOOL_VOLUME_ARGS+=(-v "$OPENCODE_CONFIG_DIR:${SANDBOX_HOME}/.config/opencode")
       fi
@@ -461,6 +463,13 @@ configure_tool() {
       # (GitHub URL rewrite) would otherwise block.
       if [[ "$OPENCODE_CACHE_PASSTHROUGH" == "true" && -d "$OPENCODE_CACHE_DIR" ]]; then
         TOOL_VOLUME_ARGS+=(-v "$OPENCODE_CACHE_DIR:${SANDBOX_HOME}/.cache/opencode")
+      fi
+      # State (locks, prompt-input history, model preference, TUI tabs) is a
+      # per-user path like the other three. Sharing it makes a sandbox behave
+      # like an ordinary host OpenCode; the mount lands after the bwrap home
+      # layer so it also wins under --read-home.
+      if [[ "$OPENCODE_STATE_PASSTHROUGH" == "true" && -d "$OPENCODE_STATE_DIR" ]]; then
+        TOOL_VOLUME_ARGS+=(-v "$OPENCODE_STATE_DIR:${SANDBOX_HOME}/.local/state/opencode")
       fi
       [[ -n "${ANTHROPIC_API_KEY:-}" ]] &&
         TOOL_ENV_ARGS+=(-e ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY")
