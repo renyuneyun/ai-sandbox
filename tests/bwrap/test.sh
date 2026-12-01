@@ -170,6 +170,15 @@ mkdir -p "$TMP/stub"
 cat > "$TMP/stub/bwrap" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\0' "$@" > "$BWRAP_ARGS_OUT"
+# The launcher's exit trap deletes its generated gitconfig, so preserve the
+# copy the argv points at for the content assertions below.
+prev=""
+for a in "$@"; do
+    if [[ "$a" == /run/ai-sandbox/gitconfig && -n "$prev" ]]; then
+        cp -- "$prev" "$BWRAP_ARGS_OUT.gitconfig" 2>/dev/null || true
+    fi
+    prev="$a"
+done
 exit 0
 EOF
 cat > "$TMP/stub/opencode" <<'EOF'
@@ -234,7 +243,7 @@ fi
 
 # The generated system config must block pushes only: pushInsteadOf (not
 # insteadOf, which would break clone/fetch) plus the push-rejecting ssh wrapper.
-GITCONFIG_PATH="$(tr '\0' '\n' < "$ARGS3" | grep -B1 -x "/run/ai-sandbox/gitconfig" | head -1)"
+GITCONFIG_PATH="$ARGS3.gitconfig"
 if [[ -f "$GITCONFIG_PATH" ]]; then
     ok "bwrap generated gitconfig file exists"
 else
