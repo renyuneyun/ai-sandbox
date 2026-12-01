@@ -54,8 +54,8 @@ bwrap_prepare_env() {
 bwrap_assemble() {  # TOOL_PATH ARGS...
   local tool_path="$1"; shift
   BWRAP_HOST_PATH="${PATH}"
-  bwrap_prepare_base
-  bwrap_prepare_git || return 1
+  bwrap_prepare_base || return 1
+  bwrap_prepare_git || { bwrap_cleanup_session; return 1; }
   # GIT_POLICY_VOLUME_ARGS and BROWSER_VOLUME_ARGS target /etc/ai-sandbox, which
   # is inside the read-only /etc bind; translate everything else generically and
   # relocate those two under the writable /run/ai-sandbox.
@@ -107,7 +107,7 @@ run_bwrap_agent() {
   done
 
   bwrap_assemble "$tool_path" "${tool_args[@]}" "${TOOL_USER_ARGS[@]}" || return 2
-  bwrap "${BWRAP_ALL_ARGS[@]}"
+  bwrap_run "${BWRAP_ALL_ARGS[@]}"
 }
 
 # Probe whether the bwrap backend can run on this host. Returns 0 and prints
@@ -206,11 +206,79 @@ bwrap_home_layer_path() {
   printf '%s/ai-sandbox/runtime/bwrap/%s/home' "${XDG_STATE_HOME:-$HOME/.local/state}" "${hash:0:12}"
 }
 
+# Directory holding the per-session overlay upper/work pairs used by
+# --read-home. It sits next to the persistent workspace layer so all of a
+# workspace's overlay data lives together under the state dir.
+bwrap_sessions_base() {
+  printf '%s/sessions' "$(dirname "$(bwrap_home_layer_path)")"
+}
+
+# Start time of PID (the 22nd field of /proc/PID/stat), paired with the pid to
+# identify a session-layer owner without being fooled by PID reuse.
+bwrap_proc_starttime() {  # PID
+  local stat
+  stat="$(sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null)" || return 1
+  [[ -n "$stat" ]] || return 1
+  printf '%s' "$stat" | awk '{print $20}'
+}
+
+# Record PID as the owner of the current session layer. The layer is reclaimed
+# once that process is gone (see bwrap_prune_sessions).
+bwrap_session_owner() {  # PID
+  local start
+  [[ -n "${BWRAP_SESSION_DIR:-}" ]] || return 0
+  start="$(bwrap_proc_starttime "$1" 2>/dev/null || true)"
+  printf '%s %s\n' "$1" "$start" > "$BWRAP_SESSION_DIR/pid"
+}
+
+# Reclaim per-session layers whose owner is gone (crash, SIGKILL). A live owner
+# keeps its directory; the pid's start time disambiguates reused pids.
+bwrap_prune_sessions() {
+  local base d pid start current
+  base="$(bwrap_sessions_base)"
+  [[ -d "$base" ]] || return 0
+  for d in "$base"/*; do
+    [[ -d "$d" ]] || continue
+    pid=""; start=""
+    IFS=' ' read -r pid start < "$d/pid" 2>/dev/null || true
+    if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
+      rm -rf -- "$d"
+      continue
+    fi
+    current="$(bwrap_proc_starttime "$pid" 2>/dev/null || true)"
+    if [[ -z "$current" ]]; then
+      # No /proc (or the pid is gone); keep it only if the pid still exists.
+      kill -0 "$pid" 2>/dev/null && continue
+    elif [[ "$current" == "$start" ]]; then
+      continue
+    fi
+    rm -rf -- "$d"
+  done
+}
+
+# Remove a per-session overlay directory (the current one by default).
+bwrap_cleanup_session() {  # [DIR]
+  local dir="${1:-${BWRAP_SESSION_DIR:-}}"
+  [[ -n "$dir" ]] || return 0
+  rm -rf -- "$dir"
+  [[ "$dir" == "${BWRAP_SESSION_DIR:-}" ]] && BWRAP_SESSION_DIR=""
+  return 0
+}
+
+# Run bwrap in the foreground and then discard its per-session layer, keeping
+# bwrap's exit status. Used by interactive runs and `serve attach`.
+bwrap_run() {  # ARGS...
+  local rc=0
+  bwrap "$@" || rc=$?
+  bwrap_cleanup_session
+  return "$rc"
+}
+
 # Assemble the bwrap-specific base arguments: namespaces, the read-only system
 # allowlist, the layered $HOME, the per-user toolchain allowlist, the secret deny
 # list, and the runtime directories. Later binds win, so the home layer precedes
 # the per-user/tool-config binds that must land inside it. Populates
-# BWRAP_BASE_ARGS and BWRAP_LAYER_DIR / BWRAP_WORK_DIR.
+# BWRAP_BASE_ARGS, BWRAP_LAYER_DIR, and (with read-home) BWRAP_SESSION_DIR.
 bwrap_prepare_base() {
   # NOTE: no --new-session here. setsid() would detach the sandbox from the
   # terminal's controlling session/foreground process group, so the agent would
@@ -222,8 +290,8 @@ bwrap_prepare_base() {
   BWRAP_BASE_ARGS=(--unshare-all --share-net)
   [[ "${BWRAP_DETACHED:-false}" == "true" ]] || BWRAP_BASE_ARGS+=(--die-with-parent)
   BWRAP_LAYER_DIR="$(bwrap_home_layer_path)"
-  BWRAP_WORK_DIR="$(dirname "$BWRAP_LAYER_DIR")/work"
   BWRAP_HOME="${BWRAP_HOME:-$HOME}"
+  bwrap_prune_sessions
 
   # A writable directory in the sandbox's tmpfs root for generated files
   # (git wrapper, system gitconfig, git policy, MCP config) that must not be
@@ -265,9 +333,35 @@ bwrap_prepare_base() {
   BWRAP_BASE_ARGS+=(--proc /proc --dev /dev --tmpfs /tmp --dir /tmp)
 
   # 3. Home: a persistent per-workspace layer (writes never touch the real home).
-  mkdir -p "$BWRAP_LAYER_DIR" "$BWRAP_WORK_DIR"
+  mkdir -p "$BWRAP_LAYER_DIR" || {
+    launcher_error "cannot create the bwrap home layer under $BWRAP_LAYER_DIR"
+    return 1
+  }
   if [[ "$READ_HOME" == "true" ]]; then
-    BWRAP_BASE_ARGS+=(--overlay-src "$HOME" --overlay "$BWRAP_LAYER_DIR" "$BWRAP_WORK_DIR" "$HOME")
+    # overlayfs attaches an upperdir to exactly one live mount, so the shared
+    # persistent layer cannot be the upper: a second read-home session (another
+    # window, or `serve` plus an interactive run) would fail with EBUSY. Give
+    # each session its own writable upper over the real home instead; session
+    # writes are discarded when the session ends. The persistent layer is not a
+    # lower because it lives under the real home by default, and overlayfs
+    # rejects nested lower layers.
+    local sessions
+    sessions="$(bwrap_sessions_base)"
+    mkdir -p "$sessions" || { launcher_error "cannot create the bwrap session layer under $sessions"; return 1; }
+    BWRAP_SESSION_DIR="$(mktemp -d "$sessions/session.XXXXXX")" || {
+      launcher_error "cannot create the bwrap session layer under $sessions"
+      return 1
+    }
+    mkdir -p "$BWRAP_SESSION_DIR/home" "$BWRAP_SESSION_DIR/work" || {
+      bwrap_cleanup_session
+      launcher_error "cannot populate the bwrap session layer under $BWRAP_SESSION_DIR"
+      return 1
+    }
+    bwrap_session_owner "$$"
+    BWRAP_BASE_ARGS+=(
+      --overlay-src "$HOME"
+      --overlay "$BWRAP_SESSION_DIR/home" "$BWRAP_SESSION_DIR/work" "$HOME"
+    )
   else
     BWRAP_BASE_ARGS+=(--bind "$BWRAP_LAYER_DIR" "$HOME")
   fi

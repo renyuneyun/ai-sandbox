@@ -36,7 +36,8 @@ OPTIONS:
   --runtime <auto|docker|bwrap|seatbelt>
                                    Sandbox backend (default: auto; see
                                    ai-sandbox --help).
-  --read-home                      bwrap only: make the whole real home readable.
+  --read-home                      bwrap only: make the whole real home readable
+                                   (per-session writes, discarded at exit).
   --mount <HOST[:CONTAINER[:FLAGS]]>
                                    Extra sandbox path (repeatable; :rw to write).
   --hostname <ADDRESS|all|lo>      Server bind address (default: all / 0.0.0.0).
@@ -893,13 +894,19 @@ serve_start_host() {
   for ((i=0; i<100; i++)); do [[ -s "$pgidfile" ]] && break; sleep 0.02; done
   SERVE_PGID="$(cat "$pgidfile" 2>/dev/null || true)"
   if [[ -z "$SERVE_PGID" ]]; then
+    bwrap_cleanup_session
     launcher_error "failed to start the $RUNTIME server; see $log"
     return 1
   fi
+  # The detached bwrap (setsid's sh execs it) now owns the read-home session
+  # layer; record it so pruning and `serve stop` can reclaim it.
+  [[ -n "${BWRAP_SESSION_DIR:-}" ]] && bwrap_session_owner "$SERVE_PGID"
   SERVE_STARTED=true
 
   # Record the server before probing so a never-ready server is still
   # recognizable and removable with 'serve stop'.
+  local -a state_extra=()
+  [[ -n "${BWRAP_SESSION_DIR:-}" ]] && state_extra+=("home_session=$BWRAP_SESSION_DIR")
   if ! serve_state_write \
     "runtime=$RUNTIME" \
     "package=$SERVER_PACKAGE" \
@@ -907,7 +914,8 @@ serve_start_host() {
     "hostname=$SERVE_HOSTNAME" \
     "workspace=$WORKSPACE_DIR" \
     "pgid=$SERVE_PGID" \
-    "pw_var=$pw_var"; then
+    "pw_var=$pw_var" \
+    "${state_extra[@]}"; then
     launcher_error "failed to record server state under $SERVE_STATE_DIR"
     return 1
   fi
@@ -937,7 +945,8 @@ serve_running_url() {
 }
 
 # Stop a detached host server: signal its recorded process group, escalate to
-# SIGKILL if it lingers, then remove the state directory.
+# SIGKILL if it lingers, then remove the state directory and the read-home
+# session layer it owned.
 serve_stop_host() {
   local pgid; pgid="$(serve_state_get pgid 2>/dev/null || true)"
   SERVE_STOP_WAS_RUNNING=false
@@ -959,13 +968,23 @@ serve_stop_host() {
       kill -0 -- "-$pgid" 2>/dev/null && return 1
     fi
   fi
+  local home_session sessions_base
+  home_session="$(serve_state_get home_session 2>/dev/null || true)"
+  if [[ -n "$home_session" ]]; then
+    sessions_base="$(bwrap_sessions_base)"
+    # Only delete a path this launcher created; never trust the record blindly.
+    case "$home_session" in
+      "$sessions_base"/*) rm -rf -- "$home_session" ;;
+    esac
+  fi
   rm -rf -- "$SERVE_STATE_DIR" || return 1
   SERVE_STATE_DIR=""
   return 0
 }
 
 # Open a TUI against a running host server, in a second interactive sandbox
-# that shares the workspace (and, for bwrap, the home layer).
+# that shares the workspace (and, for bwrap, the persistent home layer as a
+# read-only lower; this attach session has its own writable layer).
 serve_attach_host() {
   local attach_host="$SERVE_HOSTNAME"
   [[ "$attach_host" == "0.0.0.0" ]] && attach_host=127.0.0.1
@@ -989,12 +1008,13 @@ serve_attach_host() {
         BWRAP_SERVER_PASSWORD_FILE="$pwfile"
         bwrap_assemble /bin/sh -c \
           "export ${SERVE_PW_VAR}=\"\$(cat /run/ai-sandbox/server-password)\"; exec \"\$0\" \"\$@\"" \
-          "$tool_path" "${attach_args[@]}"
+          "$tool_path" "${attach_args[@]}" || return 2
       else
-        bwrap_assemble "$tool_path" "${attach_args[@]}"
+        bwrap_assemble "$tool_path" "${attach_args[@]}" || return 2
       fi
       progress_stop
-      exec bwrap "${BWRAP_ALL_ARGS[@]}"
+      bwrap_run "${BWRAP_ALL_ARGS[@]}"
+      return $?
       ;;
     seatbelt)
       seatbelt_available || return 2

@@ -41,14 +41,14 @@ The cache warm-up, the cleanup container, the per-UID `ai-agent-home` volume, an
 Binds are applied in order (later wins):
 
 1. System toolchain read-only.
-2. `$HOME` bound to the persistent per-workspace layer (writes never touch the real home).
+2. `$HOME` bound to the persistent per-workspace layer (writes never touch the real home). With `--read-home`, a **per-session** overlay instead, using the real home as the read-only lower layer.
 3. Per-user toolchain directories (`.nvm`, `.cargo`, ...) and configured `bwrap.passthrough` paths read-only (or `:rw`).
 4. Tool-config passthrough directories read-write (the same arrays the Docker backend mounts).
 5. The workspace read-write.
 6. `mounts.language_caches` host cache dirs (on by default; `rw` binds, or `ro` when configured), the whole `mounts.xdg_cache` root when enabled, then `mounts.extra` / auto-detected mounts.
 7. Secret `bwrap.deny` paths shadowed (read-home mode only).
 
-With `--read-home`, step 2 is an overlayfs whose lower layer is the real home and whose upper is the same layer, so the real home is readable but writes still land in the layer. The home layer lives under `${XDG_STATE_HOME:-~/.local/state}/ai-sandbox/runtime/bwrap/<hash>/home`.
+With `--read-home`, step 2 is an overlayfs whose lower layer is the real home and whose upper/work dirs are unique to the session (`…/bwrap/<hash>/sessions/session.XXXXXX`), so the real home is readable, writes still land in the session layer, and two sessions for the same workspace cannot collide. Overlayfs attaches an upperdir to one live mount only, so a shared upper (or a shared persistent layer used as the upper) would make the second session fail with `EBUSY`; that is why the upper is per-session. The trade-off is that a read-home session's `$HOME` writes are discarded when it ends — the persistent per-workspace layer (`${XDG_STATE_HOME:-~/.local/state}/ai-sandbox/runtime/bwrap/<hash>/home`, used without read-home, and a stable path contract) is not in the overlay because it lives under the real home, and overlayfs rejects nested lower layers. Dead session layers (a SIGKILLed launcher) are reclaimed by owner-pid pruning on the next run; normal runs remove theirs on exit, and `serve stop` removes a detached server's.
 
 ### Seatbelt profile model
 
@@ -68,7 +68,7 @@ OpenCode state splits across four paths: config, data (session DB, auth), cache,
 
 | Backend | OpenCode state (`locks/`, prompt history, `model.json`, `service.json`) | Session DB, config, cache, auth |
 |---|---|---|
-| `bwrap` | Per-workspace `$HOME` layer → isolated, persistent under `${XDG_STATE_HOME:-~/.local/state}/ai-sandbox/runtime/bwrap/<hash>/home` | Shared host paths |
+| `bwrap` | Per-workspace `$HOME` layer → isolated, persistent under `${XDG_STATE_HOME:-~/.local/state}/ai-sandbox/runtime/bwrap/<hash>/home`. With `--read-home`, a per-session layer instead (isolated, discarded at exit). | Shared host paths |
 | `docker` | Shared per-UID `ai-agent-home` volume, persistent across containers | Shared host paths |
 | `seatbelt` | Real `${XDG_STATE_HOME:-~/.local/state}/opencode` → shared with the host OpenCode and every concurrent sandbox session | Shared host paths |
 
@@ -81,10 +81,10 @@ User-facing implications and the per-session state-isolation recipe are in [faq.
 `serve start|stop|attach` and `openchamber start|stop` work under all three backends; the Docker path is unchanged. Under a host-native backend the server runs the **host's** OpenCode inside a detached sandbox:
 
 - The server is launched detached with its own process group and its PGID is recorded. `host_detach` prefers `setsid` and falls back to bash monitor mode on macOS (which has no `setsid`). `--die-with-parent` is omitted for bwrap; Seatbelt has no such flag. `serve stop` signals that group (SIGTERM, then SIGKILL), which reaches the sandboxed server even under bwrap's PID isolation.
-- A host-server record, `serve.state`, is written under the per-user state dir (`…/ai-sandbox/serve/<name>/serve.state`) with `runtime`, `package`, `port`, `hostname`, `workspace`, `pgid`, and `pw_var`. Its **presence marks a host server** (either backend); when it is absent, `stop`/`attach` use the Docker container labels exactly as before, so `oc-sandbox serve stop` (with no `--runtime`) still stops a host server. The `runtime` key tells `attach` which backend to rebuild; `oc-sandbox list` shows it in `BACKEND`. Both backends record the workspace path: Docker uses `ai-sandbox.serve.{port,hostname,package,workspace}` labels, host servers the matching `serve.state` keys. A host OpenChamber UI started by `openchamber start` records `openchamber.state` (`port`, `host`, `workspace`, `server`) in the same per-workspace directory; `openchamber stop` removes it, and `oc-sandbox list` shows it as an `openchamber` row linked to its server.
+- A host-server record, `serve.state`, is written under the per-user state dir (`…/ai-sandbox/serve/<name>/serve.state`) with `runtime`, `package`, `port`, `hostname`, `workspace`, `pgid`, `pw_var`, and (for a read-home bwrap server) `home_session`. Its **presence marks a host server** (either backend); when it is absent, `stop`/`attach` use the Docker container labels exactly as before, so `oc-sandbox serve stop` (with no `--runtime`) still stops a host server. The `runtime` key tells `attach` which backend to rebuild; `oc-sandbox list` shows it in `BACKEND`. Both backends record the workspace path: Docker uses `ai-sandbox.serve.{port,hostname,package,workspace}` labels, host servers the matching `serve.state` keys. A host OpenChamber UI started by `openchamber start` records `openchamber.state` (`port`, `host`, `workspace`, `server`) in the same per-workspace directory; `openchamber stop` removes it, and `oc-sandbox list` shows it as an `openchamber` row linked to its server.
 - The server password is written to a `0600` file in the state dir (bound read-only under bwrap / read from its real path under Seatbelt) and read into the environment by an inner `sh -c` immediately before `exec`; `bwrap --setenv`/argv would otherwise expose it. The Docker path keeps forwarding by name (`-e NAME`); in all cases the value never appears in argv.
 - The readiness probe runs on the host against loopback, using Node with the password from the environment, or `curl --netrc-file` as a fallback.
-- `serve attach` opens a TUI in a second sandbox sharing the same workspace (and bwrap's home layer), rebuilding the recorded backend from `serve.state`. Generated files for a detached server (`profile.sb`, wrapper/gitconfig, credential file, `server.log`, `server.pgid`) live in the state dir so `serve stop` removes them.
+- `serve attach` opens a TUI in a second sandbox sharing the same workspace, rebuilding the recorded backend from `serve.state`. Under bwrap each session (the server and each attach) has its own writable `$HOME` overlay; with `--read-home` this is what lets both run at the same time. Generated files for a detached server (`profile.sb`, wrapper/gitconfig, credential file, `server.log`, `server.pgid`, and the path of its read-home session layer) live in the state dir, or are recorded there, so `serve stop` removes them.
 - Version pins are ignored (the host tool is used), matching interactive host runs; the v1/v2 command and health shape follow the installed version, and OpenCode's own log plus the state dir's `server.log` carry diagnostics.
 - Stop/attach skip runtime selection: an unavailable configured backend must not block cleanup or attaching.
 

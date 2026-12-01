@@ -1953,8 +1953,38 @@ if declare -F bwrap_prepare_base >/dev/null; then
   READ_HOME=true
   bwrap_prepare_base
   BASE_JOINED="$(printf '<%s>' "${BWRAP_BASE_ARGS[@]}")"
-  [[ "$BASE_JOINED" == *"<--overlay-src><$HOME>"* && "$BASE_JOINED" == *"<--overlay>"* ]] &&
-    ok "bwrap base: read-home uses overlay lower" || bad "bwrap base: read-home overlay ($BASE_JOINED)"
+  SESSION_ONE="${BWRAP_SESSION_DIR:-}"
+  [[ -n "$SESSION_ONE" && "$SESSION_ONE" == "$(bwrap_sessions_base)/"* ]] &&
+    ok "bwrap base: read-home upper is a per-session layer" ||
+    bad "bwrap base: read-home session dir ($SESSION_ONE)"
+  [[ "$BASE_JOINED" == *"<--overlay-src><$HOME><--overlay><$SESSION_ONE/home><$SESSION_ONE/work><$HOME>"* ]] &&
+    ok "bwrap base: read-home overlays the real home with the session layer" ||
+    bad "bwrap base: read-home overlay ($BASE_JOINED)"
+  [[ "$BASE_JOINED" != *"<--overlay-src><$BWRAP_LAYER_DIR>"* ]] &&
+    ok "bwrap base: the nested persistent layer is not a second lower" ||
+    bad "bwrap base: nested persistent layer used as lower ($BASE_JOINED)"
+  [[ "$BASE_JOINED" != *"<--overlay><$BWRAP_LAYER_DIR>"* ]] &&
+    ok "bwrap base: the shared layer is not the overlay upper" ||
+    bad "bwrap base: shared layer used as overlay upper ($BASE_JOINED)"
+  bwrap_prepare_base
+  [[ "${BWRAP_SESSION_DIR:-}" != "$SESSION_ONE" ]] &&
+    ok "bwrap base: every read-home run gets a distinct session layer" ||
+    bad "bwrap base: session layers collide ($BWRAP_SESSION_DIR)"
+  bwrap_cleanup_session "$SESSION_ONE"
+  [[ ! -e "$SESSION_ONE" ]] &&
+    ok "bwrap cleanup: session layer removed" ||
+    bad "bwrap cleanup: session layer kept ($SESSION_ONE)"
+  # Pruning must reclaim layers left by dead sessions without touching a live
+  # owner's layer (pid + start time avoid PID-reuse mistakes).
+  DEAD_SESSION="$(bwrap_sessions_base)/dead-owner"
+  LIVE_SESSION="$(bwrap_sessions_base)/live-owner"
+  mkdir -p "$DEAD_SESSION" "$LIVE_SESSION"
+  printf '999999 0\n' > "$DEAD_SESSION/pid"
+  printf '%s %s\n' "$$" "$(bwrap_proc_starttime "$$")" > "$LIVE_SESSION/pid"
+  bwrap_prune_sessions
+  [[ ! -e "$DEAD_SESSION" && -d "$LIVE_SESSION" ]] &&
+    ok "bwrap prune: dead session layers are reclaimed, live ones kept" ||
+    bad "bwrap prune: dead=$([[ -e "$DEAD_SESSION" ]] && echo kept || echo gone) live=$([[ -d "$LIVE_SESSION" ]] && echo kept || echo gone)"
 
   SANDBOX_BWRAP_DENY=$"$HOME/.ssh
 /definitely/missing"

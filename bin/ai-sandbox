@@ -44,8 +44,8 @@ OPTIONS:
                                    Linux. bwrap and seatbelt run the host's own
                                    toolchain; Docker re-acquires it in an image.
   --read-home                      bwrap only: make the whole real home
-                                   readable (writes still go to a per-workspace
-                                   layer). Default: off.
+                                   readable. Writes go to a per-session overlay
+                                   that is discarded at exit. Default: off.
   --mount <HOST[:SANDBOX_PATH[:MODE]]>
                                    Extra host path to make available in the
                                    sandbox (repeatable). MODE defaults to ro;

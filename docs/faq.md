@@ -8,7 +8,7 @@ What they share depends on the backend:
 
 - **Config, data, and cache** (config files, the session database, auth, plugins) are shared host paths under every backend. Sessions started in one sandbox therefore appear in the others, and the same model credentials are used.
 - **OpenCode state** (locks, prompt history, model preference, service metadata):
-  - `bwrap` keeps it in a per-workspace home layer, so it is isolated per workspace.
+  - `bwrap` keeps it in a per-workspace home layer, so it is isolated per workspace. With `--read-home`, each session gets its own writable layer over the real home, so state is isolated per session and discarded at exit (see below).
   - `docker` keeps it in the shared per-UID `ai-agent-home` volume.
   - `seatbelt` uses the real `~/.local/state/opencode`, shared with the host OpenCode and every concurrent Seatbelt session.
 
@@ -32,6 +32,8 @@ XDG_STATE_HOME="$state" asb --tool opencode ~/code/my-project
 ```
 
 This isolates `locks/`, `prompt-history.jsonl`, `model.json`, and service metadata. The session database, config, cache, and auth remain shared. `XDG_STATE_HOME` also relocates ai-sandbox's own per-user state for that launch (serve records, bwrap's home layer). Use `bwrap` when you need per-workspace state isolation.
+
+`bwrap --read-home` is already concurrency-safe: every read-home session overlays the real home with its own writable layer (overlayfs allows only one live mount per upperdir), so concurrent sessions in one workspace coexist. That layer is temporary: a `$HOME` write made in a read-home session — including OpenCode's state directory there — is discarded when the session exits. Use bwrap without `--read-home` when those writes need to persist, or `--mount PATH:rw` for specific host paths.
 
 ## Does the sandbox share package caches with the host?
 
