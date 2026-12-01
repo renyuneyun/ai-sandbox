@@ -85,9 +85,9 @@ codex:
 opencode:
   # OpenCode version to run inside the container. 1.x selects the legacy
   # opencode-ai package; 2.x selects @opencode/cli.
-  # v2 uses --standalone so each TUI starts a private server. The existing
-  # config and data mounts remain shared; concurrent access to OpenCode's
-  # data store is not isolated per workspace.
+  # v2 uses --standalone so each TUI starts a private server. The config,
+  # data, cache, and state mounts are shared; concurrent access to OpenCode's
+  # stores is not isolated per workspace.
   # Default: installed host OpenCode version, or v1 if none is installed.
   # version: "2.0.18"
 
@@ -105,13 +105,22 @@ opencode:
   # plugin, which the git policy (GitHub URL rewrite) blocks. Default: true.
   # cache_passthrough: true
 
+  # When false, host ${XDG_STATE_HOME:-~/.local/state}/opencode (locks,
+  # prompt-input history, model preference, TUI tabs) is not mounted; bwrap
+  # then keeps it in the per-workspace home layer and Docker in the
+  # ai-agent-home volume. Seatbelt always uses the real host path, so this
+  # toggle has no effect there. Default: true.
+  # state_passthrough: true
+
   # Custom host paths mounted at ${SANDBOX_HOME}/.config/opencode,
-  # ${SANDBOX_HOME}/.local/share/opencode and ${SANDBOX_HOME}/.cache/opencode
-  # respectively.
-  # Default: ~/.config/opencode, ~/.local/share/opencode and ~/.cache/opencode.
+  # ${SANDBOX_HOME}/.local/share/opencode, ${SANDBOX_HOME}/.cache/opencode,
+  # and ${SANDBOX_HOME}/.local/state/opencode respectively.
+  # Default: ~/.config/opencode, ~/.local/share/opencode, ~/.cache/opencode,
+  # and ${XDG_STATE_HOME:-~/.local/state}/opencode.
   # config_dir: /path/to/custom/.config/opencode
   # data_dir: /path/to/custom/.local/share/opencode
   # cache_dir: /path/to/custom/.cache/opencode
+  # state_dir: /path/to/custom/.local/state/opencode
 
 openchamber:
   # Settings for 'oc-sandbox openchamber start|stop', which starts the sandboxed
