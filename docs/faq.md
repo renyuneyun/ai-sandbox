@@ -33,7 +33,9 @@ XDG_STATE_HOME="$state" asb --tool opencode ~/code/my-project
 
 This isolates `locks/`, `prompt-history.jsonl`, `model.json`, and service metadata. The session database, config, cache, and auth remain shared. `XDG_STATE_HOME` also relocates ai-sandbox's own per-user state for that launch (serve records, bwrap's home layer). Use `bwrap` when you need per-workspace state isolation.
 
-`bwrap --read-home` is already concurrency-safe: every read-home session overlays the real home with its own writable layer (overlayfs allows only one live mount per upperdir), so concurrent sessions in one workspace coexist. That layer is temporary: a `$HOME` write made in a read-home session — including OpenCode's state directory there — is discarded when the session exits. Use bwrap without `--read-home` when those writes need to persist, or `--mount PATH:rw` for specific host paths.
+`bwrap --read-home` is already concurrency-safe: every read-home session overlays the real home with its own writable layer (overlayfs allows only one live mount per upperdir), so concurrent sessions in one workspace coexist. That layer is temporary: its writes are discarded when the session exits. For inspection it lives under the workspace state dir (`~/.local/state/ai-sandbox/runtime/bwrap/<hash>/sessions/`, disk-backed) and the launcher prints its path on exit, so you can see the `$HOME` writes that were discarded (`find <dir>/home`; char-device `0:0` entries are deletions). Remove it when done; do not modify or delete the raw layer from inside a session. Use bwrap without `--read-home` when other writes need to persist, or `--mount PATH:rw` for specific host paths.
+
+On some kernels/filesystems overlayfs rejects a lower directory that contains nested mount points (`EINVAL`). A `$HOME` with bind-mounted subdirectories (for example the home of an already-sandboxed session, with its tool/config cache binds) can hit this; run `--read-home` from a normal host shell, or use Docker, if the launch fails with `Invalid argument`.
 
 ## Does the sandbox share package caches with the host?
 

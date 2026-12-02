@@ -207,56 +207,14 @@ bwrap_home_layer_path() {
 }
 
 # Directory holding the per-session overlay upper/work pairs used by
-# --read-home. It sits next to the persistent workspace layer so all of a
-# workspace's overlay data lives together under the state dir.
+# --read-home. It sits next to the persistent workspace layer under the XDG
+# state dir, so the layers are disk-backed and survive a reboot for inspection.
 bwrap_sessions_base() {
   printf '%s/sessions' "$(dirname "$(bwrap_home_layer_path)")"
 }
 
-# Start time of PID (the 22nd field of /proc/PID/stat), paired with the pid to
-# identify a session-layer owner without being fooled by PID reuse.
-bwrap_proc_starttime() {  # PID
-  local stat
-  stat="$(sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null)" || return 1
-  [[ -n "$stat" ]] || return 1
-  printf '%s' "$stat" | awk '{print $20}'
-}
-
-# Record PID as the owner of the current session layer. The layer is reclaimed
-# once that process is gone (see bwrap_prune_sessions).
-bwrap_session_owner() {  # PID
-  local start
-  [[ -n "${BWRAP_SESSION_DIR:-}" ]] || return 0
-  start="$(bwrap_proc_starttime "$1" 2>/dev/null || true)"
-  printf '%s %s\n' "$1" "$start" > "$BWRAP_SESSION_DIR/pid"
-}
-
-# Reclaim per-session layers whose owner is gone (crash, SIGKILL). A live owner
-# keeps its directory; the pid's start time disambiguates reused pids.
-bwrap_prune_sessions() {
-  local base d pid start current
-  base="$(bwrap_sessions_base)"
-  [[ -d "$base" ]] || return 0
-  for d in "$base"/*; do
-    [[ -d "$d" ]] || continue
-    pid=""; start=""
-    IFS=' ' read -r pid start < "$d/pid" 2>/dev/null || true
-    if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
-      rm -rf -- "$d"
-      continue
-    fi
-    current="$(bwrap_proc_starttime "$pid" 2>/dev/null || true)"
-    if [[ -z "$current" ]]; then
-      # No /proc (or the pid is gone); keep it only if the pid still exists.
-      kill -0 "$pid" 2>/dev/null && continue
-    elif [[ "$current" == "$start" ]]; then
-      continue
-    fi
-    rm -rf -- "$d"
-  done
-}
-
-# Remove a per-session overlay directory (the current one by default).
+# Remove a partially-created session layer after a setup failure. A successfully
+# started session is kept for inspection (see run_bwrap_agent / serve start).
 bwrap_cleanup_session() {  # [DIR]
   local dir="${1:-${BWRAP_SESSION_DIR:-}}"
   [[ -n "$dir" ]] || return 0
@@ -265,12 +223,15 @@ bwrap_cleanup_session() {  # [DIR]
   return 0
 }
 
-# Run bwrap in the foreground and then discard its per-session layer, keeping
-# bwrap's exit status. Used by interactive runs and `serve attach`.
+# Run bwrap in the foreground and report where its read-home writes went. The
+# per-session layer is kept under the workspace state dir after exit so the user
+# can inspect it; remove that directory when it is no longer needed.
 bwrap_run() {  # ARGS...
   local rc=0
   bwrap "$@" || rc=$?
-  bwrap_cleanup_session
+  if [[ -n "${BWRAP_SESSION_DIR:-}" ]]; then
+    printf '%s: read-home writes kept at %s\n' "$PROG" "$BWRAP_SESSION_DIR" >&2
+  fi
   return "$rc"
 }
 
@@ -291,7 +252,6 @@ bwrap_prepare_base() {
   [[ "${BWRAP_DETACHED:-false}" == "true" ]] || BWRAP_BASE_ARGS+=(--die-with-parent)
   BWRAP_LAYER_DIR="$(bwrap_home_layer_path)"
   BWRAP_HOME="${BWRAP_HOME:-$HOME}"
-  bwrap_prune_sessions
 
   # A writable directory in the sandbox's tmpfs root for generated files
   # (git wrapper, system gitconfig, git policy, MCP config) that must not be
@@ -333,18 +293,13 @@ bwrap_prepare_base() {
   BWRAP_BASE_ARGS+=(--proc /proc --dev /dev --tmpfs /tmp --dir /tmp)
 
   # 3. Home: a persistent per-workspace layer (writes never touch the real home).
-  mkdir -p "$BWRAP_LAYER_DIR" || {
-    launcher_error "cannot create the bwrap home layer under $BWRAP_LAYER_DIR"
-    return 1
-  }
   if [[ "$READ_HOME" == "true" ]]; then
     # overlayfs attaches an upperdir to exactly one live mount, so the shared
     # persistent layer cannot be the upper: a second read-home session (another
     # window, or `serve` plus an interactive run) would fail with EBUSY. Give
-    # each session its own writable upper over the real home instead; session
-    # writes are discarded when the session ends. The persistent layer is not a
-    # lower because it lives under the real home by default, and overlayfs
-    # rejects nested lower layers.
+    # each session its own writable upper over the real home instead. It lives
+    # under the state dir (disk-backed, next to the persistent layer) and is kept
+    # for inspection after the session.
     local sessions
     sessions="$(bwrap_sessions_base)"
     mkdir -p "$sessions" || { launcher_error "cannot create the bwrap session layer under $sessions"; return 1; }
@@ -357,12 +312,16 @@ bwrap_prepare_base() {
       launcher_error "cannot populate the bwrap session layer under $BWRAP_SESSION_DIR"
       return 1
     }
-    bwrap_session_owner "$$"
+    printf 'home=%s\nworkspace=%s\n' "$HOME" "$WORKSPACE_DIR" > "$BWRAP_SESSION_DIR/meta"
     BWRAP_BASE_ARGS+=(
       --overlay-src "$HOME"
       --overlay "$BWRAP_SESSION_DIR/home" "$BWRAP_SESSION_DIR/work" "$HOME"
     )
   else
+    mkdir -p "$BWRAP_LAYER_DIR" || {
+      launcher_error "cannot create the bwrap home layer under $BWRAP_LAYER_DIR"
+      return 1
+    }
     BWRAP_BASE_ARGS+=(--bind "$BWRAP_LAYER_DIR" "$HOME")
   fi
 
