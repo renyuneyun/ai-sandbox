@@ -74,10 +74,11 @@ fi
 # --- read-home: per-session writable overlay -----------------------------
 # The real home must be readable, writes must stay out of it, two concurrent
 # sessions for one workspace must both start (the shared persistent layer is a
-# read-only lower, never an overlay upper), and the writable layer is discarded
-# when the session ends.
+# read-only lower, never an overlay upper), and the writable layer lives outside
+# HOME and is kept after exit for inspection.
 RO_HOME="$TMP/rohome"; RO_WS="$TMP/rows"; ROTOOL="$TMP/rotoolbin"
-mkdir -p "$RO_HOME" "$RO_WS" "$ROTOOL"
+RO_RUNTIME="$TMP/runtime"
+mkdir -p "$RO_HOME" "$RO_WS" "$ROTOOL" "$RO_RUNTIME"
 printf 'real-home-value\n' > "$RO_HOME/real-home.txt"
 cat > "$ROTOOL/claude" <<'EOF'
 #!/bin/sh
@@ -93,7 +94,7 @@ sleep "${STUB_SLEEP:-0}"
 EOF
 chmod +x "$ROTOOL/claude"
 ro_run() {  # [ENV=VALUE...]
-    env HOME="$RO_HOME" XDG_STATE_HOME="$RO_HOME/.local/state" \
+    env HOME="$RO_HOME" XDG_STATE_HOME="$RO_HOME/.local/state" XDG_RUNTIME_DIR="$RO_RUNTIME" \
         SANDBOX_UID="$(id -u)" SANDBOX_GID="$(id -g)" SANDBOX_USERNAME="$(id -un)" \
         SANDBOX_CLEANUP=false SANDBOX_PROGRESS=false SANDBOX_PROXY_ENV_PASSTHROUGH=false \
         SANDBOX_BWRAP_PASSTHROUGH="$ROTOOL" SANDBOX_BWRAP_READ_HOME=true \
@@ -111,17 +112,23 @@ if [[ ! -e "$RO_HOME/session-write.txt" ]]; then
 else
     bad "bwrap read-home: write leaked into the real home"
 fi
-RO_LAYER_HOME="$(compgen -G "$RO_HOME/.local/state/ai-sandbox/runtime/bwrap/*/home" | head -1)"
-if [[ -n "$RO_LAYER_HOME" && ! -e "$RO_LAYER_HOME/session-write.txt" ]]; then
-    ok "bwrap read-home: session writes are not persisted in the shared layer"
+RO_SESSIONS_BASE="$RO_RUNTIME/ai-sandbox/home-sessions"
+RO_SESSION_HOME="$(compgen -G "$RO_SESSIONS_BASE/*/session.*/home" | head -1)"
+if [[ -n "$RO_SESSION_HOME" && "$RO_SESSION_HOME" != "$RO_HOME"/* && -f "$RO_SESSION_HOME/session-write.txt" ]]; then
+    ok "bwrap read-home: writes land in a session layer outside HOME"
 else
-    bad "bwrap read-home: session write persisted in the shared layer"
+    bad "bwrap read-home: session layer missing/inside HOME ($RO_SESSION_HOME)"
 fi
-RO_SESSIONS="$(dirname "${RO_LAYER_HOME:-/nonexistent}")/sessions"
-if [[ -z "$(ls -A "$RO_SESSIONS" 2>/dev/null)" ]]; then
-    ok "bwrap read-home: the per-session layer is removed on exit"
+if [[ ! -e "$RO_HOME/.local/state/ai-sandbox/runtime/bwrap" ]]; then
+    ok "bwrap read-home: the persistent workspace layer is not created"
 else
-    bad "bwrap read-home: leftover session layers ($(ls -A "$RO_SESSIONS" 2>/dev/null))"
+    bad "bwrap read-home: persistent workspace layer created"
+fi
+if [[ -n "$RO_SESSION_HOME" && -d "$RO_SESSION_HOME" ]] &&
+    echo "$out" | grep -q "read-home writes kept at .*/session\."; then
+    ok "bwrap read-home: the session layer is kept and reported for inspection"
+else
+    bad "bwrap read-home: session layer not kept/reported ($out)"
 fi
 
 STUB_SLEEP=5 ro_run > "$TMP/ro-first.out" 2>&1 &
@@ -134,6 +141,11 @@ if grep -qx "READ=real-home-value" "$TMP/ro-first.out" 2>/dev/null &&
     ok "bwrap read-home: concurrent sessions for one workspace both start"
 else
     bad "bwrap read-home: concurrent sessions failed (first: $(cat "$TMP/ro-first.out" 2>/dev/null); second: $out2)"
+fi
+if [[ "$(find "$RO_SESSIONS_BASE" -path '*/home/session-write.txt' 2>/dev/null | wc -l)" -ge 2 ]]; then
+    ok "bwrap read-home: each concurrent session has its own kept layer"
+else
+    bad "bwrap read-home: concurrent session layers missing"
 fi
 
 # Regression: a workspace symlink whose target is itself a symlink under a
@@ -289,8 +301,8 @@ exit 1
 EOF
     chmod +x "$FAKE/opencode"
 
-    SWS="$TMP/serve-ws"; mkdir -p "$SWS"
-    env HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" \
+    SWS="$TMP/serve-ws"; mkdir -p "$SWS"; SERVE_RUNTIME="$TMP/serve-runtime"; mkdir -p "$SERVE_RUNTIME"
+    env HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" XDG_RUNTIME_DIR="$SERVE_RUNTIME" \
         PATH="$FAKE:$PATH" SANDBOX_PROGRESS=false SANDBOX_CLEANUP=false \
         SANDBOX_PROXY_ENV_PASSTHROUGH=false \
         SANDBOX_UID=1234 SANDBOX_GID=1234 SANDBOX_USERNAME=tester SANDBOX_HOME=/home/tester \
@@ -307,30 +319,33 @@ EOF
         bad "bwrap serve start: server not reachable ($(cat "$TMP/serve.err"))"
     fi
 
-    # The detached server keeps its per-session read-home layer; stop must
-    # reclaim it along with the state record.
+    # The detached server's read-home layer is outside HOME, reported at start,
+    # and kept after stop for inspection.
     SERVE_STATE_FILE="$(find "$TMP/home/.local/state/ai-sandbox/serve" -name serve.state -print -quit 2>/dev/null)"
     SERVE_HOME_SESSION="$(sed -n 's/^home_session=//p' "$SERVE_STATE_FILE" 2>/dev/null)"
-    if [[ -n "$SERVE_HOME_SESSION" && -d "$SERVE_HOME_SESSION" ]]; then
-        ok "bwrap serve start: the detached server records its session layer"
+    if [[ -n "$SERVE_HOME_SESSION" && -d "$SERVE_HOME_SESSION" &&
+          "$SERVE_HOME_SESSION" == "$SERVE_RUNTIME/"* ]] &&
+        grep -q "read-home writes are in .*/session\." "$TMP/serve.err"; then
+        ok "bwrap serve start: the detached server records and reports its session layer"
     else
-        bad "bwrap serve start: session layer not recorded ($(cat "$SERVE_STATE_FILE" 2>/dev/null))"
+        bad "bwrap serve start: session layer not recorded/reported ($(cat "$SERVE_STATE_FILE" 2>/dev/null); $(cat "$TMP/serve.err"))"
     fi
 
-    env HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" \
+    env HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" XDG_RUNTIME_DIR="$SERVE_RUNTIME" \
         SANDBOX_UID=1234 SANDBOX_GID=1234 SANDBOX_USERNAME=tester SANDBOX_HOME=/home/tester \
         AI_SANDBOX_DIR="$SCRIPT_DIR/../../share/ai-sandbox" \
-        bash "$OC_LAUNCHER" serve stop --tool opencode "$SWS" >/dev/null 2>&1
+        bash "$OC_LAUNCHER" serve stop --tool opencode "$SWS" >/dev/null 2>"$TMP/serve-stop.err"
     sleep 0.5
     if curl -sf --max-time 2 "http://127.0.0.1:4613/api/info" >/dev/null 2>&1; then
         bad "bwrap serve stop: server still answering"
     else
         ok "bwrap serve stop: detached server torn down"
     fi
-    if [[ -n "$SERVE_HOME_SESSION" && ! -e "$SERVE_HOME_SESSION" ]]; then
-        ok "bwrap serve stop: the session layer is reclaimed"
+    if [[ -n "$SERVE_HOME_SESSION" && -d "$SERVE_HOME_SESSION" ]] &&
+        grep -q "read-home writes kept at .*/session\." "$TMP/serve-stop.err"; then
+        ok "bwrap serve stop: the session layer is kept and reported"
     else
-        bad "bwrap serve stop: session layer kept ($SERVE_HOME_SESSION)"
+        bad "bwrap serve stop: session layer not kept/reported ($SERVE_HOME_SESSION; $(cat "$TMP/serve-stop.err"))"
     fi
 else
     skipmsg "node or curl unavailable for the fake server"

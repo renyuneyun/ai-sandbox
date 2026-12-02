@@ -33,7 +33,7 @@ XDG_STATE_HOME="$state" asb --tool opencode ~/code/my-project
 
 This isolates `locks/`, `prompt-history.jsonl`, `model.json`, and service metadata. The session database, config, cache, and auth remain shared. `XDG_STATE_HOME` also relocates ai-sandbox's own per-user state for that launch (serve records, bwrap's home layer). Use `bwrap` when you need per-workspace state isolation.
 
-`bwrap --read-home` is already concurrency-safe: every read-home session overlays the real home with its own writable layer (overlayfs allows only one live mount per upperdir), so concurrent sessions in one workspace coexist. That layer is temporary: a `$HOME` write made in a read-home session — including OpenCode's state directory there — is discarded when the session exits. Use bwrap without `--read-home` when those writes need to persist, or `--mount PATH:rw` for specific host paths.
+`bwrap --read-home` is already concurrency-safe: every read-home session overlays the real home with its own writable layer (overlayfs allows only one live mount per upperdir), so concurrent sessions in one workspace coexist. That layer is temporary: its writes are discarded when the session exits. For inspection it lives outside `$HOME` (under `${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}`) and the launcher prints its path on exit, so you can see exactly what the session changed (`find <dir>/home`; char-device `0:0` entries are deletions). It is cleared at logout when the runtime dir is used; remove it yourself in the TMPDIR fallback. Use bwrap without `--read-home` when those writes need to persist, or `--mount PATH:rw` for specific host paths.
 
 ## Does the sandbox share package caches with the host?
 
