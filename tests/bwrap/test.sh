@@ -74,11 +74,10 @@ fi
 # --- read-home: per-session writable overlay -----------------------------
 # The real home must be readable, writes must stay out of it, two concurrent
 # sessions for one workspace must both start (the shared persistent layer is a
-# read-only lower, never an overlay upper), and the writable layer lives outside
-# HOME and is kept after exit for inspection.
+# read-only lower, never an overlay upper), and the writable layer is kept under
+# the workspace state dir for inspection.
 RO_HOME="$TMP/rohome"; RO_WS="$TMP/rows"; ROTOOL="$TMP/rotoolbin"
-RO_RUNTIME="$TMP/runtime"
-mkdir -p "$RO_HOME" "$RO_WS" "$ROTOOL" "$RO_RUNTIME"
+mkdir -p "$RO_HOME" "$RO_WS" "$ROTOOL"
 printf 'real-home-value\n' > "$RO_HOME/real-home.txt"
 cat > "$ROTOOL/claude" <<'EOF'
 #!/bin/sh
@@ -94,7 +93,7 @@ sleep "${STUB_SLEEP:-0}"
 EOF
 chmod +x "$ROTOOL/claude"
 ro_run() {  # [ENV=VALUE...]
-    env HOME="$RO_HOME" XDG_STATE_HOME="$RO_HOME/.local/state" XDG_RUNTIME_DIR="$RO_RUNTIME" \
+    env HOME="$RO_HOME" XDG_STATE_HOME="$RO_HOME/.local/state" \
         SANDBOX_UID="$(id -u)" SANDBOX_GID="$(id -g)" SANDBOX_USERNAME="$(id -un)" \
         SANDBOX_CLEANUP=false SANDBOX_PROGRESS=false SANDBOX_PROXY_ENV_PASSTHROUGH=false \
         SANDBOX_BWRAP_PASSTHROUGH="$ROTOOL" SANDBOX_BWRAP_READ_HOME=true \
@@ -112,14 +111,14 @@ if [[ ! -e "$RO_HOME/session-write.txt" ]]; then
 else
     bad "bwrap read-home: write leaked into the real home"
 fi
-RO_SESSIONS_BASE="$RO_RUNTIME/ai-sandbox/home-sessions"
-RO_SESSION_HOME="$(compgen -G "$RO_SESSIONS_BASE/*/session.*/home" | head -1)"
-if [[ -n "$RO_SESSION_HOME" && "$RO_SESSION_HOME" != "$RO_HOME"/* && -f "$RO_SESSION_HOME/session-write.txt" ]]; then
-    ok "bwrap read-home: writes land in a session layer outside HOME"
+RO_BWRAP_STATE="$RO_HOME/.local/state/ai-sandbox/runtime/bwrap"
+RO_SESSION_HOME="$(compgen -G "$RO_BWRAP_STATE/*/sessions/session.*/home" | head -1)"
+if [[ -n "$RO_SESSION_HOME" && "$RO_SESSION_HOME" == "$RO_HOME"/* && -f "$RO_SESSION_HOME/session-write.txt" ]]; then
+    ok "bwrap read-home: writes land in a session layer under the workspace state dir"
 else
-    bad "bwrap read-home: session layer missing/inside HOME ($RO_SESSION_HOME)"
+    bad "bwrap read-home: session layer missing/misplaced ($RO_SESSION_HOME)"
 fi
-if [[ ! -e "$RO_HOME/.local/state/ai-sandbox/runtime/bwrap" ]]; then
+if [[ -z "$(compgen -G "$RO_BWRAP_STATE/*/home")" ]]; then
     ok "bwrap read-home: the persistent workspace layer is not created"
 else
     bad "bwrap read-home: persistent workspace layer created"
@@ -142,7 +141,7 @@ if grep -qx "READ=real-home-value" "$TMP/ro-first.out" 2>/dev/null &&
 else
     bad "bwrap read-home: concurrent sessions failed (first: $(cat "$TMP/ro-first.out" 2>/dev/null); second: $out2)"
 fi
-if [[ "$(find "$RO_SESSIONS_BASE" -path '*/home/session-write.txt' 2>/dev/null | wc -l)" -ge 2 ]]; then
+if [[ "$(find "$RO_BWRAP_STATE" -path '*/sessions/*/home/session-write.txt' 2>/dev/null | wc -l)" -ge 2 ]]; then
     ok "bwrap read-home: each concurrent session has its own kept layer"
 else
     bad "bwrap read-home: concurrent session layers missing"
@@ -164,7 +163,7 @@ EOF
 chmod +x "$ROTOOL/opencode"
 mkdir -p "$RO_HOME/.local/state/opencode"
 printf 'host-state-value\n' > "$RO_HOME/.local/state/opencode/host-state.txt"
-out="$(env HOME="$RO_HOME" XDG_STATE_HOME="$RO_HOME/.local/state" XDG_RUNTIME_DIR="$RO_RUNTIME" \
+out="$(env HOME="$RO_HOME" XDG_STATE_HOME="$RO_HOME/.local/state" \
     SANDBOX_UID="$(id -u)" SANDBOX_GID="$(id -g)" SANDBOX_USERNAME="$(id -un)" \
     SANDBOX_CLEANUP=false SANDBOX_PROGRESS=false SANDBOX_PROXY_ENV_PASSTHROUGH=false \
     SANDBOX_BWRAP_PASSTHROUGH="$ROTOOL" SANDBOX_BWRAP_READ_HOME=true \
@@ -180,7 +179,7 @@ if [[ -f "$RO_HOME/.local/state/opencode/session-state.txt" ]]; then
 else
     bad "bwrap read-home: shared OpenCode state write did not persist"
 fi
-if [[ -z "$(find "$RO_SESSIONS_BASE" -path '*/home/.local/state/opencode/session-state.txt' 2>/dev/null)" ]]; then
+if [[ -z "$(find "$RO_BWRAP_STATE" -path '*/sessions/*/home/.local/state/opencode/session-state.txt' 2>/dev/null)" ]]; then
     ok "bwrap read-home: the shared state is not captured in the session layer"
 else
     bad "bwrap read-home: shared state leaked into the session layer"
@@ -339,8 +338,8 @@ exit 1
 EOF
     chmod +x "$FAKE/opencode"
 
-    SWS="$TMP/serve-ws"; mkdir -p "$SWS"; SERVE_RUNTIME="$TMP/serve-runtime"; mkdir -p "$SERVE_RUNTIME"
-    env HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" XDG_RUNTIME_DIR="$SERVE_RUNTIME" \
+    SWS="$TMP/serve-ws"; mkdir -p "$SWS"
+    env HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" \
         PATH="$FAKE:$PATH" SANDBOX_PROGRESS=false SANDBOX_CLEANUP=false \
         SANDBOX_PROXY_ENV_PASSTHROUGH=false \
         SANDBOX_UID=1234 SANDBOX_GID=1234 SANDBOX_USERNAME=tester SANDBOX_HOME=/home/tester \
@@ -357,19 +356,19 @@ EOF
         bad "bwrap serve start: server not reachable ($(cat "$TMP/serve.err"))"
     fi
 
-    # The detached server's read-home layer is outside HOME, reported at start,
-    # and kept after stop for inspection.
+    # The detached server's read-home layer is under its workspace state dir,
+    # reported at start, and kept after stop for inspection.
     SERVE_STATE_FILE="$(find "$TMP/home/.local/state/ai-sandbox/serve" -name serve.state -print -quit 2>/dev/null)"
     SERVE_HOME_SESSION="$(sed -n 's/^home_session=//p' "$SERVE_STATE_FILE" 2>/dev/null)"
     if [[ -n "$SERVE_HOME_SESSION" && -d "$SERVE_HOME_SESSION" &&
-          "$SERVE_HOME_SESSION" == "$SERVE_RUNTIME/"* ]] &&
+          "$SERVE_HOME_SESSION" == "$TMP/home/.local/state/ai-sandbox/runtime/bwrap/"*/sessions/session.* ]] &&
         grep -q "read-home writes are in .*/session\." "$TMP/serve.err"; then
         ok "bwrap serve start: the detached server records and reports its session layer"
     else
         bad "bwrap serve start: session layer not recorded/reported ($(cat "$SERVE_STATE_FILE" 2>/dev/null); $(cat "$TMP/serve.err"))"
     fi
 
-    env HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" XDG_RUNTIME_DIR="$SERVE_RUNTIME" \
+    env HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" \
         SANDBOX_UID=1234 SANDBOX_GID=1234 SANDBOX_USERNAME=tester SANDBOX_HOME=/home/tester \
         AI_SANDBOX_DIR="$SCRIPT_DIR/../../share/ai-sandbox" \
         bash "$OC_LAUNCHER" serve stop --tool opencode "$SWS" >/dev/null 2>"$TMP/serve-stop.err"

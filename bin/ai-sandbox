@@ -45,8 +45,8 @@ OPTIONS:
                                    toolchain; Docker re-acquires it in an image.
   --read-home                      bwrap only: make the whole real home
                                    readable. Writes go to a per-session overlay
-                                   outside HOME (discarded at exit, kept for
-                                   inspection). Default: off.
+                                   under the workspace state dir (discarded at
+                                   exit, kept for inspection). Default: off.
   --mount <HOST[:SANDBOX_PATH[:MODE]]>
                                    Extra host path to make available in the
                                    sandbox (repeatable). MODE defaults to ro;

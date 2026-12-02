@@ -37,8 +37,9 @@ OPTIONS:
                                    Sandbox backend (default: auto; see
                                    ai-sandbox --help).
   --read-home                      bwrap only: make the whole real home readable
-                                   (per-session writes outside HOME, discarded
-                                   at exit and kept for inspection).
+                                   (per-session writes under the workspace state
+                                   dir, discarded at exit and kept for
+                                   inspection).
   --mount <HOST[:CONTAINER[:FLAGS]]>
                                    Extra sandbox path (repeatable; :rw to write).
   --hostname <ADDRESS|all|lo>      Server bind address (default: all / 0.0.0.0).
@@ -946,8 +947,7 @@ serve_running_url() {
 
 # Stop a detached host server: signal its recorded process group, escalate to
 # SIGKILL if it lingers, then remove the state directory. The read-home session
-# layer is kept for inspection (it lives under the runtime dir and is cleared at
-# logout/reboot).
+# layer is kept for inspection (it lives under the workspace state dir).
 serve_stop_host() {
   local pgid; pgid="$(serve_state_get pgid 2>/dev/null || true)"
   SERVE_STOP_WAS_RUNNING=false

@@ -1975,18 +1975,15 @@ if declare -F bwrap_prepare_base >/dev/null; then
   fi
 
   READ_HOME=true
-  OLD_RUNTIME="${XDG_RUNTIME_DIR:-}"
-  XDG_RUNTIME_DIR="$BASE_DIR/runtime"
-  mkdir -p "$XDG_RUNTIME_DIR"
   bwrap_prepare_base
   BASE_JOINED="$(printf '<%s>' "${BWRAP_BASE_ARGS[@]}")"
   SESSION_ONE="${BWRAP_SESSION_DIR:-}"
   [[ -n "$SESSION_ONE" && "$SESSION_ONE" == "$(bwrap_sessions_base)/"* ]] &&
     ok "bwrap base: read-home upper is a per-session layer" ||
     bad "bwrap base: read-home session dir ($SESSION_ONE)"
-  [[ -n "$SESSION_ONE" && "$SESSION_ONE" != "$HOME"/* ]] &&
-    ok "bwrap base: the session layer lives outside HOME" ||
-    bad "bwrap base: session layer under HOME ($SESSION_ONE)"
+  [[ -n "$SESSION_ONE" && "$SESSION_ONE" == "$(dirname "$BWRAP_LAYER_DIR")/sessions/"* ]] &&
+    ok "bwrap base: the session layer is disk-backed under the workspace state dir" ||
+    bad "bwrap base: session layer location ($SESSION_ONE)"
   [[ "$BASE_JOINED" == *"<--overlay-src><$HOME><--overlay><$SESSION_ONE/home><$SESSION_ONE/work><$HOME>"* ]] &&
     ok "bwrap base: read-home overlays the real home with the session layer" ||
     bad "bwrap base: read-home overlay ($BASE_JOINED)"
@@ -2023,7 +2020,6 @@ if declare -F bwrap_prepare_base >/dev/null; then
   bwrap_cleanup_session
   HOME="${OLD_HOME:-}"
   XDG_STATE_HOME="${OLD_STATE:-}"
-  XDG_RUNTIME_DIR="${OLD_RUNTIME:-}"
   unset READ_HOME SANDBOX_BWRAP_PASSTHROUGH SANDBOX_BWRAP_DENY
 else
   bad "bwrap base: bwrap_prepare_base exists"

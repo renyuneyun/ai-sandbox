@@ -207,15 +207,10 @@ bwrap_home_layer_path() {
 }
 
 # Directory holding the per-session overlay upper/work pairs used by
-# --read-home. It lives outside $HOME so the raw writable layer is not visible
-# in the sandbox (the merged view still shows the writes at $HOME). XDG_RUNTIME_DIR
-# is per-user and cleared at logout; TMPDIR is the fallback for hosts without it.
+# --read-home. It sits next to the persistent workspace layer under the XDG
+# state dir, so the layers are disk-backed and survive a reboot for inspection.
 bwrap_sessions_base() {
-  if [[ -n "${XDG_RUNTIME_DIR:-}" && -d "$XDG_RUNTIME_DIR" ]]; then
-    printf '%s/ai-sandbox/home-sessions' "$XDG_RUNTIME_DIR"
-  else
-    printf '%s/ai-sandbox-%s/home-sessions' "${TMPDIR:-/tmp}" "$(id -u)"
-  fi
+  printf '%s/sessions' "$(dirname "$(bwrap_home_layer_path)")"
 }
 
 # Remove a partially-created session layer after a setup failure. A successfully
@@ -229,8 +224,8 @@ bwrap_cleanup_session() {  # [DIR]
 }
 
 # Run bwrap in the foreground and report where its read-home writes went. The
-# per-session layer is kept after exit so the user can inspect it; it is removed
-# by the OS at logout/reboot (XDG_RUNTIME_DIR) or by the user.
+# per-session layer is kept under the workspace state dir after exit so the user
+# can inspect it; remove that directory when it is no longer needed.
 bwrap_run() {  # ARGS...
   local rc=0
   bwrap "$@" || rc=$?
@@ -303,16 +298,11 @@ bwrap_prepare_base() {
     # persistent layer cannot be the upper: a second read-home session (another
     # window, or `serve` plus an interactive run) would fail with EBUSY. Give
     # each session its own writable upper over the real home instead. It lives
-    # outside $HOME (the sandbox cannot reach the raw layer) and is kept for
-    # inspection after the session.
-    local sessions ws_id
-    ws_id="$(basename "$(dirname "$BWRAP_LAYER_DIR")")"
-    sessions="$(bwrap_sessions_base)/$ws_id"
+    # under the state dir (disk-backed, next to the persistent layer) and is kept
+    # for inspection after the session.
+    local sessions
+    sessions="$(bwrap_sessions_base)"
     mkdir -p "$sessions" || { launcher_error "cannot create the bwrap session layer under $sessions"; return 1; }
-    if [[ -z "${XDG_RUNTIME_DIR:-}" || ! -d "${XDG_RUNTIME_DIR:-}" ]]; then
-      # The TMPDIR fallback is world-traversable; keep other users out.
-      chmod 700 "$(dirname "$sessions")" 2>/dev/null || true
-    fi
     BWRAP_SESSION_DIR="$(mktemp -d "$sessions/session.XXXXXX")" || {
       launcher_error "cannot create the bwrap session layer under $sessions"
       return 1
