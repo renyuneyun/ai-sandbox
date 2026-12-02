@@ -88,6 +88,7 @@ if [ "${1:-}" = "--version" ]; then
     exit 0
 fi
 printf 'READ=%s\n' "$(cat "$HOME/real-home.txt" 2>/dev/null || echo missing)"
+printf 'INFO=%s\n' "$(head -1 /run/ai-sandbox/environment.md 2>/dev/null || echo missing)"
 printf 'session write\n' > "$HOME/session-write.txt" || true
 sleep "${STUB_SLEEP:-0}"
 EOF
@@ -105,6 +106,11 @@ if echo "$out" | grep -qx "READ=real-home-value"; then
     ok "bwrap read-home: the real home is readable inside the sandbox"
 else
     bad "bwrap read-home: real home not readable ($out)"
+fi
+if echo "$out" | grep -qx "INFO=# ai-sandbox environment"; then
+    ok "bwrap read-home: the sandbox note is readable inside the sandbox"
+else
+    bad "bwrap read-home: sandbox environment note not readable ($out)"
 fi
 if [[ ! -e "$RO_HOME/session-write.txt" ]]; then
     ok "bwrap read-home: session writes never reach the real home"
@@ -254,6 +260,13 @@ if tr '\0' ' ' < "$ARGS" | grep -q -- '--die-with-parent'; then
 else
     bad "bwrap interactive argv lost --die-with-parent: $(tr '\0' ' ' < "$ARGS")"
 fi
+BWRAP_ARGV_JOINED="$(tr '\0' ' ' < "$ARGS")"
+[[ "$BWRAP_ARGV_JOINED" == *"--ro-bind"*"/run/ai-sandbox/environment.md"*"--ro-bind"*"/run/ai-sandbox/environment-brief.md"* ]] &&
+    ok "bwrap argv binds the sandbox note and brief" ||
+    bad "bwrap argv environment note/brief: $BWRAP_ARGV_JOINED"
+[[ "$BWRAP_ARGV_JOINED" == *"--setenv OPENCODE_CONFIG_CONTENT"*"/run/ai-sandbox/environment-brief.md"* ]] &&
+    ok "bwrap argv adds the brief (not the full note) to OpenCode's instructions" ||
+    bad "bwrap argv OpenCode environment instructions: $BWRAP_ARGV_JOINED"
 
 # Config-dir scan: the same skip applies to a skill symlink pointing into a
 # system root that is already visible in the namespace.
