@@ -54,8 +54,8 @@ bwrap_prepare_env() {
 bwrap_assemble() {  # TOOL_PATH ARGS...
   local tool_path="$1"; shift
   BWRAP_HOST_PATH="${PATH}"
-  bwrap_prepare_base
-  bwrap_prepare_git || return 1
+  bwrap_prepare_base || return 1
+  bwrap_prepare_git || { bwrap_cleanup_session; return 1; }
   # GIT_POLICY_VOLUME_ARGS and BROWSER_VOLUME_ARGS target /etc/ai-sandbox, which
   # is inside the read-only /etc bind; translate everything else generically and
   # relocate those two under the writable /run/ai-sandbox.
@@ -107,7 +107,7 @@ run_bwrap_agent() {
   done
 
   bwrap_assemble "$tool_path" "${tool_args[@]}" "${TOOL_USER_ARGS[@]}" || return 2
-  bwrap "${BWRAP_ALL_ARGS[@]}"
+  bwrap_run "${BWRAP_ALL_ARGS[@]}"
 }
 
 # Probe whether the bwrap backend can run on this host. Returns 0 and prints
@@ -206,11 +206,40 @@ bwrap_home_layer_path() {
   printf '%s/ai-sandbox/runtime/bwrap/%s/home' "${XDG_STATE_HOME:-$HOME/.local/state}" "${hash:0:12}"
 }
 
+# Directory holding the per-session overlay upper/work pairs used by
+# --read-home. It sits next to the persistent workspace layer under the XDG
+# state dir, so the layers are disk-backed and survive a reboot for inspection.
+bwrap_sessions_base() {
+  printf '%s/sessions' "$(dirname "$(bwrap_home_layer_path)")"
+}
+
+# Remove a partially-created session layer after a setup failure. A successfully
+# started session is kept for inspection (see run_bwrap_agent / serve start).
+bwrap_cleanup_session() {  # [DIR]
+  local dir="${1:-${BWRAP_SESSION_DIR:-}}"
+  [[ -n "$dir" ]] || return 0
+  rm -rf -- "$dir"
+  [[ "$dir" == "${BWRAP_SESSION_DIR:-}" ]] && BWRAP_SESSION_DIR=""
+  return 0
+}
+
+# Run bwrap in the foreground and report where its read-home writes went. The
+# per-session layer is kept under the workspace state dir after exit so the user
+# can inspect it; remove that directory when it is no longer needed.
+bwrap_run() {  # ARGS...
+  local rc=0
+  bwrap "$@" || rc=$?
+  if [[ -n "${BWRAP_SESSION_DIR:-}" ]]; then
+    printf '%s: read-home writes kept at %s\n' "$PROG" "$BWRAP_SESSION_DIR" >&2
+  fi
+  return "$rc"
+}
+
 # Assemble the bwrap-specific base arguments: namespaces, the read-only system
 # allowlist, the layered $HOME, the per-user toolchain allowlist, the secret deny
 # list, and the runtime directories. Later binds win, so the home layer precedes
 # the per-user/tool-config binds that must land inside it. Populates
-# BWRAP_BASE_ARGS and BWRAP_LAYER_DIR / BWRAP_WORK_DIR.
+# BWRAP_BASE_ARGS, BWRAP_LAYER_DIR, and (with read-home) BWRAP_SESSION_DIR.
 bwrap_prepare_base() {
   # NOTE: no --new-session here. setsid() would detach the sandbox from the
   # terminal's controlling session/foreground process group, so the agent would
@@ -222,7 +251,6 @@ bwrap_prepare_base() {
   BWRAP_BASE_ARGS=(--unshare-all --share-net)
   [[ "${BWRAP_DETACHED:-false}" == "true" ]] || BWRAP_BASE_ARGS+=(--die-with-parent)
   BWRAP_LAYER_DIR="$(bwrap_home_layer_path)"
-  BWRAP_WORK_DIR="$(dirname "$BWRAP_LAYER_DIR")/work"
   BWRAP_HOME="${BWRAP_HOME:-$HOME}"
 
   # A writable directory in the sandbox's tmpfs root for generated files
@@ -265,10 +293,35 @@ bwrap_prepare_base() {
   BWRAP_BASE_ARGS+=(--proc /proc --dev /dev --tmpfs /tmp --dir /tmp)
 
   # 3. Home: a persistent per-workspace layer (writes never touch the real home).
-  mkdir -p "$BWRAP_LAYER_DIR" "$BWRAP_WORK_DIR"
   if [[ "$READ_HOME" == "true" ]]; then
-    BWRAP_BASE_ARGS+=(--overlay-src "$HOME" --overlay "$BWRAP_LAYER_DIR" "$BWRAP_WORK_DIR" "$HOME")
+    # overlayfs attaches an upperdir to exactly one live mount, so the shared
+    # persistent layer cannot be the upper: a second read-home session (another
+    # window, or `serve` plus an interactive run) would fail with EBUSY. Give
+    # each session its own writable upper over the real home instead. It lives
+    # under the state dir (disk-backed, next to the persistent layer) and is kept
+    # for inspection after the session.
+    local sessions
+    sessions="$(bwrap_sessions_base)"
+    mkdir -p "$sessions" || { launcher_error "cannot create the bwrap session layer under $sessions"; return 1; }
+    BWRAP_SESSION_DIR="$(mktemp -d "$sessions/session.XXXXXX")" || {
+      launcher_error "cannot create the bwrap session layer under $sessions"
+      return 1
+    }
+    mkdir -p "$BWRAP_SESSION_DIR/home" "$BWRAP_SESSION_DIR/work" || {
+      bwrap_cleanup_session
+      launcher_error "cannot populate the bwrap session layer under $BWRAP_SESSION_DIR"
+      return 1
+    }
+    printf 'home=%s\nworkspace=%s\n' "$HOME" "$WORKSPACE_DIR" > "$BWRAP_SESSION_DIR/meta"
+    BWRAP_BASE_ARGS+=(
+      --overlay-src "$HOME"
+      --overlay "$BWRAP_SESSION_DIR/home" "$BWRAP_SESSION_DIR/work" "$HOME"
+    )
   else
+    mkdir -p "$BWRAP_LAYER_DIR" || {
+      launcher_error "cannot create the bwrap home layer under $BWRAP_LAYER_DIR"
+      return 1
+    }
     BWRAP_BASE_ARGS+=(--bind "$BWRAP_LAYER_DIR" "$HOME")
   fi
 

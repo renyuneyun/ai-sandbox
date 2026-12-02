@@ -8,7 +8,7 @@ What they share depends on the backend:
 
 - **Config, data, cache, and state** (config files, the session database and auth, plugins, locks, prompt-input history, model preference, TUI tabs) are shared host paths by default under every backend. Sessions started in one sandbox therefore appear in the others, the same model credentials are used, and a model change or recalled prompt is visible everywhere.
 - **State with `opencode.state_passthrough: false`**:
-  - `bwrap` keeps it in the per-workspace home layer, so it is isolated per workspace.
+  - `bwrap` keeps it in the per-workspace home layer, so it is isolated per workspace. With `--read-home`, each session gets its own writable layer over the real home, so state is isolated per session and discarded at exit (see below).
   - `docker` keeps it in the shared per-UID `ai-agent-home` volume.
   - `seatbelt` has no mount and always uses the real `~/.local/state/opencode`, shared with the host OpenCode and every concurrent Seatbelt session; the toggle has no effect there.
 
@@ -32,6 +32,10 @@ XDG_STATE_HOME="$state" asb --tool opencode ~/code/my-project
 ```
 
 This isolates `locks/`, `prompt-history.jsonl`, `model.json`, and service metadata. The session database, config, cache, and auth remain shared. With `state_passthrough` on (the default) the state mount source follows `XDG_STATE_HOME` on bwrap/docker, and Seatbelt inherits it directly. `XDG_STATE_HOME` also relocates ai-sandbox's own per-user state for that launch (serve records, bwrap's home layer). For a coarser split, `opencode.state_passthrough: false` keeps bwrap state in the per-workspace layer and Docker state in its volume; Seatbelt ignores it.
+
+`bwrap --read-home` is already concurrency-safe: every read-home session overlays the real home with its own writable layer (overlayfs allows only one live mount per upperdir), so concurrent sessions in one workspace coexist. That layer is temporary: its writes are discarded when the session exits. For inspection it lives under the workspace state dir (`~/.local/state/ai-sandbox/runtime/bwrap/<hash>/sessions/`, disk-backed) and the launcher prints its path on exit, so you can see the `$HOME` writes that were discarded (`find <dir>/home`; char-device `0:0` entries are deletions; the explicitly shared OpenCode state is not in it). Remove it when done; do not modify or delete the raw layer from inside a session. The OpenCode state directory is the exception — its mount is applied after the overlay, so it persists on the host — unless `opencode.state_passthrough: false`, in which case state stays in the discarded overlay. Use bwrap without `--read-home` when other writes need to persist, or `--mount PATH:rw` for specific host paths.
+
+On some kernels/filesystems overlayfs rejects a lower directory that contains nested mount points (`EINVAL`). A `$HOME` with bind-mounted subdirectories (for example the home of an already-sandboxed session, with its tool/config cache binds) can hit this; run `--read-home` from a normal host shell, or use Docker, if the launch fails with `Invalid argument`.
 
 ## Does the sandbox share package caches with the host?
 

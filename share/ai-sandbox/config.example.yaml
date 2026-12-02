@@ -43,8 +43,11 @@ bwrap:
   # deny: []
   # Whether the ENTIRE real home is readable. When false (default) host home
   # content is visible only through the toolchain allowlist and passthrough.
-  # When true the real home is the read-only lower layer of the writable
-  # per-workspace layer. CLI: --read-home. Env override: SANDBOX_BWRAP_READ_HOME.
+  # When true the real home is the read-only lower of a per-session writable
+  # overlay under the workspace state dir; concurrent sessions work, but each
+  # session's writes are discarded at exit (its disk-backed layer is kept for
+  # inspection). The persistent per-workspace layer is used only when false.
+  # CLI: --read-home. Env override: SANDBOX_BWRAP_READ_HOME.
   # read_home: false
 
 claude:
