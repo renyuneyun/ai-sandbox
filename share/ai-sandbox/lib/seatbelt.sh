@@ -295,7 +295,7 @@ run_seatbelt_agent() {
       tool_args+=("$arg")
     fi
   done
-  seatbelt_assemble "$tool_path" "${tool_args[@]}" "${TOOL_USER_ARGS[@]}" || return 2
+  seatbelt_assemble "$tool_path" "${tool_args[@]}" "${TOOL_INSTRUCTION_ARGS[@]}" "${TOOL_USER_ARGS[@]}" || return 2
   seatbelt_export_env
   # Run as a child (not exec) so the exit trap can remove the generated
   # profile, wrapper, and gitconfig after the agent exits. sandbox-exec has no

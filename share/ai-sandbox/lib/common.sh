@@ -583,13 +583,20 @@ launcher_init() {
   # exit status when nothing needs cleaning.
   POLICY_FILE=""
   MCP_CONFIG_FILE=""
+  SANDBOX_INFO_FILE=""
+  SANDBOX_INFO_PATH=""
+  SANDBOX_INFO_BRIEF_FILE=""
+  SANDBOX_INFO_BRIEF_PATH=""
+  SANDBOX_INFO_BRIEF=""
+  TOOL_INSTRUCTION_ARGS=()
+  SANDBOX_INFO_VOLUME_ARGS=()
   BWRAP_GITCONFIG=""
   BWRAP_SESSION_DIR=""
   SEATBELT_TMP_DIR=""
   SERVE_STARTED=false
   SERVE_STATE_DIR=""
   GENERATED_DIR=""
-  trap 'progress_stop; if [[ "$SERVE_STARTED" != true ]]; then if [[ -n "$POLICY_FILE" ]]; then rm -f -- "$POLICY_FILE"; fi; if [[ -n "$MCP_CONFIG_FILE" ]]; then rm -f -- "$MCP_CONFIG_FILE"; fi; if [[ -n "${BWRAP_GITCONFIG:-}" ]]; then rm -f -- "$BWRAP_GITCONFIG"; fi; if [[ -n "${SEATBELT_TMP_DIR:-}" ]]; then rm -rf -- "$SEATBELT_TMP_DIR"; fi; if [[ -n "$SERVE_STATE_DIR" ]]; then rmdir -- "$SERVE_STATE_DIR" 2>/dev/null || true; fi; fi' EXIT
+  trap 'progress_stop; if [[ "$SERVE_STARTED" != true ]]; then if [[ -n "$POLICY_FILE" ]]; then rm -f -- "$POLICY_FILE"; fi; if [[ -n "$MCP_CONFIG_FILE" ]]; then rm -f -- "$MCP_CONFIG_FILE"; fi; if [[ -n "${SANDBOX_INFO_FILE:-}" ]]; then rm -f -- "$SANDBOX_INFO_FILE"; fi; if [[ -n "${SANDBOX_INFO_BRIEF_FILE:-}" ]]; then rm -f -- "$SANDBOX_INFO_BRIEF_FILE"; fi; if [[ -n "${BWRAP_GITCONFIG:-}" ]]; then rm -f -- "$BWRAP_GITCONFIG"; fi; if [[ -n "${SEATBELT_TMP_DIR:-}" ]]; then rm -rf -- "$SEATBELT_TMP_DIR"; fi; if [[ -n "$SERVE_STATE_DIR" ]]; then rmdir -- "$SERVE_STATE_DIR" 2>/dev/null || true; fi; fi' EXIT
 
   # Resolve the tool name, runtime, and browser toggle before planning the
   # progress steps. These are cheap config lookups; configure_tool (which may
@@ -635,8 +642,13 @@ launcher_init() {
 
   configure_tool "$SELECTED_TOOL"
   READ_HOME="$(resolve_read_home "$CLI_READ_HOME")"
-  if [[ "$RUNTIME" != bwrap && "$CLI_READ_HOME" == true ]]; then
-    warn_msg "--read-home has no effect with --runtime $RUNTIME (it is ignored)."
+  if [[ "$RUNTIME" != bwrap ]]; then
+    if [[ "$CLI_READ_HOME" == true ]]; then
+      warn_msg "--read-home has no effect with --runtime $RUNTIME (it is ignored)."
+    fi
+    # The real-home read-through is bwrap-only; do not let a configured value
+    # change mount detection or the generated environment note elsewhere.
+    READ_HOME=false
   fi
   # Proxy environment passthrough applies to npx and every tool profile.
   SANDBOX_PROXY_ENV_PASSTHROUGH="$(resolve SANDBOX_PROXY_ENV_PASSTHROUGH .proxy.env_passthrough true)"
@@ -675,6 +687,227 @@ launcher_init() {
   # Per-user project name keeps containers and volumes isolated on multi-user machines.
   # Each user gets their own container and their own ai-agent-home volume.
   COMPOSE_PROJECT="ai-sandbox-${SANDBOX_UID}"
+  return 0
+}
+
+# Escape a value for a JSON string (paths are normally plain, but HOME/TMPDIR
+# can contain quotes or backslashes).
+sandbox_info_json_escape() {  # VALUE
+  local value="$1"
+  value="${value//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  printf '%s' "$value"
+}
+
+# Escape a value for a TOML double-quoted string (used by Codex's -c).
+sandbox_info_toml_escape() {  # VALUE
+  local value="$1"
+  value="${value//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  printf '%s' "$value"
+}
+
+# Print the generated sandbox environment note (backend-specific).
+sandbox_info_write() {
+  local tool_mounts="" extra_mounts="" spec i layer="" browser_text=""
+  local home_text="" tmp_text="" readonly_text="" git_text="" secrets_text=""
+  local host rest cont flags
+  for ((i=0; i<${#TOOL_VOLUME_ARGS[@]}; i+=2)); do
+    [[ "${TOOL_VOLUME_ARGS[i]:-}" == "-v" ]] || continue
+    spec="${TOOL_VOLUME_ARGS[i+1]:-}"
+    host="${spec%%:*}"; rest="${spec#*:}"; cont=""; flags=""
+    if [[ "$rest" == *:* ]]; then cont="${rest%%:*}"; flags="${rest#*:}"
+    elif [[ "$rest" == "ro" || "$rest" == "rw" ]]; then cont="$host"; flags="$rest"
+    else cont="$rest"; fi
+    case "$RUNTIME" in
+      bwrap)    tool_mounts+="- $host -> $(bwrap_rewrite_cont_path "$cont")"$'\n' ;;
+      seatbelt) tool_mounts+="- $host (host path)"$'\n' ;;
+      *)        tool_mounts+="- $spec"$'\n' ;;
+    esac
+  done
+  for ((i=0; i<${#EXTRA_MOUNT_VOLUME_ARGS[@]}; i+=2)); do
+    [[ "${EXTRA_MOUNT_VOLUME_ARGS[i]:-}" == "-v" ]] || continue
+    spec="${EXTRA_MOUNT_VOLUME_ARGS[i+1]:-}"
+    host="${spec%%:*}"; rest="${spec#*:}"; cont=""; flags=""
+    if [[ "$rest" == *:* ]]; then cont="${rest%%:*}"; flags="${rest#*:}"
+    elif [[ "$rest" == "ro" || "$rest" == "rw" ]]; then cont="$host"; flags="$rest"
+    else cont="$rest"; fi
+    case "$RUNTIME" in
+      bwrap)    extra_mounts+="- $host -> $(bwrap_rewrite_cont_path "$cont")"$'\n' ;;
+      seatbelt) extra_mounts+="- $host (host path)"$'\n' ;;
+      *)        extra_mounts+="- $spec"$'\n' ;;
+    esac
+  done
+  if [[ "$RUNTIME" == bwrap ]]; then
+    layer="$(bwrap_home_layer_path 2>/dev/null || true)"
+  fi
+  case "$RUNTIME" in
+    docker)
+      home_text="Docker container: \$HOME is the persistent per-UID ai-agent-home volume at $SANDBOX_HOME."
+      tmp_text="/tmp and the rest of the container filesystem (writable; discarded when the container exits)"
+      readonly_text="- The real host home is not mounted."
+      git_text="- Git config binds are read-only."
+      secrets_text="- Secret paths (~/.ssh, ~/.aws, ~/.gnupg, ~/.config/gh, ~/.netrc, ~/.docker) are absent unless you mount them explicitly."
+      ;;
+    bwrap)
+      if [[ "$READ_HOME" == "true" ]]; then
+        home_text="bwrap user namespace on the host: \$HOME is a per-session writable overlay over the read-only real home; session writes are scratch and discarded at exit (the launcher prints the kept layer path for inspection), while the persistent per-workspace layer is at ${layer:-<state>/ai-sandbox/runtime/bwrap/<hash>/home}. Exception: the explicitly shared OpenCode state directory persists on the host when state passthrough is on. Do not modify the raw session layer."
+      else
+        home_text="bwrap user namespace on the host: \$HOME is the private per-workspace layer at ${layer:-<state>/ai-sandbox/runtime/bwrap/<hash>/home}; the real host home is not readable."
+      fi
+      tmp_text="/tmp (private tmpfs)"
+      readonly_text="- The system toolchain and /etc are read-only bind mounts from the host."
+      git_text="- Git config binds are read-only."
+      secrets_text="- Secret paths are masked: ~/.ssh, ~/.aws, ~/.gnupg, ~/.config/gh, ~/.netrc, ~/.docker, plus any configured deny list."
+      ;;
+    seatbelt)
+      home_text="Seatbelt on macOS: HOME is the real home."
+      tmp_text="\$TMPDIR and /private/tmp"
+      readonly_text="- Reads are open except the denied secrets below; writes outside the listed paths are denied by the Seatbelt profile."
+      git_text="- The real host git config is readable; writes to it are denied."
+      secrets_text="- Secret paths are read- and write-denied: ~/.ssh, ~/.aws, ~/.gnupg, ~/.config/gh, ~/.netrc, ~/.docker, plus any configured deny list."
+      ;;
+  esac
+  if [[ "$SANDBOX_BROWSER_ENABLED" == "true" ]]; then
+    browser_text="Browser automation: enabled (PLAYWRIGHT_MCP_URL=$SANDBOX_BROWSER_MCP_URL)."
+  else
+    browser_text="Browser automation: disabled."
+  fi
+  cat <<EOF
+# ai-sandbox environment
+
+You are running inside **ai-sandbox**, backend: **$RUNTIME**, tool: **$SELECTED_TOOL**.
+Workspace: $WORKSPACE_DIR
+This file is generated for this run. Do not edit it.
+
+$home_text
+
+## Writable paths
+- Workspace: $WORKSPACE_DIR (read-write)
+- $tmp_text
+- Tool config/data/cache/state mounts (host -> sandbox):
+${tool_mounts}
+- Extra/auto mounts:
+${extra_mounts}
+
+(Docker entries are HOST:SANDBOX_PATH; bwrap shows HOST -> in-sandbox path; Seatbelt exposes the host path.)
+
+## Read-only / denied
+$readonly_text
+$git_text
+$secrets_text
+
+## Git
+- Remote pushes are blocked by the git wrapper (policy preset: $SANDBOX_GIT_PRESET). Use the provided git wrapper; do not bypass or reconfigure it.
+
+## Network
+- Host network is shared; there is no network isolation inside the sandbox.
+
+$browser_text
+
+## Rules
+- Do not try to escape, disable, or reconfigure the sandbox or its wrappers.
+- Writes outside the listed paths will fail or be discarded.
+- If you need another host path, ask the human to relaunch with --mount HOST[:SANDBOX_PATH[:rw]].
+EOF
+}
+
+# Short instruction sentence injected into the agent's developer/system context.
+# The full note stays on disk and is read only when the agent needs it.
+sandbox_info_brief() {
+  printf 'You are running inside ai-sandbox (backend: %s). Read %s when needed for the writable paths, mounts, git policy, and rules. Writes outside those paths fail or are discarded; do not disable the sandbox. For another host path, ask the human to relaunch with --mount.' \
+    "$RUNTIME" "$SANDBOX_INFO_PATH"
+}
+
+# Generate the per-run environment note and a short brief, then wire them into
+# the selected tool:
+# - the note is bound/placed at a fixed path (Docker/bwrap) or the real path
+#   (Seatbelt); the brief embeds that path;
+# - the brief is injected additively into the tool's
+#   own instruction channel, so the full note is read on demand:
+#   Claude --append-system-prompt, Codex -c developer_instructions (skipped
+#   when the user already sets it), OpenCode an inline instructions entry
+#   pointing at the brief file (skipped when Seatbelt inherits a host value).
+sandbox_info_prepare() {
+  [[ -n "${RUNTIME:-}" ]] || return 0
+  local dir path brief_path note_file brief_file
+  case "$RUNTIME" in
+    docker)
+      path=/etc/ai-sandbox/environment.md
+      brief_path=/etc/ai-sandbox/environment-brief.md
+      ;;
+    bwrap)
+      path=/run/ai-sandbox/environment.md
+      brief_path=/run/ai-sandbox/environment-brief.md
+      ;;
+    seatbelt)
+      path=""
+      brief_path=""
+      ;;
+    *) return 0 ;;
+  esac
+  if [[ -n "${GENERATED_DIR:-}" ]]; then
+    dir="$GENERATED_DIR"
+  else
+    dir="${TMPDIR:-/tmp}"
+  fi
+  SANDBOX_INFO_FILE="$(mktemp "$dir/ai-sandbox-info.XXXXXX")" || {
+    launcher_error "cannot create the sandbox environment note under $dir"
+    return 1
+  }
+  SANDBOX_INFO_BRIEF_FILE="$(mktemp "$dir/ai-sandbox-brief.XXXXXX")" || {
+    rm -f -- "$SANDBOX_INFO_FILE"
+    SANDBOX_INFO_FILE=""
+    launcher_error "cannot create the sandbox environment brief under $dir"
+    return 1
+  }
+  note_file="$SANDBOX_INFO_FILE"
+  brief_file="$SANDBOX_INFO_BRIEF_FILE"
+  [[ "$RUNTIME" == seatbelt ]] && { path="$note_file"; brief_path="$brief_file"; }
+  SANDBOX_INFO_PATH="$path"
+  SANDBOX_INFO_BRIEF_PATH="$brief_path"
+  sandbox_info_write > "$note_file" || {
+    rm -f -- "$note_file" "$brief_file"
+    SANDBOX_INFO_FILE=""; SANDBOX_INFO_BRIEF_FILE=""
+    launcher_error "cannot write the sandbox environment note under $note_file"
+    return 1
+  }
+  SANDBOX_INFO_BRIEF="$(sandbox_info_brief)"
+  printf '%s\n' "$SANDBOX_INFO_BRIEF" > "$brief_file" || {
+    rm -f -- "$note_file" "$brief_file"
+    SANDBOX_INFO_FILE=""; SANDBOX_INFO_BRIEF_FILE=""
+    launcher_error "cannot write the sandbox environment brief under $brief_file"
+    return 1
+  }
+  # Neither file is secret and both must stay readable when sandbox.uid differs.
+  chmod 444 "$note_file" "$brief_file" 2>/dev/null || true
+  TOOL_INSTRUCTION_ARGS=()
+  SANDBOX_INFO_VOLUME_ARGS=()
+  if [[ "$RUNTIME" == docker ]]; then
+    SANDBOX_INFO_VOLUME_ARGS=(-v "$note_file:/etc/ai-sandbox/environment.md:ro")
+    [[ "$SELECTED_TOOL" == opencode ]] &&
+      SANDBOX_INFO_VOLUME_ARGS+=(-v "$brief_file:/etc/ai-sandbox/environment-brief.md:ro")
+  fi
+  case "$SELECTED_TOOL" in
+    claude)
+      TOOL_INSTRUCTION_ARGS=(--append-system-prompt "$SANDBOX_INFO_BRIEF")
+      ;;
+    codex)
+      if [[ -f "${CODEX_HOME:-$HOME/.codex}/config.toml" ]] &&
+         grep -qE '^[[:space:]]*developer_instructions[[:space:]]*=' "${CODEX_HOME:-$HOME/.codex}/config.toml"; then
+        warn_msg "Codex config already defines developer_instructions; the sandbox note is at $SANDBOX_INFO_PATH but was not added as a developer message."
+      else
+        TOOL_INSTRUCTION_ARGS=(-c "developer_instructions=\"$(sandbox_info_toml_escape "$SANDBOX_INFO_BRIEF")\"")
+      fi
+      ;;
+    opencode)
+      if [[ "$RUNTIME" == seatbelt && -n "${OPENCODE_CONFIG_CONTENT:-}" ]]; then
+        warn_msg "OPENCODE_CONFIG_CONTENT is set; the sandbox note is at $SANDBOX_INFO_PATH but was not added to OpenCode's instructions."
+      else
+        TOOL_ENV_ARGS+=(-e "OPENCODE_CONFIG_CONTENT={\"instructions\":[\"$(sandbox_info_json_escape "$SANDBOX_INFO_BRIEF_PATH")\"]}")
+      fi
+      ;;
+  esac
   return 0
 }
 
@@ -808,6 +1041,13 @@ EOF
             warn_msg "  systemctl --user enable --now ai-sandbox-playwright"
         fi
     fi
+fi
+
+# Generate the sandbox environment note and inject it into the selected tool.
+# serve attach reuses the running server's instructions and does not start a
+# new agent, so it does not regenerate the note.
+if [[ -z "${SERVE_ACTION:-}" || "${SERVE_ACTION}" == "start" ]]; then
+  sandbox_info_prepare || return 1
 fi
 
 # Cache warm-up: fetch the selected tool package non-interactively so the

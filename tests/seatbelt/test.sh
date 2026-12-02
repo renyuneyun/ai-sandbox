@@ -269,6 +269,7 @@ SEATBELT_WRITE_DIRS=(); SEATBELT_WRITE_FILES=(); SEATBELT_DENY_PATHS=()
 seatbelt_collect_denies
 seatbelt_prepare_git
 SEATBELT_ENV_ASSIGNMENTS=()
+SANDBOX_INFO_FILE="$TMP/ai-sandbox-info.md"
 seatbelt_prepare_env
 seatbelt_assemble "/usr/local/bin/claude" --dangerously-skip-permissions
 
@@ -278,6 +279,7 @@ assert_eq "seatbelt argv profile path" "$GENERATED_DIR/profile.sb" "${SEATBELT_A
 assert_eq "seatbelt argv tool path" "/usr/local/bin/claude" "${SEATBELT_ALL_ARGS[3]}"
 env_joined="$(printf '<%s>' "${SEATBELT_ENV_ASSIGNMENTS[@]}")"
 [[ "$env_joined" == *"<IS_SANDBOX=1>"* ]] && ok "seatbelt env sets IS_SANDBOX" || bad "seatbelt env IS_SANDBOX"
+unset SANDBOX_INFO_FILE
 [[ "$env_joined" == *"<GIT_CONFIG_SYSTEM=$GENERATED_DIR/gitconfig>"* ]] &&
   ok "seatbelt env sets the generated system gitconfig" || bad "seatbelt env gitconfig"
 [[ "$env_joined" == *"<PATH=$GENERATED_DIR/bin:"* ]] &&

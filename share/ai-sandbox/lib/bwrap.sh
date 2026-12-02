@@ -65,6 +65,14 @@ bwrap_assemble() {  # TOOL_PATH ARGS...
   bwrap_translate_mounts \
     "${TOOL_VOLUME_ARGS[@]}" "${GIT_VOLUME_ARGS[@]}" \
     "${EXTRA_MOUNT_VOLUME_ARGS[@]}"
+  if [[ -n "${SANDBOX_INFO_FILE:-}" ]]; then
+    BWRAP_MOUNT_ARGS+=(--ro-bind "$SANDBOX_INFO_FILE" "$SANDBOX_INFO_PATH")
+  fi
+  # OpenCode auto-loads its instructions from a file; give it the short brief,
+  # not the full note (the note stays on disk for on-demand reading).
+  if [[ "${SELECTED_TOOL:-}" == opencode && -n "${SANDBOX_INFO_BRIEF_FILE:-}" ]]; then
+    BWRAP_MOUNT_ARGS+=(--ro-bind "$SANDBOX_INFO_BRIEF_FILE" "$SANDBOX_INFO_BRIEF_PATH")
+  fi
   local -a extra_env=()
   if [[ -n "${POLICY_FILE:-}" ]]; then
     BWRAP_MOUNT_ARGS+=(--ro-bind "$POLICY_FILE" /run/ai-sandbox/git-policy.conf)
@@ -106,7 +114,7 @@ run_bwrap_agent() {
     fi
   done
 
-  bwrap_assemble "$tool_path" "${tool_args[@]}" "${TOOL_USER_ARGS[@]}" || return 2
+  bwrap_assemble "$tool_path" "${tool_args[@]}" "${TOOL_INSTRUCTION_ARGS[@]}" "${TOOL_USER_ARGS[@]}" || return 2
   bwrap_run "${BWRAP_ALL_ARGS[@]}"
 }
 

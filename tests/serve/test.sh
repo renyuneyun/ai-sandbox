@@ -251,11 +251,15 @@ if run_bwrap serve start --runtime bwrap --tool opencode --hostname 0.0.0.0 --po
   tr '\0' ' ' < "$TMP/bwcalls" | grep -q -- '--unshare-all' || ok=0
   ! tr '\0' ' ' < "$TMP/bwcalls" | grep -q -- '--die-with-parent' || ok=0
   tr '\0' ' ' < "$TMP/bwcalls" | grep -q -- 'serve --hostname 0.0.0.0 --port 4096' || ok=0
+  tr '\0' ' ' < "$TMP/bwcalls" | grep -q -- '--ro-bind .* /run/ai-sandbox/environment.md' || ok=0
+  tr '\0' ' ' < "$TMP/bwcalls" | grep -q -- '--ro-bind .* /run/ai-sandbox/environment-brief.md' || ok=0
+  tr '\0' ' ' < "$TMP/bwcalls" | grep -q -- '--setenv OPENCODE_CONFIG_CONTENT' || ok=0
+  tr '\0' ' ' < "$TMP/bwcalls" | grep -q -- '/run/ai-sandbox/environment-brief.md' || ok=0
   grep -qx 'runtime=bwrap' "$sf" 2>/dev/null || ok=0
   grep -q '^pgid=' "$sf" 2>/dev/null || ok=0
   grep -qF "workspace=$TMP/project" "$sf" 2>/dev/null || ok=0
   if [[ "$ok" == 1 ]]; then echo 'PASS: bwrap serve start is detached with state'
-  else echo "FAIL: bwrap serve argv/state: $(tr '\0' ' ' < "$TMP/bwcalls") | $(cat "$sf" 2>/dev/null)"; fail=1; fi
+  else echo "FAIL: bwrap serve argv/state: $(tr '\0' ' ' < "$TMP/bwcalls") | $(cat "$sf" 2>/dev/null) | err=$(cat "$TMP/err")"; fail=1; fi
 else
   echo "FAIL: bwrap serve start failed: $(cat "$TMP/err")"; fail=1
 fi
@@ -331,6 +335,13 @@ if run_launcher serve start --tool opencode --hostname 10.44.55.66 --port 4096 "
     echo 'PASS: server password is forwarded by name'
   else
     echo 'FAIL: server password forwarding'; fail=1
+  fi
+  if tr '\0' ' ' < "$TMP/calls" | grep -qF -- ':/etc/ai-sandbox/environment.md:ro' &&
+      tr '\0' ' ' < "$TMP/calls" | grep -qF -- ':/etc/ai-sandbox/environment-brief.md:ro' &&
+      tr '\0' ' ' < "$TMP/calls" | grep -qF 'OPENCODE_CONFIG_CONTENT={"instructions":["/etc/ai-sandbox/environment-brief.md"]}'; then
+    echo 'PASS: Docker server receives the sandbox environment note'
+  else
+    echo 'FAIL: Docker server environment note'; fail=1
   fi
   if tr '\0' ' ' < "$TMP/calls" | grep -q -- '--label ai-sandbox.serve.hostname=10.44.55.66'; then
     echo 'PASS: server bind address is recorded for attach'

@@ -62,6 +62,20 @@ Reads are not restricted to an allowlist: the whole home is visible except the d
 
 Because `HOME` stays real, Seatbelt has no per-workspace home layer; see "OpenCode shared state" below for how concurrent sessions and the host share OpenCode state.
 
+### Agent environment note
+
+`launcher_prepare_run` calls `sandbox_info_prepare` (in `lib/common.sh`) after the tool mounts and browser policy are resolved, then every backend carries the note and a short brief:
+
+| Backend | Note path | Brief path | Transport |
+|---|---|---|---|
+| Docker | `/etc/ai-sandbox/environment.md` | `/etc/ai-sandbox/environment-brief.md` | note read-only `-v` (all tools); brief read-only `-v` for OpenCode |
+| bwrap | `/run/ai-sandbox/environment.md` | `/run/ai-sandbox/environment-brief.md` | note `--ro-bind`; brief `--ro-bind` for OpenCode |
+| Seatbelt | the real generated path | the real generated path | no mount; OpenCode points at the real brief path |
+
+The note names the backend, workspace, writable/read-only paths, `$HOME`/`--read-home` semantics, tool mounts, git preset, network, browser endpoint, denied secrets, and the rule to request an extra mount from the human. The brief is one short paragraph: it embeds the note path, gives the rule that writes outside the listed paths fail or are discarded, and points at the note for the rest. Both files live in `$GENERATED_DIR` for `serve` (so they survive until `serve stop`) or temporary files for interactive runs (removed by the exit trap). `serve attach` reuses the running server's instructions and does not regenerate either file.
+
+The brief is injected additively into the tool's own instruction channel: Claude Code `--append-system-prompt`, Codex `-c developer_instructions=...`, and OpenCode's `OPENCODE_CONFIG_CONTENT` with an `instructions` entry pointing at the **brief** file (not the note), so OpenCode does not load the full note into every session. OpenCode merges config sources and unions instruction arrays, so existing `AGENTS.md` files and config remain; the full note stays on disk for on-demand reading. The launcher deliberately skips the Codex injection when `~/.codex/config.toml` already defines `developer_instructions`, and skips the OpenCode injection when Seatbelt inherits a host `OPENCODE_CONFIG_CONTENT`; both cases warn and leave the note on disk. The note is advisory/discovery: enforcement remains the bind/mount/Seatbelt policy described above.
+
 ### OpenCode shared state
 
 OpenCode state splits across four paths: config, data (session DB, auth), cache, and the state directory (locks, prompt history, model preference, service metadata). Config/data/cache are shared host paths under every backend. The state directory is backend-dependent:
@@ -129,7 +143,7 @@ The sandbox marker is always set. The selected profile's API key and enabled gen
 
 | Variable | Source | Purpose |
 |---|---|---|
-| `IS_SANDBOX=1` | Hard-coded | Signals that the selected coding agent runs inside the external sandbox |
+| `IS_SANDBOX=1` | Hard-coded | Claude Code uses it to permit `--dangerously-skip-permissions` as root; other tools do not consume it |
 | `ANTHROPIC_API_KEY` | Host environment (Claude, if set) | Authenticates Claude without host config |
 | `OPENAI_API_KEY` | Host environment (Codex, if set) | Authenticates Codex without host config |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | Host environment (if non-empty and passthrough enabled) | Configures uppercase-aware proxy clients |
@@ -137,6 +151,7 @@ The sandbox marker is always set. The selected profile's API key and enabled gen
 | `TZ` | Host environment (if non-empty) | Overrides the mounted system timezone when set |
 | `LANG`, `LANGUAGE`, standard `LC_*` | Host environment (if non-empty) | Carries the host locale preferences into the container |
 | `SANDBOX_GIT_PRESET` | Launcher (`git.policy.preset` / `SANDBOX_GIT_PRESET` / `--git-preset`) | Selects the git-wrapper policy preset (`strict` \| `daily` \| `relaxed`; default `daily`, unknown → `strict`) |
+| `OPENCODE_CONFIG_CONTENT` | Launcher (OpenCode only) | Inline config that adds the generated **brief** file to OpenCode's instruction files; OpenCode merges it with the user's config, and the full note stays on disk for on-demand reading |
 
 Proxy environment passthrough is tool-neutral and defaults to enabled. `SANDBOX_PROXY_ENV_PASSTHROUGH` / `proxy.env_passthrough` can disable it. Uppercase and lowercase forms are independent and values are forwarded unchanged; proxy URLs are not stored in YAML.
 
