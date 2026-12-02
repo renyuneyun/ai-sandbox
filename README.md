@@ -78,6 +78,8 @@ ai-sandbox --tool opencode@v2.0.18           # pin a specific tool version
 ai-sandbox ~/projects/my-app -- --resume
 ai-sandbox --help         # full usage reference (options, aliases, examples)
 ai-sandbox --version
+ai-sandbox overlays       # kept bwrap read-home layers, with workspace/size/age
+ai-sandbox overlays rm <PATH>                # remove a stale layer
 
 oc-sandbox serve start ~/projects/my-app     # OpenCode server (alias: ocs)
 oc-sandbox openchamber start ~/projects/my-app
@@ -178,6 +180,20 @@ Because OpenChamber runs on the host, its own features (the integrated terminal,
 
 `oc-sandbox list` (alias `ls`) prints one row per recorded server and OpenChamber UI for the current user. Columns: `TYPE` (`server`/`openchamber`), `WORKSPACE`, `BACKEND`, `PACKAGE`, `BIND`, `PORT`, `LINKED`, `STATUS`. Rows are linked where possible: a server with an attached UI shows `LINKED=openchamber`, and the UI row shows `LINKED=server`. Status is `running`, or `stale`/`exited` for leftovers (a recorded OpenChamber UI that no longer answers on its port is `stale`). It only reads recorded metadata, so entries started before this feature show `unknown` for the workspace. Read-only — remove entries with `oc-sandbox serve stop` / `oc-sandbox openchamber stop`.
 
+### Listing and cleaning overlay layers (`ai-sandbox overlays`)
+
+`ai-sandbox overlays` (alias `ls`) lists the bwrap `--read-home` layers that are kept after a session exits, plus the persistent per-workspace home layers. It scans the current on-disk layout and the two older layouts (`XDG_RUNTIME_DIR`/`TMPDIR` session trees and the pre-sessions overlay upper), so leftovers from previous versions are found too. Columns: `KIND` (`read-home`/`legacy`/`persistent`), `SOURCE` (`state`/`runtime`/`tmp`), `WORKSPACE`, `HOME`, `SIZE`, `AGE`, `STATUS`, and `PATH`.
+
+`STATUS` is `live` while a bwrap process still uses the layer (or a recorded server's process group is alive), `referenced` when a stopped server record still points at it, and `stale` otherwise; `legacy`/`persistent` mark the workspace home layers. Workspaces come from the layer's `meta` file, a matching `serve.state`, or the workspace hash in a serve record, so a layer from before metadata existed may show `unknown (<hash>)`.
+
+```sh
+ai-sandbox overlays
+ai-sandbox overlays rm ~/.local/state/ai-sandbox/runtime/bwrap/<hash>/sessions/session.abc123
+ai-sandbox overlays rm --legacy ~/.local/state/ai-sandbox/runtime/bwrap/<hash>
+```
+
+`rm` only accepts paths the listing discovered and refuses live layers. Persistent/legacy workspace home layers need `--legacy`, and a hash directory is removed only when it has no current session overlays underneath. Do not remove a raw layer from inside a sandbox session.
+
 ## Runtimes
 
 By default (`--runtime auto`) the launcher detects the platform and picks the appropriate host-native backend, falling back to Docker when needed:
@@ -198,7 +214,8 @@ asb --runtime bwrap --read-home ~/projects/my-app   # make the whole home readab
 asb --runtime docker ~/projects/my-app
 ```
 
-**bwrap** runs the host's own installed toolchain inside an unprivileged [bubblewrap](https://github.com/containers/bubblewrap) sandbox — no daemon, no root, and no re-download of the tool into an image. The sandbox shows the host system toolchain read-only (`/usr`, `/bin`, ... and common per-user toolchain directories) and the workspace read-write. `$HOME` is a **persistent per-workspace layer** under `~/.local/state/ai-sandbox/runtime/bwrap/<hash>/`: the agent can write there, but the real home is untouched. By default the real home is not readable at all; `--read-home` (or `bwrap.read_home: true`) makes it the read-only lower layer of a **per-session** writable overlay, so host tools and configs under `$HOME` are visible while writes still never reach it. Each read-home session gets its own overlay under the workspace state dir (overlayfs locks an upperdir to one mount), so concurrent sessions in the same workspace work; the layer is disk-backed, kept after exit, and its path is printed so you can inspect what changed, and its writes are otherwise discarded. Built-in and configured secret paths are masked in both modes.
+**bwrap** runs the host's own installed toolchain inside an unprivileged [bubblewrap](https://github.com/containers/bubblewrap) sandbox — no daemon, no root, and no re-download of the tool into an image. The sandbox shows the host system toolchain read-only (`/usr`, `/bin`, ... and common per-user toolchain directories) and the workspace read-write. `$HOME` is a **persistent per-workspace layer** under `~/.local/state/ai-sandbox/runtime/bwrap/<hash>/`: the agent can write there, but the real home is untouched. By default the real home is not readable at all; `--read-home` (or `bwrap.read_home: true`) makes it the read-only lower layer of a **per-session** writable overlay, so host tools and configs under `$HOME` are visible while writes still never reach it. Each read-home session gets its own overlay under the workspace state dir (overlayfs locks an upperdir to one mount), so concurrent sessions in the same workspace work; the layer is disk-backed, kept after exit, and its path is printed so you can inspect what changed, and its writes are otherwise discarded. `ai-sandbox overlays` lists the kept layers (including historical layouts) with their workspace, size, age, and status, and `ai-sandbox overlays rm` removes stale ones. Built-in and configured secret paths are masked in both modes.
+
 
 **Seatbelt** runs the host's own toolchain under a generated macOS Seatbelt (SBPL) profile, consumed via `/usr/bin/sandbox-exec -f`. Writes are limited to the workspace, temporary directories, the selected tool's config/data/cache directories (granted even before they exist, so first run can create them), OpenCode's state directory (`${XDG_STATE_HOME:-~/.local/state}/opencode`, for locks and prompt history), and explicitly `:rw` mounts; everything else in the home is read-only. Reads are open (the whole home and system are visible) except a built-in secret deny list (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, `~/.docker`) plus `seatbelt.deny` entries. There is no private home layer: global installs and caches (`~/.npm`, `~/.local`, ...) are read-only; use workspace-local installs or `--mount PATH:rw`. Because `HOME` is real, OpenCode's state and session database are shared with the host and other concurrent sessions; see [`docs/faq.md`](docs/faq.md#running-multiple-sessions-at-once) for the practical behavior and the per-instance `XDG_STATE_HOME` option. This is deliberately weaker read isolation than bwrap and is documented in `docs/tradeoffs.md`. See `docs/configuration.md` for `runtime`, `bwrap.*`, and `seatbelt.deny`.
 
@@ -251,7 +268,7 @@ See [docs/configuration.md](docs/configuration.md) for the full schema and per-k
 
 The package ships bash and zsh tab-completion for `ai-sandbox` and its aliases (`asb`, `asb-claude`, `asb-codex`, `asb-opencode`), and for `oc-sandbox` / `ocs`.
 
-How it works: when you press Tab, your shell runs a completion function that offers the launcher's options, the tool names after `--tool`, the preset/runtime names, and directory names for the workspace argument. For `ai-sandbox`, the offered options are `--tool`, `--help`, `--version`, `--allow-local-git`, `--git-preset`, `--runtime`, `--read-home`, `--mount`, and `--` (after a bare `--`, completion defers to the selected tool's own arguments); the subcommand list offers only the temporary `oc` alias. For `oc-sandbox`, it completes `serve start|stop|attach` / `openchamber start|stop` and the server/UI options (`--hostname`, `--port`, `--headless`, `--ui-port`, `--ui-host`, `--keep-server`).
+How it works: when you press Tab, your shell runs a completion function that offers the launcher's options, the tool names after `--tool`, the preset/runtime names, and directory names for the workspace argument. For `ai-sandbox`, the offered options are `--tool`, `--help`, `--version`, `--allow-local-git`, `--git-preset`, `--runtime`, `--read-home`, `--mount`, and `--` (after a bare `--`, completion defers to the selected tool's own arguments); the subcommand list offers `overlays` and the temporary `oc` alias (and `overlays` completes its `list`/`ls`/`rm` actions plus `--legacy`). For `oc-sandbox`, it completes `serve start|stop|attach` / `openchamber start|stop` and the server/UI options (`--hostname`, `--port`, `--headless`, `--ui-port`, `--ui-host`, `--keep-server`).
 
 Install places the completion files under `<prefix>/share`:
 

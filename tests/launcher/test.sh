@@ -2236,6 +2236,23 @@ if [[ -s "$COMPLETION_FILE" ]]; then
         [[ "$COMPLETION_JOINED" == *"<oc>"* && "$COMPLETION_JOINED" != *"<serve>"* && "$COMPLETION_JOINED" != *"<openchamber>"* ]] &&
           ok "completion: oc alias offered, serve/openchamber are not" ||
           bad "completion: oc alias offered ($COMPLETION_JOINED)"
+        [[ "$COMPLETION_JOINED" == *"<overlays>"* ]] &&
+          ok "completion: overlays subcommand offered" ||
+          bad "completion: overlays subcommand offered ($COMPLETION_JOINED)"
+
+        COMP_WORDS=("ai-sandbox" "overlays" ""); COMP_CWORD=2
+        _ai_sandbox
+        COMPLETION_JOINED="$(printf '<%s>' "${COMPREPLY[@]}")"
+        [[ "$COMPLETION_JOINED" == *"<list>"* && "$COMPLETION_JOINED" == *"<ls>"* && "$COMPLETION_JOINED" == *"<rm>"* ]] &&
+          ok "completion: overlays actions offered" ||
+          bad "completion: overlays actions offered ($COMPLETION_JOINED)"
+
+        COMP_WORDS=("ai-sandbox" "overlays" "rm" "--le"); COMP_CWORD=3
+        _ai_sandbox
+        COMPLETION_JOINED="$(printf '<%s>' "${COMPREPLY[@]}")"
+        [[ "$COMPLETION_JOINED" == *"<--legacy>"* ]] &&
+          ok "completion: overlays rm offers --legacy" ||
+          bad "completion: overlays rm offers --legacy ($COMPLETION_JOINED)"
     else
         bad "completion: _ai_sandbox function exists"
     fi
