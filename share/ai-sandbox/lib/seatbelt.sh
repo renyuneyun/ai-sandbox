@@ -251,7 +251,8 @@ seatbelt_prepare_env() {
   fi
   seatbelt_env_from_specs \
     "${TOOL_ENV_ARGS[@]}" "${GIT_ENV_ARGS[@]}" "${GIT_MODE_ENV_ARGS[@]}" \
-    "${PROXY_ENV_ARGS[@]}" "${HOST_SETTINGS_ENV_ARGS[@]}" "${BROWSER_ENV_ARGS[@]}"
+    "${PROXY_ENV_ARGS[@]}" "${HOST_SETTINGS_ENV_ARGS[@]}" "${AUTO_ENV_ARGS[@]}" \
+    "${BROWSER_ENV_ARGS[@]}"
   return 0
 }
 

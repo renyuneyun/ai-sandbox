@@ -1066,6 +1066,33 @@ result=$(resolve SANDBOX_LANGUAGE_CACHES_ENABLED .mounts.language_caches.enabled
 [[ "$result" == "true" ]] && ok "resolve: mounts.language_caches.enabled env beats config" || bad "resolve: mounts.language_caches.enabled env (got '$result')"
 unset SANDBOX_LANGUAGE_CACHES_ENABLED SANDBOX_LANGUAGE_CACHES_MODE
 
+# --- resolve tests for mounts.android ---
+
+printf 'mounts:\n  android:\n    enabled: false\n    mode: ro\n' > "$TMPDIR/android-workspace.yaml"
+
+WORKSPACE_CONFIG="$TMPDIR/nonexistent.yaml"
+USER_CONFIG="$TMPDIR/nonexistent.yaml"
+WORKSPACE_CONFIG_VALID=false
+USER_CONFIG_VALID=false
+unset SANDBOX_ANDROID_ENABLED SANDBOX_ANDROID_MODE
+result=$(resolve SANDBOX_ANDROID_ENABLED .mounts.android.enabled true)
+[[ "$result" == "true" ]] && ok "resolve: mounts.android.enabled default true" || bad "resolve: mounts.android.enabled default (got '$result')"
+result=$(resolve SANDBOX_ANDROID_MODE .mounts.android.mode rw)
+[[ "$result" == "rw" ]] && ok "resolve: mounts.android.mode default rw" || bad "resolve: mounts.android.mode default (got '$result')"
+
+WORKSPACE_CONFIG="$TMPDIR/android-workspace.yaml"
+WORKSPACE_CONFIG_VALID=true
+result=$(resolve SANDBOX_ANDROID_ENABLED .mounts.android.enabled true)
+[[ "$result" == "false" ]] && ok "resolve: mounts.android.enabled workspace false wins" || bad "resolve: mounts.android.enabled workspace (got '$result')"
+result=$(resolve SANDBOX_ANDROID_MODE .mounts.android.mode rw)
+[[ "$result" == "ro" ]] && ok "resolve: mounts.android.mode workspace ro" || bad "resolve: mounts.android.mode workspace (got '$result')"
+
+SANDBOX_ANDROID_ENABLED=true
+SANDBOX_ANDROID_MODE=rw
+result=$(resolve SANDBOX_ANDROID_ENABLED .mounts.android.enabled true)
+[[ "$result" == "true" ]] && ok "resolve: mounts.android.enabled env beats config" || bad "resolve: mounts.android.enabled env (got '$result')"
+unset SANDBOX_ANDROID_ENABLED SANDBOX_ANDROID_MODE
+
 # --- resolve tests for mounts.xdg_cache ---
 
 printf 'mounts:\n  xdg_cache:\n    enabled: true\n    mode: ro\n' > "$TMPDIR/xdg-workspace.yaml"
