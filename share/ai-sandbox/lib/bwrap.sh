@@ -79,7 +79,8 @@ bwrap_assemble() {  # TOOL_PATH ARGS...
   bwrap_prepare_env
   bwrap_translate_env \
     "${TOOL_ENV_ARGS[@]}" "${GIT_ENV_ARGS[@]}" "${GIT_MODE_ENV_ARGS[@]}" \
-    "${PROXY_ENV_ARGS[@]}" "${HOST_SETTINGS_ENV_ARGS[@]}" "${BROWSER_ENV_ARGS[@]}"
+    "${PROXY_ENV_ARGS[@]}" "${HOST_SETTINGS_ENV_ARGS[@]}" "${AUTO_ENV_ARGS[@]}" \
+    "${BROWSER_ENV_ARGS[@]}"
   BWRAP_ALL_ARGS=(
     "${BWRAP_BASE_ARGS[@]}"
     "${BWRAP_GIT_ARGS[@]}"

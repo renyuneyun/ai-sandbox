@@ -900,11 +900,16 @@ reset_auto_mounts() {
     SANDBOX_AUTO_GIT_WORKTREE=true
     SANDBOX_AUTO_SYMLINKS=true
     unset SANDBOX_AUTO_SYMLINKS_CONFIG SANDBOX_AUTO_SYMLINKS_DEPTH
+    unset SANDBOX_ANDROID_MODE ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK_ROOT
+    # Suppress the host's system NDK so unrelated auto-mount tests stay stable.
+    ANDROID_NDK_HOME=/nonexistent/ai-sandbox-test-ndk
+    SANDBOX_ANDROID_ENABLED=false
     AUTO_MOUNTED_CONTS=()
     AUTO_SYMLINK_ROOTS=()
     EXTRA_MOUNT_HOSTS=()
     EXTRA_MOUNT_DEPTHS=()
     EXTRA_MOUNT_VOLUME_ARGS=()
+    AUTO_ENV_ARGS=()
 }
 
 # git worktree: .git is a *linked worktree* gitdir pointing at <commondir>/worktrees/<name>.
@@ -1254,6 +1259,146 @@ CACHE_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
   bad "lang cache: cache-internal symlink not shadowed read-only ($CACHE_JOINED)"
 rm -f "$WORKSPACE_DIR/npm-link"
 
+# --- Android development passthrough (mounts.android) tests ---
+# Android needs the SDK plus a few tooling dirs that are not generic language
+# caches. The SDK follows ANDROID_HOME/ANDROID_SDK_ROOT, else the platform
+# default; the others use their conventional sandbox-home locations.
+ANDROID_DIR="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$ANDROID_DIR")
+mkdir -p "$ANDROID_DIR/home/Android/Sdk" "$ANDROID_DIR/home/.android" \
+         "$ANDROID_DIR/home/.gradle/wrapper/dists" "$ANDROID_DIR/home/.konan" \
+         "$ANDROID_DIR/ws"
+HOME="$ANDROID_DIR/home"
+WORKSPACE_DIR="$ANDROID_DIR/ws"
+SANDBOX_HOME=/home/tester
+RUNTIME=docker
+SANDBOX_LANGUAGE_CACHES_ENABLED=false
+reset_auto_mounts
+SANDBOX_ANDROID_ENABLED=true
+configure_auto_mounts
+ANDROID_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$ANDROID_JOINED" == *"<-v><$ANDROID_DIR/home/Android/Sdk:$ANDROID_DIR/home/Android/Sdk:rw>"* ]] &&
+  ok "android: default Linux SDK mounted rw at its host path" ||
+  bad "android: default Linux SDK mount ($ANDROID_JOINED)"
+[[ "$ANDROID_JOINED" == *"<-v><$ANDROID_DIR/home/.android:/home/tester/.android:rw>"* ]] &&
+  ok "android: ~/.android mounted rw at the sandbox home" ||
+  bad "android: ~/.android mount ($ANDROID_JOINED)"
+[[ "$ANDROID_JOINED" == *"<-v><$ANDROID_DIR/home/.gradle/wrapper/dists:/home/tester/.gradle/wrapper/dists:rw>"* ]] &&
+  ok "android: Gradle wrapper distributions mounted rw" ||
+  bad "android: Gradle wrapper distributions mount ($ANDROID_JOINED)"
+[[ "$ANDROID_JOINED" == *"<-v><$ANDROID_DIR/home/.konan:/home/tester/.konan:rw>"* ]] &&
+  ok "android: Kotlin/Native cache mounted rw" ||
+  bad "android: Kotlin/Native cache mount ($ANDROID_JOINED)"
+assert_eq "android: four directories mounted" "8" "${#EXTRA_MOUNT_VOLUME_ARGS[@]}"
+ANDROID_ENV_JOINED="$(printf '<%s>' "${AUTO_ENV_ARGS[@]}")"
+assert_eq "android: ANDROID_HOME/ANDROID_SDK_ROOT exported" \
+  "<-e><ANDROID_HOME=$ANDROID_DIR/home/Android/Sdk><-e><ANDROID_SDK_ROOT=$ANDROID_DIR/home/Android/Sdk>" \
+  "$ANDROID_ENV_JOINED"
+
+# ANDROID_HOME wins over the default and ANDROID_SDK_ROOT; the custom path is
+# mounted at its own host path so local.properties/ANDROID_HOME stay valid.
+mkdir -p "$ANDROID_DIR/custom-sdk"
+reset_auto_mounts
+SANDBOX_ANDROID_ENABLED=true
+export ANDROID_HOME="$ANDROID_DIR/custom-sdk"
+export ANDROID_SDK_ROOT="$ANDROID_DIR/ignored-sdk"
+configure_auto_mounts
+ANDROID_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$ANDROID_JOINED" == *"<-v><$ANDROID_DIR/custom-sdk:$ANDROID_DIR/custom-sdk:rw>"* ]] &&
+  ok "android: ANDROID_HOME overrides the default SDK" ||
+  bad "android: ANDROID_HOME override ($ANDROID_JOINED)"
+[[ "$ANDROID_JOINED" != *"$ANDROID_DIR/ignored-sdk"* && "$ANDROID_JOINED" != *"$ANDROID_DIR/home/Android/Sdk"* ]] &&
+  ok "android: only the selected SDK is mounted" ||
+  bad "android: selected SDK exclusivity ($ANDROID_JOINED)"
+ANDROID_ENV_JOINED="$(printf '<%s>' "${AUTO_ENV_ARGS[@]}")"
+[[ "$ANDROID_ENV_JOINED" == *"<ANDROID_HOME=$ANDROID_DIR/custom-sdk>"* &&
+   "$ANDROID_ENV_JOINED" == *"<ANDROID_SDK_ROOT=$ANDROID_DIR/custom-sdk>"* ]] &&
+  ok "android: both env vars point at the selected SDK" ||
+  bad "android: env var selection ($ANDROID_ENV_JOINED)"
+unset ANDROID_HOME ANDROID_SDK_ROOT
+
+# ANDROID_SDK_ROOT is the fallback when ANDROID_HOME is unset.
+reset_auto_mounts
+SANDBOX_ANDROID_ENABLED=true
+export ANDROID_SDK_ROOT="$ANDROID_DIR/custom-sdk"
+configure_auto_mounts
+ANDROID_ENV_JOINED="$(printf '<%s>' "${AUTO_ENV_ARGS[@]}")"
+[[ "$ANDROID_ENV_JOINED" == *"<ANDROID_SDK_ROOT=$ANDROID_DIR/custom-sdk>"* ]] &&
+  ok "android: ANDROID_SDK_ROOT is honored" ||
+  bad "android: ANDROID_SDK_ROOT fallback ($ANDROID_ENV_JOINED)"
+unset ANDROID_SDK_ROOT
+
+# A system/separate NDK is mounted and exported too.
+mkdir -p "$ANDROID_DIR/android-ndk"
+reset_auto_mounts
+SANDBOX_ANDROID_ENABLED=true
+export ANDROID_NDK_HOME="$ANDROID_DIR/android-ndk"
+configure_auto_mounts
+ANDROID_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+ANDROID_ENV_JOINED="$(printf '<%s>' "${AUTO_ENV_ARGS[@]}")"
+[[ "$ANDROID_JOINED" == *"<-v><$ANDROID_DIR/android-ndk:$ANDROID_DIR/android-ndk:rw>"* &&
+   "$ANDROID_ENV_JOINED" == *"<ANDROID_NDK_HOME=$ANDROID_DIR/android-ndk>"* ]] &&
+  ok "android: NDK is mounted and exported" ||
+  bad "android: NDK passthrough ($ANDROID_JOINED / $ANDROID_ENV_JOINED)"
+unset ANDROID_NDK_HOME
+
+# With no Android dirs nothing is mounted or exported. Explicit env paths
+# suppress the built-in system candidates, keeping this independent of the host.
+mkdir -p "$ANDROID_DIR/empty-home" "$ANDROID_DIR/empty-ws"
+HOME="$ANDROID_DIR/empty-home"
+WORKSPACE_DIR="$ANDROID_DIR/empty-ws"
+reset_auto_mounts
+SANDBOX_ANDROID_ENABLED=true
+export ANDROID_HOME="$ANDROID_DIR/missing-sdk"
+export ANDROID_NDK_HOME="$ANDROID_DIR/missing-ndk"
+configure_auto_mounts
+assert_eq "android: missing dirs mount nothing" "0" "${#EXTRA_MOUNT_VOLUME_ARGS[@]}"
+assert_eq "android: missing SDK exports no env" "0" "${#AUTO_ENV_ARGS[@]}"
+unset ANDROID_HOME ANDROID_NDK_HOME
+
+# Read-only mode reuses the SDK/tooling without allowing writes.
+HOME="$ANDROID_DIR/home"
+mkdir -p "$ANDROID_DIR/home/Android/Sdk"
+reset_auto_mounts
+SANDBOX_ANDROID_ENABLED=true
+SANDBOX_ANDROID_MODE=ro
+configure_auto_mounts
+ANDROID_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$ANDROID_JOINED" == *"<-v><$ANDROID_DIR/home/Android/Sdk:$ANDROID_DIR/home/Android/Sdk:ro>"* ]] &&
+  ok "android: mode ro mounts read-only" ||
+  bad "android: mode ro ($ANDROID_JOINED)"
+
+# Enabled=off and the mounts master switch both disable it.
+reset_auto_mounts
+SANDBOX_ANDROID_ENABLED=false
+configure_auto_mounts
+assert_eq "android: enabled=false mounts nothing" "0" "${#EXTRA_MOUNT_VOLUME_ARGS[@]}"
+reset_auto_mounts
+SANDBOX_ANDROID_ENABLED=true
+SANDBOX_EXTRA_MOUNTS_ENABLED=false
+configure_auto_mounts
+assert_eq "android: mounts.enabled=false disables it" "0" "${#EXTRA_MOUNT_VOLUME_ARGS[@]}"
+SANDBOX_EXTRA_MOUNTS_ENABLED=true
+
+# Seatbelt uses the macOS Android Studio SDK location.
+mkdir -p "$ANDROID_DIR/home/Library/Android/sdk"
+reset_auto_mounts
+RUNTIME=seatbelt
+SANDBOX_ANDROID_ENABLED=true
+configure_auto_mounts
+ANDROID_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$ANDROID_JOINED" == *"<-v><$ANDROID_DIR/home/Library/Android/sdk:$ANDROID_DIR/home/Library/Android/sdk:rw>"* ]] &&
+  ok "android: seatbelt uses the macOS SDK default" ||
+  bad "android: seatbelt SDK default ($ANDROID_JOINED)"
+
+# Restore the shared fixture for the following cache tests.
+HOME="$CACHE_DIR"
+WORKSPACE_DIR="$CACHE_DIR/ws"
+RUNTIME=docker
+unset SANDBOX_ANDROID_ENABLED SANDBOX_ANDROID_MODE ANDROID_HOME ANDROID_SDK_ROOT
+SANDBOX_LANGUAGE_CACHES_ENABLED=true
+reset_auto_mounts
+
 # --- Whole XDG cache root (mounts.xdg_cache) tests ---
 # Separate switch, off by default; mounting it shares every tool's cache.
 reset_auto_mounts
@@ -1337,6 +1482,22 @@ CAPTURED_JOINED="$(printf '<%s>' "${CAPTURED_DOCKER_ARGS[@]}")"
 [[ "$CAPTURED_JOINED" == *"<-v><$CACHE_INT/home/.cache/pip:/home/tester/.cache/pip:rw>"* ]] &&
   ok "lang cache integration: pip cache reaches docker" ||
   bad "lang cache integration: pip cache reaches docker ($CAPTURED_JOINED)"
+
+# Android passthrough reaches docker compose run, including the SDK env vars.
+ANDROID_INT="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$ANDROID_INT")
+mkdir -p "$ANDROID_INT/home/Android/Sdk" "$ANDROID_INT/home/.android" "$ANDROID_INT/ws"
+unset ANDROID_HOME ANDROID_SDK_ROOT
+SANDBOX_LANGUAGE_CACHES_ENABLED=false \
+  run_captured_launcher "$ANDROID_INT" "$ANDROID_INT/ws"
+CAPTURED_JOINED="$(printf '<%s>' "${CAPTURED_DOCKER_ARGS[@]}")"
+[[ "$CAPTURED_JOINED" == *"<-e><ANDROID_HOME=$ANDROID_INT/home/Android/Sdk><-e><ANDROID_SDK_ROOT=$ANDROID_INT/home/Android/Sdk>"* ]] &&
+  ok "android integration: SDK env reaches docker" ||
+  bad "android integration: SDK env reaches docker ($CAPTURED_JOINED)"
+[[ "$CAPTURED_JOINED" == *"<-v><$ANDROID_INT/home/Android/Sdk:$ANDROID_INT/home/Android/Sdk:rw>"* &&
+   "$CAPTURED_JOINED" == *"<-v><$ANDROID_INT/home/.android:/home/tester/.android:rw>"* ]] &&
+  ok "android integration: SDK and ~/.android mounts reach docker" ||
+  bad "android integration: Android mounts reach docker ($CAPTURED_JOINED)"
 
 # --- Browser (Playwright MCP) integration tests ---
 CAPTURE_DIR_BROWSER="$(mktemp -d)"
@@ -2065,6 +2226,7 @@ if declare -F bwrap_prepare_env >/dev/null; then
   TOOL_VOLUME_ARGS=(); TOOL_ENV_ARGS=(); PROXY_ENV_ARGS=(); HOST_SETTINGS_ENV_ARGS=()
   HOST_SETTINGS_VOLUME_ARGS=(); GIT_ENV_ARGS=(); GIT_MODE_ENV_ARGS=(); GIT_VOLUME_ARGS=()
   GIT_POLICY_VOLUME_ARGS=(); BROWSER_ENV_ARGS=(); BROWSER_VOLUME_ARGS=(); EXTRA_MOUNT_VOLUME_ARGS=()
+  AUTO_ENV_ARGS=(-e ANDROID_HOME=/opt/android-sdk)
   BWRAP_GITCONFIG=""
   export BWRAP_CAPTURE="$RUN_DIR/bwrap.args"
   PATH="$RUN_DIR/bin:$PATH" run_bwrap_agent
@@ -2074,6 +2236,9 @@ if declare -F bwrap_prepare_env >/dev/null; then
     ok "bwrap run: namespaces present" || bad "bwrap run: namespaces ($JOINED)"
   [[ "$JOINED" == *"<--setenv><IS_SANDBOX><1>"* ]] &&
     ok "bwrap run: IS_SANDBOX set" || bad "bwrap run: IS_SANDBOX ($JOINED)"
+  [[ "$JOINED" == *"<--setenv><ANDROID_HOME></opt/android-sdk>"* ]] &&
+    ok "bwrap run: Android SDK env reaches the sandbox" ||
+    bad "bwrap run: Android SDK env ($JOINED)"
   [[ "$JOINED" == *"<--chdir><$WORKSPACE_DIR>"* ]] &&
     ok "bwrap run: chdir to workspace" || bad "bwrap run: chdir ($JOINED)"
   [[ "$JOINED" == *"<$RUN_DIR/bin/claude><--dangerously-skip-permissions><--resume>"* ]] &&
