@@ -44,3 +44,14 @@ Yes, by default. Besides the selected tool's own cache (OpenCode's `~/.cache/ope
 The catalog is deliberately limited to package/language downloads. If you want every tool's cache, enable the separate, broader `mounts.xdg_cache`, which mounts `${XDG_CACHE_HOME:-~/.cache}` as a whole (off by default).
 
 Because the cache is host state, concurrent sandboxes share it, and a sandbox can add to or corrupt it. Use `mode: ro`, or `mounts.language_caches.enabled: false` / `mounts.xdg_cache.enabled: false` (or `SANDBOX_LANGUAGE_CACHES_ENABLED=false` / `SANDBOX_XDG_CACHE_ENABLED=false`) to keep the sandbox's caches separate. `mounts.enabled: false` disables cache passthrough along with every other mount. A custom cache location (for example one set with `NPM_CONFIG_CACHE`) is not auto-detected; add it with `mounts.extra` (or share the whole XDG root).
+
+## Does the agent know it is running in a sandbox? Does this edit my AGENTS.md?
+
+Yes to the first, no to the second. Every launch generates a short environment note plus a one-paragraph brief, and gives the agent the brief through the tool's own instruction channel. The full note is read on demand, not loaded into every session:
+
+- The note path is `/etc/ai-sandbox/environment.md` (Docker), `/run/ai-sandbox/environment.md` (bwrap), or the generated path (Seatbelt).
+- The brief embeds that path, summarizes the one rule that matters immediately (writes outside the listed paths fail or are discarded; ask for `--mount` instead of escaping), and lets the agent fetch the full note only when a task needs the details.
+- Claude Code receives the brief through `--append-system-prompt`, Codex through `-c developer_instructions=...`, and OpenCode through an inline `instructions` entry (`OPENCODE_CONFIG_CONTENT`) pointing at a generated brief file, not the full note. OpenCode merges config sources and unions instruction lists, so your `AGENTS.md`/global rules remain.
+- Your project/global `AGENTS.md`, `CLAUDE.md`, and tool config are not modified.
+
+Caveats: if you already define `developer_instructions` in `~/.codex/config.toml`, the launcher warns and leaves yours in place rather than overriding it; the note remains at the path above. On Seatbelt, a host `OPENCODE_CONFIG_CONTENT` is preserved and the brief is not injected (also warned). Interactive note/brief files are temporary; `serve` keeps them until `serve stop`. The note is a discovery aid; the actual boundary is the sandbox's mounts/policy.

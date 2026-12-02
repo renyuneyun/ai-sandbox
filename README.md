@@ -206,6 +206,19 @@ The cache warm-up, the cleanup container, the per-UID `ai-agent-home` volume, an
 
 bwrap requires the `bubblewrap` package and unprivileged user namespaces. On Ubuntu 24.04+ the launcher reports an actionable error if AppArmor blocks them (load the `bwrap-userns-restrict` profile or set `kernel.apparmor_restrict_unprivileged_userns=0`).
 
+## Sandbox environment note
+
+Each sandbox launch generates a short Markdown note plus a one-paragraph brief, and injects the brief into the selected agent's own instructions. The full note is read on demand rather than loaded into every session. Nothing in your project's `AGENTS.md`/`CLAUDE.md`, your global rules, or your tool config is edited.
+
+- The note path is `/etc/ai-sandbox/environment.md` (Docker), `/run/ai-sandbox/environment.md` (bwrap), or the generated path (Seatbelt).
+- The note states the backend, workspace, writable and read-only paths, `$HOME`/`--read-home` semantics, tool config/data/cache/state mounts, git policy, network, browser endpoint, and denied secrets. It also tells the agent to ask the human to relaunch for an extra host path instead of trying to escape.
+- The brief embeds the note path and the one rule that matters immediately (writes outside the listed paths fail or are discarded; ask for `--mount` instead of escaping), so the agent can fetch the full note only when a task needs the details.
+- Injection is additive and tool-native:
+  - **Claude Code**: `--append-system-prompt` (brief only; user memory and `CLAUDE.md` untouched).
+  - **Codex**: `-c developer_instructions=...` (brief only); if your `~/.codex/config.toml` already sets `developer_instructions`, the launcher warns and leaves yours in place instead of overriding it (the note remains at the path above).
+  - **OpenCode**: an inline `instructions` entry through `OPENCODE_CONFIG_CONTENT` pointing at a generated **brief** file, not the full note; OpenCode merges config sources and unions instruction lists, so existing `AGENTS.md` files and config remain. On Seatbelt, if the host already sets `OPENCODE_CONFIG_CONTENT`, the launcher does not clobber it and warns instead.
+- Interactive note and brief files are temporary and removed at exit. `serve start` keeps them in the server state dir until `serve stop`; `serve attach` reuses the running server's instructions.
+
 ## Browser automation (on the host)
 
 The sandbox can drive a browser that runs on the host, so the user sees and can interact with it. This is a one-time, scripted setup followed by a config flag:
@@ -275,9 +288,9 @@ fpath+=(<prefix>/share/ai-sandbox/completions)
     - [x] **Isolated environment and cache** - packages and global tools install into a persistent container volume, never touching the host
     - [x] **Git operation policy** - a wrapper script blocks destructive git operations and history-bypass plumbing (`push`, `reset`, `rebase`, `filter-branch`, `filter-repo`, `config`, `commit-tree`, `update-ref`, `replace`, `fast-import`, `prune`, `symbolic-ref`, `checkout -B`, `switch -C`, `branch -f`, `worktree prune`, `worktree remove --force`, `gc --prune`) while allowing non-destructive and appending-only operations (`commit`, `add`, `status`, `log`, `fetch`, `merge`, `branch -d`, `tag -d`, `worktree remove`, etc.). Three presets gate the less-severe operations: `strict` blocks them all, `daily` (default) allows bounded working-tree discards and `commit --amend`, and `relaxed` also allows branch/tag force-delete, `stash drop`, `clean`, and `rm` — selected per repo (`git.policy.preset`), environment (`SANDBOX_GIT_PRESET`), or CLI (`--git-preset`). Remote push protection is layered: the wrapper blocks `push`, and the generated system git config additionally refuses `git-receive-pack` over SSH and rewrites GitHub **push** URLs (push-only, so `clone`/`fetch` keep their real URLs).
     - [x] **Git config inheritance** - the host user's `~/.gitconfig` and `~/.config/git/` are bind-mounted read-only so Claude commits with the host user's identity
-    - [x] **Sandbox information** - The runtime can detect that it is in the sandbox
-        - [x] Option 1: via `IS_SANDBOX=1`
-        - [ ] Option 2: via system prompt
+    - [x] **Sandbox information** - The agent can learn that it is in the sandbox
+        - [x] Option 1: via `IS_SANDBOX=1` (Claude Code's root check for `--dangerously-skip-permissions`)
+        - [x] Option 2: via tool-native instructions (a short brief points at the full note, read on demand)
         - [ ] Option 3: via skill (which exposes multiple information, including some additional hints for sandbox-host interaction)
 - [x] **Transparent isolation** - the sandbox boundary is invisible to Claude Code: it sees the same user identity, credentials, paths, and Claude settings as on the host, while the rest of the system stays out of reach
     - [x] **Claude config passthrough** - the entire `~/.claude` directory (credentials, skills, settings, etc.) and `ANTHROPIC_API_KEY` are forwarded automatically
@@ -321,6 +334,7 @@ fpath+=(<prefix>/share/ai-sandbox/completions)
     - [x] **Codex version** - pin Codex CLI via `CODEX_VERSION` or `codex.version`
     - [x] **OpenCode version** - pin OpenCode via `OPENCODE_VERSION` or `opencode.version`
     - [x] **Shared OpenCode state** - config, data, cache, and state (locks, prompt-input history, model preference, TUI tabs) pass through to the host by default, so concurrent sessions and the host behave as one OpenCode; `opencode.state_passthrough: false` restores bwrap/Docker isolation
+    - [x] **Sandbox self-description** - every launch generates an environment note plus a short brief; the brief goes through Claude's appended system prompt, Codex's developer instructions, or OpenCode's instruction files (a generated brief file), so the full note is read on demand, without editing project/global agent rules
     - [x] **OpenChamber UI** - `oc-sandbox openchamber start|stop` starts the sandboxed OpenCode server plus the host-side OpenChamber web UI attached to it in one command; shares the host's `~/.config/openchamber`, and takes the UI password from `OPENCHAMBER_UI_PASSWORD` (an insecure default is printed and warned about when unset)
     - [ ] Additional built-in coding agents
 - [x] **Rename** - named `ai-sandbox`, with the short alias `asb` and per-tool entrypoints `asb-claude` / `asb-codex` / `asb-opencode` (symlinks; the launcher auto-detects the tool from the invoked name. An explicit `--tool` still wins)

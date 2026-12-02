@@ -672,9 +672,12 @@ CAPTURED_JOINED="$(printf '<%s>' "${CAPTURED_DOCKER_ARGS[@]}")"
 [[ "$CAPTURED_JOINED" == *"<@openai/codex"* ]] &&
   ok "integration: Codex package reaches Docker" ||
   bad "integration: Codex package reaches Docker ($CAPTURED_JOINED)"
-[[ "$CAPTURED_JOINED" == *"<--dangerously-bypass-approvals-and-sandbox><--model><gpt test><resume>"* ]] &&
-  ok "integration: defaults precede exact passthrough args" ||
+[[ "$CAPTURED_JOINED" == *"<--dangerously-bypass-approvals-and-sandbox><-c><developer_instructions="*"<--model><gpt test><resume>"* ]] &&
+  ok "integration: defaults and sandbox instructions precede exact passthrough args" ||
   bad "integration: passthrough ordering ($CAPTURED_JOINED)"
+[[ "$CAPTURED_JOINED" == *"<-v><"*":/etc/ai-sandbox/environment.md:ro>"* ]] &&
+  ok "integration: the environment note is bound into Docker" ||
+  bad "integration: environment note bind missing ($CAPTURED_JOINED)"
 [[ "$CAPTURED_JOINED" == *"<-e><HTTP_PROXY=http://codex-proxy.test:7890>"* ]] &&
   ok "integration: proxy reaches Codex Docker invocation" ||
   bad "integration: proxy reaches Codex Docker invocation ($CAPTURED_JOINED)"
@@ -689,6 +692,10 @@ CAPTURED_JOINED="$(printf '<%s>' "${CAPTURED_DOCKER_ARGS[@]}")"
 [[ "$CAPTURED_JOINED" == *"<--auto><--standalone><--model><test model><resume>"* ]] &&
   ok "integration: OpenCode defaults precede exact passthrough args" ||
   bad "integration: OpenCode passthrough ordering ($CAPTURED_JOINED)"
+[[ "$CAPTURED_JOINED" == *'OPENCODE_CONFIG_CONTENT={"instructions":["/etc/ai-sandbox/environment-brief.md"]}'* &&
+   "$CAPTURED_JOINED" == *":/etc/ai-sandbox/environment-brief.md:ro"* ]] &&
+  ok "integration: OpenCode receives the brief (not the full note) as instructions" ||
+  bad "integration: OpenCode brief instructions missing ($CAPTURED_JOINED)"
 
 CAPTURE_DIR_2="$(mktemp -d)"
 PROFILE_TMP_DIRS+=("$CAPTURE_DIR_2")
@@ -698,6 +705,9 @@ CAPTURED_JOINED="$(printf '<%s>' "${CAPTURED_DOCKER_ARGS[@]}")"
 [[ "$CAPTURED_JOINED" == *"<@anthropic-ai/claude-code"*"<--dangerously-skip-permissions>"* ]] &&
   ok "integration: default invocation remains Claude" ||
   bad "integration: default invocation remains Claude ($CAPTURED_JOINED)"
+[[ "$CAPTURED_JOINED" == *"<--append-system-prompt>"*"Read /etc/ai-sandbox/environment.md"* ]] &&
+  ok "integration: Claude gets the sandbox brief as an appended system prompt" ||
+  bad "integration: Claude sandbox prompt missing ($CAPTURED_JOINED)"
 [[ "$CAPTURED_JOINED" != *"<HTTP_PROXY=http://codex-proxy.test:7890>"* ]] &&
   ok "integration: disabled proxy does not reach Docker" ||
   bad "integration: disabled proxy reaches Docker ($CAPTURED_JOINED)"
@@ -2115,6 +2125,7 @@ if declare -F bwrap_prepare_env >/dev/null; then
   TOOL_VOLUME_ARGS=(); TOOL_ENV_ARGS=(); PROXY_ENV_ARGS=(); HOST_SETTINGS_ENV_ARGS=()
   HOST_SETTINGS_VOLUME_ARGS=(); GIT_ENV_ARGS=(); GIT_MODE_ENV_ARGS=(); GIT_VOLUME_ARGS=()
   GIT_POLICY_VOLUME_ARGS=(); BROWSER_ENV_ARGS=(); BROWSER_VOLUME_ARGS=(); EXTRA_MOUNT_VOLUME_ARGS=()
+  TOOL_INSTRUCTION_ARGS=()
   BWRAP_GITCONFIG=""
   export BWRAP_CAPTURE="$RUN_DIR/bwrap.args"
   PATH="$RUN_DIR/bin:$PATH" run_bwrap_agent
@@ -2137,6 +2148,125 @@ if declare -F bwrap_prepare_env >/dev/null; then
   rm -f "$BWRAP_GITCONFIG"; unset BWRAP_GITCONFIG
 else
   bad "bwrap run: bwrap_prepare_env exists"
+fi
+
+# --- sandbox environment note and tool instruction injection ---------------
+if declare -F sandbox_info_prepare >/dev/null; then
+  INFO_TMP="$(mktemp -d)"
+  PROFILE_TMP_DIRS+=("$INFO_TMP")
+  OLD_HOME_INFO="${HOME:-}"; OLD_STATE_INFO="${XDG_STATE_HOME:-}"; OLD_CODEX_HOME_INFO="${CODEX_HOME:-}"
+  unset CODEX_HOME
+  mkdir -p "$INFO_TMP/home" "$INFO_TMP/ws" "$INFO_TMP/gen"
+  HOME="$INFO_TMP/home"; XDG_STATE_HOME="$INFO_TMP/state"
+  WORKSPACE_DIR="$INFO_TMP/ws"; SANDBOX_HOME="/home/tester"
+  SANDBOX_GIT_PRESET=daily; READ_HOME=false
+  SANDBOX_BROWSER_ENABLED=false; SANDBOX_BROWSER_MCP_URL="http://localhost:8931/mcp"
+  GENERATED_DIR="$INFO_TMP/gen"
+  TOOL_VOLUME_ARGS=(-v "/host/tool:/home/tester/tool")
+  EXTRA_MOUNT_VOLUME_ARGS=(); TOOL_ENV_ARGS=(); TOOL_INSTRUCTION_ARGS=()
+  RUNTIME=docker; SELECTED_TOOL=claude
+  sandbox_info_prepare && ok "sandbox info: prepare (docker/claude)" ||
+    bad "sandbox info: prepare (docker/claude)"
+  [[ -f "$SANDBOX_INFO_FILE" && "$SANDBOX_INFO_PATH" == "/etc/ai-sandbox/environment.md" &&
+     -f "$SANDBOX_INFO_BRIEF_FILE" && "$SANDBOX_INFO_BRIEF_PATH" == "/etc/ai-sandbox/environment-brief.md" ]] &&
+    ok "sandbox info: Docker note and brief use the fixed /etc paths" ||
+    bad "sandbox info: Docker paths ($SANDBOX_INFO_PATH; $SANDBOX_INFO_BRIEF_PATH)"
+  [[ "$(cat "$SANDBOX_INFO_FILE" 2>/dev/null)" == *"backend: **docker**"* &&
+     "$(cat "$SANDBOX_INFO_FILE" 2>/dev/null)" == *"Workspace: $WORKSPACE_DIR"* &&
+     "$(cat "$SANDBOX_INFO_FILE" 2>/dev/null)" == *"- /host/tool:/home/tester/tool"* &&
+     "$(cat "$SANDBOX_INFO_FILE" 2>/dev/null)" == *"Remote pushes are blocked"* &&
+     "$(cat "$SANDBOX_INFO_FILE" 2>/dev/null)" == *"policy preset: daily"* ]] &&
+    ok "sandbox info: note names the backend, workspace, mounts, and git policy" ||
+    bad "sandbox info: note content"
+  [[ "$(cat "$SANDBOX_INFO_FILE" 2>/dev/null)" == *"/tmp and the rest of the container filesystem (writable; discarded when the container exits)"* &&
+     "$(cat "$SANDBOX_INFO_FILE" 2>/dev/null)" == *"The real host home is not mounted."* &&
+     "$(cat "$SANDBOX_INFO_FILE" 2>/dev/null)" != *"container root filesystem"* ]] &&
+    ok "sandbox info: Docker note puts the ephemeral filesystem under Writable paths" ||
+    bad "sandbox info: Docker note wording"
+  [[ "$(cat "$SANDBOX_INFO_BRIEF_FILE" 2>/dev/null)" == *"$SANDBOX_INFO_PATH"* &&
+     "$(cat "$SANDBOX_INFO_BRIEF_FILE" 2>/dev/null)" == *"Read /etc/ai-sandbox/environment.md when needed"* ]] &&
+    ok "sandbox info: the brief embeds the note path" ||
+    bad "sandbox info: brief content ($(cat "$SANDBOX_INFO_BRIEF_FILE" 2>/dev/null))"
+  [[ " ${SANDBOX_INFO_VOLUME_ARGS[*]} " == *":/etc/ai-sandbox/environment.md:ro"* &&
+     " ${SANDBOX_INFO_VOLUME_ARGS[*]} " != *":/etc/ai-sandbox/environment-brief.md:ro"* ]] &&
+    ok "sandbox info: Docker binds the note" ||
+    bad "sandbox info: Docker volumes (${SANDBOX_INFO_VOLUME_ARGS[*]})"
+  [[ "${TOOL_INSTRUCTION_ARGS[0]:-}" == "--append-system-prompt" &&
+     "${TOOL_INSTRUCTION_ARGS[1]:-}" == *"$SANDBOX_INFO_PATH"* ]] &&
+    ok "sandbox info: Claude gets a brief append-system-prompt" ||
+    bad "sandbox info: Claude instruction (${TOOL_INSTRUCTION_ARGS[*]})"
+
+  RUNTIME=docker; SELECTED_TOOL=opencode; TOOL_ENV_ARGS=(); TOOL_INSTRUCTION_ARGS=()
+  sandbox_info_prepare
+  [[ " ${SANDBOX_INFO_VOLUME_ARGS[*]} " == *":/etc/ai-sandbox/environment.md:ro"* &&
+     " ${SANDBOX_INFO_VOLUME_ARGS[*]} " == *":/etc/ai-sandbox/environment-brief.md:ro"* ]] &&
+    ok "sandbox info: OpenCode binds the note and brief" ||
+    bad "sandbox info: OpenCode volumes (${SANDBOX_INFO_VOLUME_ARGS[*]})"
+  [[ " ${TOOL_ENV_ARGS[*]} " == *'OPENCODE_CONFIG_CONTENT={"instructions":["/etc/ai-sandbox/environment-brief.md"]}'* ]] &&
+    ok "sandbox info: OpenCode loads the brief, not the full note" ||
+    bad "sandbox info: OpenCode config (${TOOL_ENV_ARGS[*]})"
+
+  RUNTIME=docker; SELECTED_TOOL=codex; TOOL_ENV_ARGS=(); TOOL_INSTRUCTION_ARGS=()
+  sandbox_info_prepare
+  [[ "${TOOL_INSTRUCTION_ARGS[0]:-}" == "-c" &&
+     "${TOOL_INSTRUCTION_ARGS[1]:-}" == developer_instructions=* &&
+     "${TOOL_INSTRUCTION_ARGS[1]:-}" == *"$SANDBOX_INFO_PATH"* ]] &&
+    ok "sandbox info: Codex gets a brief developer_instructions" ||
+    bad "sandbox info: Codex instruction (${TOOL_INSTRUCTION_ARGS[*]})"
+  mkdir -p "$HOME/.codex"
+  printf 'developer_instructions = "existing"\n' > "$HOME/.codex/config.toml"
+  TOOL_INSTRUCTION_ARGS=()
+  sandbox_info_prepare
+  [[ "${#TOOL_INSTRUCTION_ARGS[@]}" -eq 0 ]] &&
+    ok "sandbox info: existing Codex developer_instructions is not overridden" ||
+    bad "sandbox info: Codex conflict not handled (${TOOL_INSTRUCTION_ARGS[*]})"
+  rm -f "$HOME/.codex/config.toml"
+
+  RUNTIME=bwrap; SELECTED_TOOL=claude; TOOL_INSTRUCTION_ARGS=()
+  sandbox_info_prepare
+  [[ "$SANDBOX_INFO_PATH" == "/run/ai-sandbox/environment.md" &&
+     "$SANDBOX_INFO_BRIEF_PATH" == "/run/ai-sandbox/environment-brief.md" ]] &&
+    ok "sandbox info: bwrap note and brief use the fixed /run paths" ||
+    bad "sandbox info: bwrap paths ($SANDBOX_INFO_PATH; $SANDBOX_INFO_BRIEF_PATH)"
+  RUNTIME=seatbelt; SELECTED_TOOL=claude; TOOL_INSTRUCTION_ARGS=()
+  sandbox_info_prepare
+  [[ -n "$SANDBOX_INFO_PATH" && "$SANDBOX_INFO_PATH" == "$SANDBOX_INFO_FILE" &&
+     -n "$SANDBOX_INFO_BRIEF_PATH" && "$SANDBOX_INFO_BRIEF_PATH" == "$SANDBOX_INFO_BRIEF_FILE" &&
+     "$SANDBOX_INFO_BRIEF_FILE" != "$SANDBOX_INFO_FILE" ]] &&
+    ok "sandbox info: Seatbelt uses the real generated note and brief paths" ||
+    bad "sandbox info: Seatbelt paths ($SANDBOX_INFO_PATH; $SANDBOX_INFO_BRIEF_PATH)"
+  [[ "$(cat "$SANDBOX_INFO_FILE" 2>/dev/null)" == *"Reads are open except the denied secrets below"* &&
+     "$(cat "$SANDBOX_INFO_FILE" 2>/dev/null)" != *"real home is not readable"* ]] &&
+    ok "sandbox info: Seatbelt note does not claim the home is unreadable" ||
+    bad "sandbox info: Seatbelt note wording"
+  RUNTIME=bwrap; READ_HOME=true; SELECTED_TOOL=claude; TOOL_INSTRUCTION_ARGS=()
+  sandbox_info_prepare
+  [[ "$(cat "$SANDBOX_INFO_FILE" 2>/dev/null)" == *"per-session writable overlay"* ]] &&
+    ok "sandbox info: read-home note explains the scratch overlay" ||
+    bad "sandbox info: read-home note"
+  # Seatbelt OpenCode loads the brief file, not the full note.
+  RUNTIME=seatbelt; SELECTED_TOOL=opencode; TOOL_ENV_ARGS=(); TOOL_INSTRUCTION_ARGS=()
+  sandbox_info_prepare
+  [[ " ${TOOL_ENV_ARGS[*]} " == *'OPENCODE_CONFIG_CONTENT={"instructions":["'"$SANDBOX_INFO_BRIEF_FILE"'"]}'* ]] &&
+    ok "sandbox info: Seatbelt OpenCode loads the brief file" ||
+    bad "sandbox info: Seatbelt OpenCode config (${TOOL_ENV_ARGS[*]})"
+  # Seatbelt inherits OPENCODE_CONFIG_CONTENT from the host; do not clobber it.
+  OPENCODE_CONFIG_CONTENT='{"model":"x"}'
+  TOOL_ENV_ARGS=(); TOOL_INSTRUCTION_ARGS=()
+  sandbox_info_prepare
+  [[ "${#TOOL_ENV_ARGS[@]}" -eq 0 ]] &&
+    ok "sandbox info: existing OPENCODE_CONFIG_CONTENT is not overridden" ||
+    bad "sandbox info: OpenCode config conflict not handled (${TOOL_ENV_ARGS[*]})"
+  unset OPENCODE_CONFIG_CONTENT
+
+  HOME="${OLD_HOME_INFO:-}"; XDG_STATE_HOME="${OLD_STATE_INFO:-}"; CODEX_HOME="${OLD_CODEX_HOME_INFO:-}"
+  unset READ_HOME RUNTIME SELECTED_TOOL WORKSPACE_DIR SANDBOX_HOME SANDBOX_GIT_PRESET
+  unset SANDBOX_BROWSER_ENABLED SANDBOX_BROWSER_MCP_URL GENERATED_DIR
+  unset TOOL_VOLUME_ARGS EXTRA_MOUNT_VOLUME_ARGS TOOL_ENV_ARGS TOOL_INSTRUCTION_ARGS
+  unset SANDBOX_INFO_FILE SANDBOX_INFO_PATH SANDBOX_INFO_BRIEF_FILE SANDBOX_INFO_BRIEF_PATH SANDBOX_INFO_BRIEF
+  unset SANDBOX_INFO_VOLUME_ARGS
+else
+  bad "sandbox info: sandbox_info_prepare exists"
 fi
 
 # Static per-phase lines appear on stderr in non-TTY mode.

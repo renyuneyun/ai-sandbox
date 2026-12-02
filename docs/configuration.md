@@ -187,6 +187,21 @@ Known Seatbelt limitations:
 - **Temporary directories are writable wholesale** (`/tmp`, `$TMPDIR`).
 - **`sandbox-exec` is a deprecated CLI** but remains functional; if it ever disappears, the launcher fails closed with guidance instead of running unsandboxed.
 
+## Sandbox environment note
+
+Every launch writes a short Markdown environment note plus a one-paragraph brief, and injects the brief through the selected agent's own instructions. The full note is read on demand, not loaded into every session. No project/global `AGENTS.md`, `CLAUDE.md`, global rules, or tool config is edited.
+
+- The note path is `/etc/ai-sandbox/environment.md` (Docker), `/run/ai-sandbox/environment.md` (bwrap), or the generated real path (Seatbelt).
+- The note contains the backend, workspace, writable/read-only paths, home/`--read-home` semantics, tool config/data/cache/state mounts, git policy, network, browser endpoint, denied secrets, and the rule to ask the human for extra mounts instead of escaping.
+- The brief embeds that path, states the rule that writes outside the listed paths fail or are discarded, and points at the note for the full details.
+- Tool injection is additive:
+  - Claude Code: `--append-system-prompt` (brief only).
+  - Codex: `-c developer_instructions=...` (brief only; skipped with a warning if `~/.codex/config.toml` already defines `developer_instructions`).
+  - OpenCode: an inline `instructions` entry via `OPENCODE_CONFIG_CONTENT` pointing at a generated brief file, not the full note; config sources are merged and instruction lists are unioned. On Seatbelt, an existing host `OPENCODE_CONFIG_CONTENT` is preserved and the brief is not injected (warning only).
+- Interactive note/brief files are removed at exit; a `serve` note/brief live in the server state dir until `serve stop`. `serve attach` reuses the running server's instructions.
+
+This is automatic and has no configuration knob.
+
 ## User identity
 
 By default the launcher mirrors your host identity into the container so that files created inside are owned by you outside:

@@ -1494,6 +1494,7 @@ if [[ "$SERVE_ACTION" == start ]]; then
     "${GIT_MODE_ENV_ARGS[@]}" \
     "${GIT_VOLUME_ARGS[@]}" \
     "${TOOL_VOLUME_ARGS[@]}" \
+    "${SANDBOX_INFO_VOLUME_ARGS[@]}" \
     "${GIT_POLICY_VOLUME_ARGS[@]}" \
     "${BROWSER_ENV_ARGS[@]}" \
     "${BROWSER_VOLUME_ARGS[@]}" \

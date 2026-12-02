@@ -23,10 +23,11 @@ run_docker_agent() {
     "${GIT_MODE_ENV_ARGS[@]}" \
     "${GIT_VOLUME_ARGS[@]}" \
     "${TOOL_VOLUME_ARGS[@]}" \
+    "${SANDBOX_INFO_VOLUME_ARGS[@]}" \
     "${GIT_POLICY_VOLUME_ARGS[@]}" \
     "${BROWSER_ENV_ARGS[@]}" \
     "${BROWSER_VOLUME_ARGS[@]}" \
     "${EXTRA_MOUNT_VOLUME_ARGS[@]}" \
     -it ai-agent \
-    npx --yes "$TOOL_PACKAGE" "${TOOL_DEFAULT_ARGS[@]}" "${TOOL_USER_ARGS[@]}"
+    npx --yes "$TOOL_PACKAGE" "${TOOL_DEFAULT_ARGS[@]}" "${TOOL_INSTRUCTION_ARGS[@]}" "${TOOL_USER_ARGS[@]}"
 }
