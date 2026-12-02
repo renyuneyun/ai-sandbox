@@ -153,6 +153,7 @@ awk '
   bad "seatbelt profile balance with quoted paths"
 
 # Configured tool paths are granted even before the tool creates them.
+SELECTED_TOOL=opencode
 CLAUDE_CONFIG_PASSTHROUGH=true
 CLAUDE_CONFIG_DIR="$HOME_DIR/.claude-fresh"
 CLAUDE_CONFIG_FILE="$HOME_DIR/.claude-fresh.json"
@@ -161,9 +162,11 @@ CODEX_CONFIG_DIR="$HOME_DIR/.codex-fresh"
 OPENCODE_CONFIG_PASSTHROUGH=true
 OPENCODE_DATA_PASSTHROUGH=true
 OPENCODE_CACHE_PASSTHROUGH=true
+OPENCODE_STATE_PASSTHROUGH=true
 OPENCODE_CONFIG_DIR="$HOME_DIR/.config-fresh/opencode"
 OPENCODE_DATA_DIR="$HOME_DIR/.data-fresh/opencode"
 OPENCODE_CACHE_DIR="$HOME_DIR/.cache-fresh/opencode"
+OPENCODE_STATE_DIR="$HOME_DIR/.state-fresh/opencode"
 seatbelt_collect_grants
 seatbelt_grant_configured_tool_paths
 seatbelt_generate_profile "$TMP/fresh.sb"
@@ -173,18 +176,23 @@ grep -qF "(literal \"$(host_canonicalize_path "$CLAUDE_CONFIG_FILE")\")" "$TMP/f
   ok "seatbelt profile grants an absent tool config file" || bad "seatbelt profile absent config file"
 grep -qF "(subpath \"$(host_canonicalize_path "$OPENCODE_CACHE_DIR")\")" "$TMP/fresh.sb" &&
   ok "seatbelt profile grants absent tool cache dirs" || bad "seatbelt profile absent cache dir"
-unset CLAUDE_CONFIG_PASSTHROUGH CLAUDE_CONFIG_DIR CLAUDE_CONFIG_FILE \
+grep -qF "(subpath \"$(host_canonicalize_path "$OPENCODE_STATE_DIR")\")" "$TMP/fresh.sb" &&
+  ok "seatbelt profile grants an absent OpenCode state dir" || bad "seatbelt profile absent state dir"
+unset SELECTED_TOOL CLAUDE_CONFIG_PASSTHROUGH CLAUDE_CONFIG_DIR CLAUDE_CONFIG_FILE \
   CODEX_CONFIG_PASSTHROUGH CODEX_CONFIG_DIR \
-  OPENCODE_CONFIG_PASSTHROUGH OPENCODE_DATA_PASSTHROUGH OPENCODE_CACHE_PASSTHROUGH \
-  OPENCODE_CONFIG_DIR OPENCODE_DATA_DIR OPENCODE_CACHE_DIR
+  OPENCODE_CONFIG_PASSTHROUGH OPENCODE_DATA_PASSTHROUGH OPENCODE_CACHE_PASSTHROUGH OPENCODE_STATE_PASSTHROUGH \
+  OPENCODE_CONFIG_DIR OPENCODE_DATA_DIR OPENCODE_CACHE_DIR OPENCODE_STATE_DIR
 
 # OpenCode keeps locks and prompt history in its XDG state directory and aborts
 # if it cannot create them; the Seatbelt backend must grant that directory.
+# Unlike bwrap/docker there is no mount to skip, so passthrough off cannot
+# redirect the real path and the grant is unconditional.
 SELECTED_TOOL=opencode
 OPENCODE_CONFIG_PASSTHROUGH=false
 OPENCODE_DATA_PASSTHROUGH=false
 OPENCODE_CACHE_PASSTHROUGH=false
-unset XDG_STATE_HOME
+OPENCODE_STATE_PASSTHROUGH=false
+unset XDG_STATE_HOME OPENCODE_STATE_DIR
 seatbelt_collect_grants
 seatbelt_grant_configured_tool_paths
 seatbelt_generate_profile "$TMP/opencode-state.sb"
@@ -198,6 +206,22 @@ seatbelt_generate_profile "$TMP/opencode-state-custom.sb"
 grep -qF "(subpath \"$(host_canonicalize_path "$STATE/opencode")\")" "$TMP/opencode-state-custom.sb" &&
   ok "seatbelt profile follows XDG_STATE_HOME for OpenCode state" ||
   bad "seatbelt profile XDG_STATE_HOME state grant"
+OPENCODE_STATE_DIR="$STATE/custom-state/opencode"
+SEATBELT_WRITE_DIRS=()
+seatbelt_grant_configured_tool_paths
+seatbelt_generate_profile "$TMP/opencode-state-dir.sb"
+grep -qF "(subpath \"$(host_canonicalize_path "$OPENCODE_STATE_DIR")\")" "$TMP/opencode-state-dir.sb" &&
+  ok "seatbelt profile follows OPENCODE_STATE_DIR for OpenCode state" ||
+  bad "seatbelt profile OPENCODE_STATE_DIR state grant"
+# OpenCode appends `opencode` to XDG_STATE_HOME, so a custom state dir only
+# takes effect if the seatbelt environment points XDG_STATE_HOME at its parent.
+SEATBELT_GENERATED_DIR="$GENERATED_DIR"
+SEATBELT_ENV_ASSIGNMENTS=()
+seatbelt_prepare_env
+env_joined="$(printf '<%s>' "${SEATBELT_ENV_ASSIGNMENTS[@]}")"
+[[ "$env_joined" == *"<XDG_STATE_HOME=$STATE/custom-state>"* ]] &&
+  ok "seatbelt env points OpenCode at a custom state dir" ||
+  bad "seatbelt env custom OpenCode state home ($env_joined)"
 SELECTED_TOOL=claude
 SEATBELT_WRITE_DIRS=()
 seatbelt_grant_configured_tool_paths
@@ -205,8 +229,8 @@ seatbelt_generate_profile "$TMP/claude-state.sb"
 ! grep -qF "/opencode" "$TMP/claude-state.sb" &&
   ok "seatbelt profile grants no OpenCode state dir for other tools" ||
   bad "seatbelt profile leaked OpenCode state grant"
-unset SELECTED_TOOL XDG_STATE_HOME OPENCODE_CONFIG_PASSTHROUGH \
-  OPENCODE_DATA_PASSTHROUGH OPENCODE_CACHE_PASSTHROUGH
+unset SELECTED_TOOL XDG_STATE_HOME OPENCODE_STATE_DIR OPENCODE_CONFIG_PASSTHROUGH \
+  OPENCODE_DATA_PASSTHROUGH OPENCODE_CACHE_PASSTHROUGH OPENCODE_STATE_PASSTHROUGH
 
 # S-expression sanity: balanced parens, no unclosed string. `;` starts an
 # SBPL comment; `#"..."` raw strings are treated as strings too.

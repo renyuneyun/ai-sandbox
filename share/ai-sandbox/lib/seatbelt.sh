@@ -131,14 +131,15 @@ seatbelt_grant_configured_tool_paths() {
   if [[ "${OPENCODE_CACHE_PASSTHROUGH:-}" == "true" && -n "${OPENCODE_CACHE_DIR:-}" ]]; then
     _seatbelt_add_dir "$(host_canonicalize_path "$OPENCODE_CACHE_DIR")"
   fi
-  # OpenCode keeps its per-user locks and prompt history in
+  # OpenCode keeps its per-user locks and prompt-input history in
   # ${XDG_STATE_HOME:-$HOME/.local/state}/opencode and aborts on startup when it
   # cannot create the lock directory. The host tool runs with the real home, so
-  # grant the state directory; this is orthogonal to the *_passthrough toggles
-  # because state cannot be remounted into a container home.
+  # grant the state directory; there is no home layer to skip and no mount to
+  # remove, so the grant applies whether or not state_passthrough is enabled
+  # (that toggle only controls the bwrap/docker mount).
   if [[ "${SELECTED_TOOL:-}" == "opencode" ]]; then
     _seatbelt_add_dir \
-      "$(host_canonicalize_path "${XDG_STATE_HOME:-$HOME/.local/state}/opencode")"
+      "$(host_canonicalize_path "${OPENCODE_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/opencode}")"
   fi
   return 0
 }
@@ -236,6 +237,18 @@ seatbelt_prepare_env() {
     seatbelt_env_add GIT_CONFIG_GLOBAL /dev/null
   fi
   seatbelt_env_add PATH "$SEATBELT_GENERATED_DIR/bin:$PATH"
+  # OpenCode appends `opencode` to XDG_STATE_HOME, so a custom
+  # opencode.state_dir only takes effect here if the environment moves the
+  # state home to its parent. bwrap/docker instead bind the source at the
+  # standard in-sandbox path.
+  if [[ "${SELECTED_TOOL:-}" == "opencode" && -n "${OPENCODE_STATE_DIR:-}" ]]; then
+    local state_home
+    state_home="$(dirname "$OPENCODE_STATE_DIR")"
+    if [[ "$(basename "$OPENCODE_STATE_DIR")" != "opencode" ]]; then
+      warn_msg "opencode.state_dir should end in /opencode; Seatbelt will use $state_home/opencode"
+    fi
+    seatbelt_env_add XDG_STATE_HOME "$state_home"
+  fi
   seatbelt_env_from_specs \
     "${TOOL_ENV_ARGS[@]}" "${GIT_ENV_ARGS[@]}" "${GIT_MODE_ENV_ARGS[@]}" \
     "${PROXY_ENV_ARGS[@]}" "${HOST_SETTINGS_ENV_ARGS[@]}" "${BROWSER_ENV_ARGS[@]}"

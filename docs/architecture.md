@@ -55,7 +55,7 @@ With `--read-home`, step 2 is an overlayfs whose lower layer is the real home an
 The profile is `(version 1)` + `(deny default)` from `base.sbpl` (process, curated mach-lookup, sysctls, IOKit, AF_SYSTEM sockets, `/dev`/pty rules, `network*`), then the generated overlay in this order (Seatbelt is **last-match-wins**, so ordering is the contract):
 
 1. Broad reads: `(allow file-read* file-test-existence)` and `(allow file-read-metadata)`.
-2. Writes: an `(allow file-write* ...)` list of canonical paths — the workspace, `$TMPDIR` and `/private/tmp`, the tool config/data/cache sources from `TOOL_VOLUME_ARGS`, OpenCode's state directory (`${XDG_STATE_HOME:-$HOME/.local/state}/opencode`, for locks and prompt history), `rw` cache mounts, and `:rw` extra/auto mounts. Directory sources use `subpath`; file sources use `literal` plus a sibling regex so adjacent lock/temp/backup files stay writable.
+2. Writes: an `(allow file-write* ...)` list of canonical paths — the workspace, `$TMPDIR` and `/private/tmp`, the tool config/data/cache/state sources from `TOOL_VOLUME_ARGS`, OpenCode's state directory (`opencode.state_dir`, for locks and prompt-input history), `rw` cache mounts, and `:rw` extra/auto mounts. Directory sources use `subpath`; file sources use `literal` plus a sibling regex so adjacent lock/temp/backup files stay writable.
 3. Secret denies, last: `file-read*`, `file-write*`, and `file-write-unlink` for each built-in/`seatbelt.deny` path, so denied paths cannot be read or moved into a writable root.
 
 Reads are not restricted to an allowlist: the whole home is visible except the deny list. There is no container-path emulation (no `/run/ai-sandbox` relocation); the generated wrapper/gitconfig/profile use real host paths, and `HOME` is the real home. Paths are canonicalized and escaped; a newline in a path is rejected. `sandbox-exec` is pinned to `/usr/bin/sandbox-exec` (a test-only `SEATBELT_EXEC` override exists).
@@ -64,15 +64,15 @@ Because `HOME` stays real, Seatbelt has no per-workspace home layer; see "OpenCo
 
 ### OpenCode shared state
 
-OpenCode state splits across four paths: config, data (session DB, auth), cache, and the state directory (locks, prompt history, model preference, service metadata). Config/data/cache are shared host paths under every backend. The state directory is backend-dependent:
+OpenCode state splits across four paths: config, data (session DB, auth), cache, and the state directory (locks, prompt-input history, model preference, service metadata). All four are shared host paths by default. `opencode.state_passthrough` (on by default) mounts the state directory at `${SANDBOX_HOME}/.local/state/opencode`; the backend decides what happens when it is off:
 
-| Backend | OpenCode state (`locks/`, prompt history, `model.json`, `service.json`) | Session DB, config, cache, auth |
+| Backend | OpenCode state (`locks/`, prompt-input history, `model.json`, `service.json`) | Session DB, config, cache, auth |
 |---|---|---|
-| `bwrap` | Per-workspace `$HOME` layer → isolated, persistent under `${XDG_STATE_HOME:-~/.local/state}/ai-sandbox/runtime/bwrap/<hash>/home` | Shared host paths |
-| `docker` | Shared per-UID `ai-agent-home` volume, persistent across containers | Shared host paths |
-| `seatbelt` | Real `${XDG_STATE_HOME:-~/.local/state}/opencode` → shared with the host OpenCode and every concurrent sandbox session | Shared host paths |
+| `bwrap` | Shared host `${XDG_STATE_HOME:-~/.local/state}/opencode`, bound after the home layer. With `state_passthrough: false`, the per-workspace `$HOME` layer. | Shared host paths |
+| `docker` | Shared host state dir, bind-mounted over the `ai-agent-home` volume copy. With `state_passthrough: false`, the shared per-UID volume. | Shared host paths |
+| `seatbelt` | Real host state path → shared with the host OpenCode and every concurrent sandbox session. There is no mount, so the toggle has no effect. | Shared host paths |
 
-OpenCode v2 (2.2.x) coordinates cross-process state with `Flock` directories under `locks/<hash-of-key>.lock`: one directory per key, a heartbeat, a 60-second stale threshold, and a 5-minute acquire timeout. File locks are keyed by absolute path, so runs in different workspaces normally do not collide; global keys (`credential-refresh:<provider>`, `npm-install:<package>`, `cli-upgrade`) briefly serialize. A lock left behind by a killed process is reclaimed after 60 seconds; a live but hung holder can delay another instance until the timeout. `model.json` uses the lock plus an atomic rename and is live-reloaded. Prompt history is appended, with an occasional rewrite when it grows past 50 entries. The session database is SQLite WAL with `busy_timeout=5000`, so writes serialize rather than fail. Sessions live in the shared store, so one started in workspace A appears in workspace B; under Seatbelt, reads are open, so one sandbox can read another's workspace.
+OpenCode v2 (2.2.x) coordinates cross-process state with `Flock` directories under `locks/<hash-of-key>.lock`: one directory per key, a heartbeat, a 60-second stale threshold, and a 5-minute acquire timeout. File locks are keyed by absolute path, so runs in different workspaces normally do not collide; global keys (`credential-refresh:<provider>`, `npm-install:<package>`, `cli-upgrade`) briefly serialize. A lock left behind by a killed process is reclaimed after 60 seconds; a live but hung holder can delay another instance until the timeout. `model.json` uses the lock plus an atomic rename and is live-reloaded. Prompt-input history is appended, with an occasional rewrite when it grows past 50 entries. The session database is SQLite WAL with `busy_timeout=5000`, so writes serialize rather than fail. Sessions live in the shared store, so one started in workspace A appears in workspace B; under Seatbelt, reads are open, so one sandbox can read another's workspace.
 
 User-facing implications and the per-session state-isolation recipe are in [faq.md](faq.md#running-multiple-sessions-at-once).
 
@@ -121,7 +121,7 @@ A selected agent does not get a browser inside the container. Instead, browser a
 
 The tool-config bind targets `${SANDBOX_HOME}/.claude` and `${SANDBOX_HOME}/.claude.json` for Claude, or `${SANDBOX_HOME}/.codex` for Codex. Each can be disabled independently. Bind mounts follow their host files' lifecycle; unlike them, the Docker-managed named volume outlives each ephemeral container.
 
-Docker is the only backend with volumes and a container lifecycle. bwrap builds a mount namespace from host binds; Seatbelt has no mounts at all — its write allowlist is a kernel path policy, and the tool config/data/cache directories (plus OpenCode's state directory) are used at their real host paths, so they are shared with the host and concurrent sessions.
+Docker is the only backend with volumes and a container lifecycle. bwrap builds a mount namespace from host binds; Seatbelt has no mounts at all — its write allowlist is a kernel path policy, and the tool config/data/cache/state directories are used at their real host paths, so they are shared with the host and concurrent sessions.
 
 ## Container environment
 

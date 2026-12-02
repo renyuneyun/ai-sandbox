@@ -6,15 +6,15 @@ Yes. You can start several sandboxes concurrently, including OpenCode in differe
 
 What they share depends on the backend:
 
-- **Config, data, and cache** (config files, the session database, auth, plugins) are shared host paths under every backend. Sessions started in one sandbox therefore appear in the others, and the same model credentials are used.
-- **OpenCode state** (locks, prompt history, model preference, service metadata):
-  - `bwrap` keeps it in a per-workspace home layer, so it is isolated per workspace.
+- **Config, data, cache, and state** (config files, the session database and auth, plugins, locks, prompt-input history, model preference, TUI tabs) are shared host paths by default under every backend. Sessions started in one sandbox therefore appear in the others, the same model credentials are used, and a model change or recalled prompt is visible everywhere.
+- **State with `opencode.state_passthrough: false`**:
+  - `bwrap` keeps it in the per-workspace home layer, so it is isolated per workspace.
   - `docker` keeps it in the shared per-UID `ai-agent-home` volume.
-  - `seatbelt` uses the real `~/.local/state/opencode`, shared with the host OpenCode and every concurrent Seatbelt session.
+  - `seatbelt` has no mount and always uses the real `~/.local/state/opencode`, shared with the host OpenCode and every concurrent Seatbelt session; the toggle has no effect there.
 
 Sharing is safe rather than a corruption risk: OpenCode uses per-key file locks with a heartbeat and stale recovery, and its SQLite session database uses WAL with a `busy_timeout`. Practical caveats:
 
-- Where OpenCode state is shared (Docker and Seatbelt), sessions and prompt history are shared, and changing the model in one session changes it for the others.
+- Where OpenCode state is shared (all backends by default), the model preference and prompt-input history are shared, and changing the model in one session changes it for the others. Prompt-input history is the TUI's recall list (the text of prompts you submitted), not the chat transcripts, which live in the data directory.
 - If one process hangs while holding a global lock, another can wait up to about 5 minutes. A lock left by a killed process is reclaimed after 60 seconds.
 - Under Seatbelt, reads are open, so one sandbox can read another sandbox's workspace, and one agent's edits to shared config or cache affect the others.
 - Two sessions editing the same file (or a shared `:rw` mount) still conflict logically: the last write wins.
@@ -23,15 +23,15 @@ The mechanics — state layout, lock keys, timeouts, and database behavior — a
 
 ### Isolating OpenCode state per session
 
-On Seatbelt, you can scope the lock/history state to one session by pre-creating a state directory and setting `XDG_STATE_HOME` for that launch:
+You can scope the lock/history state to one launch by pre-creating a state directory and setting `XDG_STATE_HOME`:
 
 ```sh
-state=~/.local/state/ai-sandbox/seatbelt/my-project
-mkdir -p "$state"                       # must exist before the sandbox starts
+state=~/.local/state/ai-sandbox/opencode/my-project
+mkdir -p "$state/opencode"              # must exist before the sandbox starts
 XDG_STATE_HOME="$state" asb --tool opencode ~/code/my-project
 ```
 
-This isolates `locks/`, `prompt-history.jsonl`, `model.json`, and service metadata. The session database, config, cache, and auth remain shared. `XDG_STATE_HOME` also relocates ai-sandbox's own per-user state for that launch (serve records, bwrap's home layer). Use `bwrap` when you need per-workspace state isolation.
+This isolates `locks/`, `prompt-history.jsonl`, `model.json`, and service metadata. The session database, config, cache, and auth remain shared. With `state_passthrough` on (the default) the state mount source follows `XDG_STATE_HOME` on bwrap/docker, and Seatbelt inherits it directly. `XDG_STATE_HOME` also relocates ai-sandbox's own per-user state for that launch (serve records, bwrap's home layer). For a coarser split, `opencode.state_passthrough: false` keeps bwrap state in the per-workspace layer and Docker state in its volume; Seatbelt ignores it.
 
 ## Does the sandbox share package caches with the host?
 
