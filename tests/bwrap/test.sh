@@ -147,6 +147,44 @@ else
     bad "bwrap read-home: concurrent session layers missing"
 fi
 
+# The explicitly shared OpenCode state directory is the one read-home path that
+# persists: the tool mount is applied after the per-session home overlay, so it
+# wins both ways. This is the documented exception to "read-home writes are
+# scratch".
+cat > "$ROTOOL/opencode" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = "--version" ]; then
+    echo "2.0.0"
+    exit 0
+fi
+printf 'READ=%s\n' "$(cat "$HOME/.local/state/opencode/host-state.txt" 2>/dev/null || echo missing)"
+printf 'state write\n' > "$HOME/.local/state/opencode/session-state.txt" || true
+EOF
+chmod +x "$ROTOOL/opencode"
+mkdir -p "$RO_HOME/.local/state/opencode"
+printf 'host-state-value\n' > "$RO_HOME/.local/state/opencode/host-state.txt"
+out="$(env HOME="$RO_HOME" XDG_STATE_HOME="$RO_HOME/.local/state" \
+    SANDBOX_UID="$(id -u)" SANDBOX_GID="$(id -g)" SANDBOX_USERNAME="$(id -un)" \
+    SANDBOX_CLEANUP=false SANDBOX_PROGRESS=false SANDBOX_PROXY_ENV_PASSTHROUGH=false \
+    SANDBOX_BWRAP_PASSTHROUGH="$ROTOOL" SANDBOX_BWRAP_READ_HOME=true \
+    AI_SANDBOX_DIR="$SCRIPT_DIR/../../share/ai-sandbox" PATH="$ROTOOL:$TMP/bin:$PATH" \
+    bash "$LAUNCHER" --runtime bwrap --tool opencode "$RO_WS" -- 2>&1)"
+if echo "$out" | grep -qx "READ=host-state-value"; then
+    ok "bwrap read-home: the shared OpenCode state is readable"
+else
+    bad "bwrap read-home: shared OpenCode state not readable ($out)"
+fi
+if [[ -f "$RO_HOME/.local/state/opencode/session-state.txt" ]]; then
+    ok "bwrap read-home: writes to the shared OpenCode state persist"
+else
+    bad "bwrap read-home: shared OpenCode state write did not persist"
+fi
+if [[ -z "$(find "$RO_BWRAP_STATE" -path '*/sessions/*/home/.local/state/opencode/session-state.txt' 2>/dev/null)" ]]; then
+    ok "bwrap read-home: the shared state is not captured in the session layer"
+else
+    bad "bwrap read-home: shared state leaked into the session layer"
+fi
+
 # Regression: a workspace symlink whose target is itself a symlink under a
 # system root the backend binds wholesale (e.g. a venv's
 # .venv/bin/python3 -> /usr/bin/python3 on Arch). The target already resolves
