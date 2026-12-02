@@ -366,7 +366,7 @@ reset_profile_context() {
     PROFILE_TMP_DIRS+=("$PROFILE_TMP")
     HOME="$PROFILE_TMP/host-home"
     SANDBOX_HOME="/home/tester"
-    mkdir -p "$HOME/.claude" "$HOME/.codex" "$HOME/.config/opencode" "$HOME/.local/share/opencode" "$HOME/.cache/opencode"
+    mkdir -p "$HOME/.claude" "$HOME/.codex" "$HOME/.config/opencode" "$HOME/.local/share/opencode" "$HOME/.cache/opencode" "$HOME/.local/state/opencode"
     printf '{}\n' > "$HOME/.claude.json"
     WORKSPACE_CONFIG="$PROFILE_TMP/missing-workspace.yaml"
     USER_CONFIG="$PROFILE_TMP/missing-user.yaml"
@@ -374,7 +374,8 @@ reset_profile_context() {
     USER_CONFIG_VALID=false
     unset CLAUDE_VERSION CLAUDE_CONFIG_PASSTHROUGH CLAUDE_CONFIG_DIR CLAUDE_CONFIG_FILE
     unset CODEX_VERSION CODEX_CONFIG_PASSTHROUGH CODEX_CONFIG_DIR
-    unset OPENCODE_VERSION OPENCODE_CONFIG_PASSTHROUGH OPENCODE_DATA_PASSTHROUGH OPENCODE_CACHE_PASSTHROUGH OPENCODE_CONFIG_DIR OPENCODE_DATA_DIR OPENCODE_CACHE_DIR
+    unset OPENCODE_VERSION OPENCODE_CONFIG_PASSTHROUGH OPENCODE_DATA_PASSTHROUGH OPENCODE_CACHE_PASSTHROUGH OPENCODE_STATE_PASSTHROUGH OPENCODE_CONFIG_DIR OPENCODE_DATA_DIR OPENCODE_CACHE_DIR OPENCODE_STATE_DIR
+    unset XDG_STATE_HOME
     unset ANTHROPIC_API_KEY OPENAI_API_KEY
     unset CLI_TOOL_VERSION CLI_RESOLVED_TOOL
 }
@@ -440,10 +441,11 @@ configure_tool opencode
 assert_eq "profile OpenCode: v1 package" "opencode-ai@1.18.29" "$TOOL_PACKAGE"
 assert_eq "profile OpenCode: v1 autonomy flag" "--auto" "${TOOL_DEFAULT_ARGS[0]}"
 assert_eq "profile OpenCode: v1 has no standalone flag" "1" "${#TOOL_DEFAULT_ARGS[@]}"
-assert_eq "profile OpenCode: three mounts" "6" "${#TOOL_VOLUME_ARGS[@]}"
+assert_eq "profile OpenCode: four mounts" "8" "${#TOOL_VOLUME_ARGS[@]}"
 assert_eq "profile OpenCode: config mount destination" "$HOME/.config/opencode:$SANDBOX_HOME/.config/opencode" "${TOOL_VOLUME_ARGS[1]}"
 assert_eq "profile OpenCode: data mount destination" "$HOME/.local/share/opencode:$SANDBOX_HOME/.local/share/opencode" "${TOOL_VOLUME_ARGS[3]}"
 assert_eq "profile OpenCode: cache mount destination" "$HOME/.cache/opencode:$SANDBOX_HOME/.cache/opencode" "${TOOL_VOLUME_ARGS[5]}"
+assert_eq "profile OpenCode: state mount destination" "$HOME/.local/state/opencode:$SANDBOX_HOME/.local/state/opencode" "${TOOL_VOLUME_ARGS[7]}"
 assert_eq "profile OpenCode: two API key pairs" "4" "${#TOOL_ENV_ARGS[@]}"
 [[ "$(printf '<%s>' "${TOOL_ENV_ARGS[@]}")" == *"<ANTHROPIC_API_KEY=anthropic-secret>"* &&
    "$(printf '<%s>' "${TOOL_ENV_ARGS[@]}")" == *"<OPENAI_API_KEY=openai-secret>"* ]] &&
@@ -458,7 +460,7 @@ configure_tool opencode
 assert_eq "profile OpenCode: v2 package" "@opencode/cli@2.0.18" "$TOOL_PACKAGE"
 assert_eq "profile OpenCode: v2 autonomy flag" "--auto" "${TOOL_DEFAULT_ARGS[0]}"
 assert_eq "profile OpenCode: v2 standalone flag" "--standalone" "${TOOL_DEFAULT_ARGS[1]}"
-assert_eq "profile OpenCode: v2 three mounts" "6" "${#TOOL_VOLUME_ARGS[@]}"
+assert_eq "profile OpenCode: v2 four mounts" "8" "${#TOOL_VOLUME_ARGS[@]}"
 assert_eq "profile OpenCode: v2 two API key pairs" "4" "${#TOOL_ENV_ARGS[@]}"
 
 reset_profile_context
@@ -475,13 +477,14 @@ reset_profile_context
 OPENCODE_CONFIG_PASSTHROUGH=false
 OPENCODE_DATA_PASSTHROUGH=false
 OPENCODE_CACHE_PASSTHROUGH=false
+OPENCODE_STATE_PASSTHROUGH=false
 configure_tool opencode
 assert_eq "profile OpenCode: all passthroughs disabled" "0" "${#TOOL_VOLUME_ARGS[@]}"
 
 reset_profile_context
 OPENCODE_CONFIG_PASSTHROUGH=false
 configure_tool opencode
-assert_eq "profile OpenCode: config-only passthrough" "4" "${#TOOL_VOLUME_ARGS[@]}"
+assert_eq "profile OpenCode: config-only passthrough" "6" "${#TOOL_VOLUME_ARGS[@]}"
 assert_eq "profile OpenCode: data-only mount destination" "$HOME/.local/share/opencode:$SANDBOX_HOME/.local/share/opencode" "${TOOL_VOLUME_ARGS[1]}"
 
 reset_profile_context
@@ -495,13 +498,33 @@ assert_eq "profile OpenCode: custom data mount preserves spaces" "$OPENCODE_DATA
 reset_profile_context
 OPENCODE_CACHE_PASSTHROUGH=false
 configure_tool opencode
-assert_eq "profile OpenCode: cache-only passthrough disabled" "4" "${#TOOL_VOLUME_ARGS[@]}"
+assert_eq "profile OpenCode: cache-only passthrough disabled" "6" "${#TOOL_VOLUME_ARGS[@]}"
 
 reset_profile_context
 OPENCODE_CACHE_DIR="$PROFILE_TMP/custom opencode cache"
 mkdir -p "$OPENCODE_CACHE_DIR"
 configure_tool opencode
 assert_eq "profile OpenCode: custom cache mount preserves spaces" "$OPENCODE_CACHE_DIR:$SANDBOX_HOME/.cache/opencode" "${TOOL_VOLUME_ARGS[5]}"
+
+reset_profile_context
+OPENCODE_STATE_PASSTHROUGH=false
+configure_tool opencode
+assert_eq "profile OpenCode: state-only passthrough disabled" "6" "${#TOOL_VOLUME_ARGS[@]}"
+
+reset_profile_context
+OPENCODE_STATE_DIR="$PROFILE_TMP/custom opencode state/opencode"
+mkdir -p "$OPENCODE_STATE_DIR"
+configure_tool opencode
+assert_eq "profile OpenCode: custom state mount preserves spaces" "$OPENCODE_STATE_DIR:$SANDBOX_HOME/.local/state/opencode" "${TOOL_VOLUME_ARGS[7]}"
+
+# OpenCode resolves its state directory from XDG_STATE_HOME, so the default
+# source must follow it just like the other XDG tool dirs do.
+reset_profile_context
+XDG_STATE_HOME="$PROFILE_TMP/xdg-state"
+mkdir -p "$XDG_STATE_HOME/opencode"
+configure_tool opencode
+assert_eq "profile OpenCode: XDG_STATE_HOME drives the state source" "$XDG_STATE_HOME/opencode:$SANDBOX_HOME/.local/state/opencode" "${TOOL_VOLUME_ARGS[7]}"
+unset XDG_STATE_HOME
 
 reset_profile_context
 STUB_BIN="$PROFILE_TMP/bin"
@@ -569,8 +592,9 @@ PATH="$OLD_PATH"
 
 # PATH is emptied so detect_host_version finds no `opencode` on PATH. Otherwise
 # an installed host opencode would run during version detection and create
-# ~/.config/opencode & ~/.local/share/opencode inside the fresh HOME, making the
-# "absent" dirs exist and the mounts happen. (Same trick as the version tests.)
+# ~/.config/opencode, ~/.local/share/opencode, and ~/.local/state/opencode
+# inside the fresh HOME, making the "absent" dirs exist and the mounts happen.
+# (Same trick as the version tests.)
 reset_profile_context
 STUB_BIN="$PROFILE_TMP/absent-dirs"
 NO_PATH="$PROFILE_TMP/nopath"
