@@ -18,6 +18,7 @@ run_docker_agent() {
     "${PROXY_ENV_ARGS[@]}" \
     "${HOST_SETTINGS_ENV_ARGS[@]}" \
     "${HOST_SETTINGS_VOLUME_ARGS[@]}" \
+    "${AUTO_ENV_ARGS[@]}" \
     "${TOOL_ENV_ARGS[@]}" \
     "${GIT_ENV_ARGS[@]}" \
     "${GIT_MODE_ENV_ARGS[@]}" \
