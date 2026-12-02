@@ -45,7 +45,7 @@ Binds are applied in order (later wins):
 3. Per-user toolchain directories (`.nvm`, `.cargo`, ...) and configured `bwrap.passthrough` paths read-only (or `:rw`).
 4. Tool-config passthrough directories read-write (the same arrays the Docker backend mounts).
 5. The workspace read-write.
-6. `mounts.language_caches` host cache dirs (on by default; `rw` binds, or `ro` when configured), the whole `mounts.xdg_cache` root when enabled, then `mounts.extra` / auto-detected mounts.
+6. `mounts.language_caches` host cache dirs and the `mounts.android` SDK/NDK/tooling dirs (both on by default; `rw` binds, or `ro` when configured), the whole `mounts.xdg_cache` root when enabled, then `mounts.extra` / auto-detected mounts.
 7. Secret `bwrap.deny` paths shadowed (read-home mode only).
 
 With `--read-home`, step 2 is an overlayfs whose lower layer is the real home and whose upper is the same layer, so the real home is readable but writes still land in the layer. The home layer lives under `${XDG_STATE_HOME:-~/.local/state}/ai-sandbox/runtime/bwrap/<hash>/home`.
@@ -118,6 +118,7 @@ A selected agent does not get a browser inside the container. Instead, browser a
 | Host `/etc/timezone` bind | Host timezone name, when the file exists | Read-only for each agent container |
 | Extra/auto passthrough bind | Host paths from `mounts.extra` / `mounts.auto` | Host files persist; read-only by default (manual `:rw` opts in; auto git-worktree is read-write) |
 | Cache passthrough bind | Language/package caches from `mounts.language_caches` (default on) and the XDG root from `mounts.xdg_cache` (default off) | Host files persist; per-switch `mode` (default read-write) |
+| Android passthrough bind | SDK/NDK (env or standard paths) plus `~/.android`, `~/.gradle/wrapper/dists`, and `~/.konan` from `mounts.android` (default on) | Host files persist; per-switch `mode` (default read-write) |
 
 The tool-config bind targets `${SANDBOX_HOME}/.claude` and `${SANDBOX_HOME}/.claude.json` for Claude, or `${SANDBOX_HOME}/.codex` for Codex. Each can be disabled independently. Bind mounts follow their host files' lifecycle; unlike them, the Docker-managed named volume outlives each ephemeral container.
 
@@ -137,6 +138,8 @@ The sandbox marker is always set. The selected profile's API key and enabled gen
 | `TZ` | Host environment (if non-empty) | Overrides the mounted system timezone when set |
 | `LANG`, `LANGUAGE`, standard `LC_*` | Host environment (if non-empty) | Carries the host locale preferences into the container |
 | `SANDBOX_GIT_PRESET` | Launcher (`git.policy.preset` / `SANDBOX_GIT_PRESET` / `--git-preset`) | Selects the git-wrapper policy preset (`strict` \| `daily` \| `relaxed`; default `daily`, unknown → `strict`) |
+| `ANDROID_HOME`, `ANDROID_SDK_ROOT` | Detected/selected SDK path (`mounts.android`) | Points Gradle/AGP and `sdkmanager` at the mounted SDK |
+| `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT` | Detected/selected NDK path (`mounts.android`) | Points the NDK consumers at the mounted NDK |
 
 Proxy environment passthrough is tool-neutral and defaults to enabled. `SANDBOX_PROXY_ENV_PASSTHROUGH` / `proxy.env_passthrough` can disable it. Uppercase and lowercase forms are independent and values are forwarded unchanged; proxy URLs are not stored in YAML.
 

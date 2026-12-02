@@ -87,6 +87,9 @@ mounts:
   language_caches:              # curated language/package-manager caches
     enabled: true               # bool,    default: true
     mode: rw                    # ro|rw,   default: rw - rw lets installs update the host cache
+  android:                      # Android SDK/NDK + tooling dirs
+    enabled: true               # bool,    default: true - only existing dirs are mounted
+    mode: rw                    # ro|rw,   default: rw - rw lets sdkmanager/Gradle install components
   xdg_cache:                    # whole XDG cache root (~/.cache), separate switch
     enabled: false              # bool,    default: false
     mode: rw                    # ro|rw,   default: rw
@@ -440,6 +443,30 @@ Only host directories that **already exist** are mounted; the launcher never cre
 The catalog covers **npm** (`~/.npm`), **Yarn** (`.cache/yarn`, `~/Library/Caches/Yarn`, `~/.yarn/berry/cache`), **pnpm** (`~/.local/share/pnpm/store`, `~/Library/pnpm/store`), **pip**, **uv**, **Poetry**, **Cargo** (`.cargo/registry` and `.cargo/git`), **Go** (module cache `~/go/pkg/mod` and build cache), **Gradle**, **Maven**, **Composer**, **Bundler**, **pre-commit**, **Deno**, **Bun**, **Playwright** browsers, **node-gyp**, **NuGet**, and **Cypress**, at their standard Linux or macOS locations. Docker always uses the Linux layout because its image is Linux; bwrap uses Linux and Seatbelt the macOS layout (`~/Library/Caches`, `~/Library/pnpm/store`). uv is the exception: it is XDG-style on macOS too, so its cache is `${XDG_CACHE_HOME:-~/.cache}/uv` on every backend. Caches relocated with an environment variable or non-standard tool are not discovered automatically; add them with `mounts.extra` (for example `~/.cache/npm:/home/user/.cache/npm:rw`).
 
 This catalog is **not** the whole cache directory: arbitrary caches elsewhere under `~/.cache` are only shared when the XDG switch below is enabled.
+
+### Android tooling (`mounts.android`)
+
+Android builds need more than a package cache: Gradle/AGP expects a real SDK tree, and AVDs, the debug keystore, Gradle distributions, and the Kotlin/Native compiler live in separate home directories. `mounts.android` shares those automatically.
+
+```yaml
+mounts:
+  android:
+    enabled: true       # default: true
+    mode: rw            # ro|rw, default: rw
+```
+
+- **`enabled`** *(default `true`)* — enable Android auto-detection. Hosts without Android tooling see no change because only existing directories are mounted. Environment override: `SANDBOX_ANDROID_ENABLED`.
+- **`mode`** *(default `rw`)* — `rw` lets `sdkmanager`/Gradle install missing SDK/NDK components from inside the sandbox and update the shared tooling dirs; `ro` reuses the host's existing installation without allowing writes. Environment override: `SANDBOX_ANDROID_MODE`; an invalid value warns and falls back to `ro`.
+
+The launcher finds the SDK in this order: `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the Android Studio default (`~/Android/Sdk`, or `~/Library/Android/sdk` on macOS), then the common Linux package locations `/opt/android-sdk` and `/usr/lib/android-sdk`. An explicitly set `ANDROID_HOME`/`ANDROID_SDK_ROOT` is authoritative: if it names a missing directory, the launcher does not silently substitute another SDK. The NDK is taken from `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, or `/opt/android-ndk`; an NDK inside the SDK needs no separate mount.
+
+The SDK and NDK are mounted at their **host paths** (not under `${SANDBOX_HOME}`) because `local.properties` and `ANDROID_HOME` already contain those absolute paths, and the launcher exports `ANDROID_HOME`/`ANDROID_SDK_ROOT` plus `ANDROID_NDK_HOME`/`ANDROID_NDK_ROOT` into the sandbox. The tooling dirs are mounted at their conventional sandbox-home locations:
+
+- `~/.android` — AVD metadata, `debug.keystore`, adb keys, and SDK-manager state.
+- `~/.gradle/wrapper/dists` — downloaded Gradle distributions (the artifact caches stay under `mounts.language_caches`).
+- `~/.konan` — Kotlin/Native compiler and dependency cache.
+
+A custom `ANDROID_USER_HOME`/`GRADLE_USER_HOME` is not auto-detected; add it with `mounts.extra`. Running the Android emulator or accessing USB devices inside the sandbox is out of scope: Docker/bwrap do not provide `/dev/kvm` or USB passthrough. Build and deploy to a device from the host (or use `adb` over TCP where reachable). Docker's `node:22-bookworm` image does not include a JDK or Gradle; install a JDK into the persistent sandbox volume (and use the project's Gradle wrapper) or use the host-native `bwrap`/`seatbelt` backend, which reuses the host's JDK.
 
 ### Whole XDG cache root (`mounts.xdg_cache`)
 

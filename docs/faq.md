@@ -40,3 +40,10 @@ Yes, by default. Besides the selected tool's own cache (OpenCode's `~/.cache/ope
 The catalog is deliberately limited to package/language downloads. If you want every tool's cache, enable the separate, broader `mounts.xdg_cache`, which mounts `${XDG_CACHE_HOME:-~/.cache}` as a whole (off by default).
 
 Because the cache is host state, concurrent sandboxes share it, and a sandbox can add to or corrupt it. Use `mode: ro`, or `mounts.language_caches.enabled: false` / `mounts.xdg_cache.enabled: false` (or `SANDBOX_LANGUAGE_CACHES_ENABLED=false` / `SANDBOX_XDG_CACHE_ENABLED=false`) to keep the sandbox's caches separate. `mounts.enabled: false` disables cache passthrough along with every other mount. A custom cache location (for example one set with `NPM_CONFIG_CACHE`) is not auto-detected; add it with `mounts.extra` (or share the whole XDG root).
+
+## Does the sandbox see my Android SDK and AVDs?
+
+Yes, by default. `mounts.android` locates the SDK from `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the Android Studio defaults (`~/Android/Sdk`, or `~/Library/Android/sdk` on macOS), or the common system locations (`/opt/android-sdk`, `/usr/lib/android-sdk`), mounts the SDK and a separately installed NDK at their host paths, and exports `ANDROID_HOME`/`ANDROID_SDK_ROOT` and `ANDROID_NDK_HOME`/`ANDROID_NDK_ROOT` inside the sandbox. It also shares `~/.android` (AVDs, debug keystore, adb keys), `~/.gradle/wrapper/dists`, and `~/.konan`. Only existing directories are mounted.
+
+The default `mode: rw` lets Gradle/`sdkmanager` update the shared SDK and tooling; set `mounts.android.mode: ro` (or `SANDBOX_ANDROID_MODE=ro`) to reuse the host installation without writes, or `mounts.android.enabled: false` (or `SANDBOX_ANDROID_ENABLED=false`) to keep it out of the sandbox. The emulator and USB devices are not available inside Docker/bwrap (no `/dev/kvm` or USB passthrough); run them on the host.
+
