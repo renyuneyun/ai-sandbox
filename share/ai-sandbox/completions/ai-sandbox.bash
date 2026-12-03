@@ -14,6 +14,21 @@ _ai_sandbox() {
         [[ "${COMP_WORDS[i]}" == "--" ]] && return 0
     done
 
+    if [[ "${COMP_WORDS[1]:-}" == "overlays" ]]; then
+        case "$prev" in
+            overlays)
+                COMPREPLY=($(compgen -W "list ls rm --help -h" -- "$cur"))
+                return 0
+                ;;
+            rm)
+                if [[ "$cur" == -* ]]; then
+                    COMPREPLY=($(compgen -W "--legacy --help -h" -- "$cur"))
+                    return 0
+                fi
+                ;;
+        esac
+    fi
+
     case "$prev" in
         --tool)
             COMPREPLY=($(compgen -W "claude codex opencode" -- "$cur"))
@@ -38,8 +53,9 @@ _ai_sandbox() {
         return 0
     fi
 
-    # The optional workspace argument and the temporary `oc` alias.
-    COMPREPLY=($(compgen -W "oc" -- "$cur") $(compgen -d -- "$cur"))
+    # The optional workspace argument, the `overlays` subcommand, and the
+    # temporary `oc` alias.
+    COMPREPLY=($(compgen -W "oc overlays" -- "$cur") $(compgen -d -- "$cur"))
     return 0
 }
 

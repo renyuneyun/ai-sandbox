@@ -18,10 +18,15 @@ _ai-sandbox() {
         '--mount=[Extra host path mount (HOST, optional path and mode, or symlinks=N)]:spec:'
         '--allow-local-git[Block only git push; allow other local git operations]'
     )
+    if [[ $words[2] == overlays ]]; then
+        opts+=('--legacy[Allow removing a persistent or legacy workspace home layer]')
+    fi
     _arguments -s -S $opts \
         '1:workspace or subcommand:_files -/'
     if (( CURRENT == 2 )); then
-        compadd oc
+        compadd oc overlays
+    elif [[ $words[2] == overlays ]] && (( CURRENT == 3 )); then
+        compadd list ls rm
     fi
 }
 
