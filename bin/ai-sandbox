@@ -107,10 +107,9 @@ USAGE:
   ai-sandbox overlays --help
 
 ACTIONS:
-  list, ls              List kept read-home session overlays (current and
-                        historical on-disk layouts) plus persistent/legacy
-                        per-workspace home layers. Sections are separate; each
-                        row shows the backend kind, source layout, workspace,
+  list, ls              List kept read-home session overlays plus persistent
+                        and legacy per-workspace home layers. Sections are
+                        separate; each row shows the backend kind, workspace,
                         real home, size, age, status, and path.
   rm <PATH>...          Remove explicitly named stale session overlays. A layer
                         whose owner is still running (or that a live serve
@@ -122,8 +121,6 @@ ACTIONS:
 COLUMNS:
   KIND      read-home (kept --read-home layer), legacy (pre-sessions overlay
             upper), or persistent (per-workspace home layer).
-  SOURCE    Where the layer was found: state (current state dir), runtime
-            (old XDG_RUNTIME_DIR layout), or tmp (old TMPDIR fallback).
   WORKSPACE Workspace from the layer's meta or a matching serve record; unknown
             when the hash cannot be resolved.
   HOME      Real home recorded in meta (session layers only).

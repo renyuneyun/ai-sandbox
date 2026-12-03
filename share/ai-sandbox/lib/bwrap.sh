@@ -290,22 +290,11 @@ bwrap_overlay_workspace() {  # LAYER_DIR
   bwrap_overlay_workspace_for_hash "$(bwrap_overlay_hash "$1")"
 }
 
-# Print "SOURCE|DIR" for every read-home session layer in the current and both
-# historical layouts. SOURCE distinguishes where the layer was found:
-# state (current), runtime (XDG_RUNTIME_DIR era), or tmp (TMPDIR fallback era).
+# Print the directory of every kept read-home session layer.
 bwrap_overlay_session_entries() {
-  local base d
-  base="$(bwrap_overlay_state_root)"
-  for d in "$base"/*/sessions/session.*; do
-    [[ -d "$d" ]] && printf 'state|%s\n' "$d"
-  done
-  if [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
-    for d in "$XDG_RUNTIME_DIR/ai-sandbox/home-sessions"/*/session.*; do
-      [[ -d "$d" ]] && printf 'runtime|%s\n' "$d"
-    done
-  fi
-  for d in "${TMPDIR:-/tmp}/ai-sandbox-$(id -u)/home-sessions"/*/session.*; do
-    [[ -d "$d" ]] && printf 'tmp|%s\n' "$d"
+  local d
+  for d in "$(bwrap_overlay_state_root)"/*/sessions/session.*; do
+    [[ -d "$d" ]] && printf '%s\n' "$d"
   done
 }
 
@@ -386,20 +375,20 @@ bwrap_overlay_age() {  # DIR
   fi
 }
 
-# Print one "KIND|SOURCE|WORKSPACE|HOME|SIZE|AGE|STATUS|PATH" row per layer.
+# Print one "KIND|WORKSPACE|HOME|SIZE|AGE|STATUS|PATH" row per layer.
 # Read-home session overlays come first; persistent/legacy workspace home
 # layers are listed separately (their hash dir, removing home/work only).
 bwrap_overlay_collect() {
-  local source dir ws home status kind
-  while IFS='|' read -r source dir; do
+  local dir ws home status kind
+  while IFS= read -r dir; do
     [[ -n "$dir" ]] || continue
     ws="$(bwrap_overlay_workspace "$dir" 2>/dev/null || true)"
     [[ -n "$ws" ]] || ws="unknown ($(bwrap_overlay_hash "$dir"))"
     home="$(bwrap_overlay_kv_get "$dir/meta" home 2>/dev/null || true)"
     [[ -n "$home" ]] || home="-"
     status="$(bwrap_overlay_session_status "$dir")"
-    printf 'read-home|%s|%s|%s|%s|%s|%s|%s\n' \
-      "$source" "$ws" "$home" "$(bwrap_overlay_size "$dir")" \
+    printf 'read-home|%s|%s|%s|%s|%s|%s\n' \
+      "$ws" "$home" "$(bwrap_overlay_size "$dir")" \
       "$(bwrap_overlay_age "$dir")" "$status" "$dir"
   done < <(bwrap_overlay_session_entries)
 
@@ -415,7 +404,7 @@ bwrap_overlay_collect() {
       status=persistent
     fi
     bwrap_overlay_in_use "$dir" && status=live
-    printf '%s|state|%s|%s|%s|%s|%s|%s\n' \
+    printf '%s|%s|%s|%s|%s|%s|%s\n' \
       "$kind" "$ws" "-" "$(bwrap_overlay_size "$dir")" \
       "$(bwrap_overlay_age "$dir")" "$status" "$dir"
   done
@@ -423,25 +412,24 @@ bwrap_overlay_collect() {
 
 # Print a readable table for one section. Arguments are collected rows.
 bwrap_overlay_print_table() {  # ROW...
-  local r kind source ws home size age status path
-  local w_kind=4 w_source=6 w_ws=9 w_home=4 w_size=4 w_age=3 w_status=6
+  local r kind ws home size age status path
+  local w_kind=4 w_ws=9 w_home=4 w_size=4 w_age=3 w_status=6
   for r in "$@"; do
-    IFS='|' read -r kind source ws home size age status path <<< "$r"
+    IFS='|' read -r kind ws home size age status path <<< "$r"
     ((${#kind} > w_kind)) && w_kind=${#kind}
-    ((${#source} > w_source)) && w_source=${#source}
     ((${#ws} > w_ws)) && w_ws=${#ws}
     ((${#home} > w_home)) && w_home=${#home}
     ((${#size} > w_size)) && w_size=${#size}
     ((${#age} > w_age)) && w_age=${#age}
     ((${#status} > w_status)) && w_status=${#status}
   done
-  printf '%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %s\n' \
-    "$w_kind" KIND "$w_source" SOURCE "$w_ws" WORKSPACE "$w_home" HOME \
+  printf '%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %s\n' \
+    "$w_kind" KIND "$w_ws" WORKSPACE "$w_home" HOME \
     "$w_size" SIZE "$w_age" AGE "$w_status" STATUS PATH
   for r in "$@"; do
-    IFS='|' read -r kind source ws home size age status path <<< "$r"
-    printf '%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %s\n' \
-      "$w_kind" "$kind" "$w_source" "$source" "$w_ws" "$ws" "$w_home" "$home" \
+    IFS='|' read -r kind ws home size age status path <<< "$r"
+    printf '%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %s\n' \
+      "$w_kind" "$kind" "$w_ws" "$ws" "$w_home" "$home" \
       "$w_size" "$size" "$w_age" "$age" "$w_status" "$status" "$path"
   done
 }
@@ -480,12 +468,12 @@ bwrap_overlay_list() {
 # Remove one discovered layer. Session layers may be removed when stale;
 # workspace home layers require --legacy and must not contain session layers.
 bwrap_overlay_remove_one() {  # LEGACY(TRUE|FALSE) PATH
-  local legacy="$1" want="${2%/}" rows row kind source ws home size age status path
+  local legacy="$1" want="${2%/}" rows row kind ws home size age status path
   rows="$(bwrap_overlay_collect)"
   row=""
   if [[ -n "$rows" ]]; then
     while IFS= read -r r; do
-      IFS='|' read -r kind source ws home size age status path <<< "$r"
+      IFS='|' read -r kind ws home size age status path <<< "$r"
       if [[ "${path%/}" == "$want" ]]; then
         row="$r"
         break
@@ -493,7 +481,7 @@ bwrap_overlay_remove_one() {  # LEGACY(TRUE|FALSE) PATH
     done <<< "$rows"
   fi
   [[ -n "$row" ]] || { launcher_error "not a known bwrap overlay: $2"; return 2; }
-  IFS='|' read -r kind source ws home size age status path <<< "$row"
+  IFS='|' read -r kind ws home size age status path <<< "$row"
   if [[ "$status" == live ]]; then
     launcher_error "refusing to remove a live overlay: $path"
     return 2

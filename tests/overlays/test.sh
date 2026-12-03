@@ -13,9 +13,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 HOME="$TMP/home"; mkdir -p "$HOME"
 XDG_STATE_HOME="$HOME/.local/state"; mkdir -p "$XDG_STATE_HOME"
-XDG_RUNTIME_DIR="$TMP/runtime"; mkdir -p "$XDG_RUNTIME_DIR"
-TMPDIR="$TMP/tmp"; mkdir -p "$TMPDIR"
-export HOME XDG_STATE_HOME XDG_RUNTIME_DIR TMPDIR
+export HOME XDG_STATE_HOME
 
 AI_SANDBOX_DIR="$SCRIPT_DIR/../../share/ai-sandbox"
 export AI_SANDBOX_DIR
@@ -26,26 +24,14 @@ STATE_ROOT="$XDG_STATE_HOME/ai-sandbox/runtime/bwrap"
 SERVE_ROOT="$XDG_STATE_HOME/ai-sandbox/serve"
 mkdir -p "$STATE_ROOT" "$SERVE_ROOT"
 
-# --- fixtures: every historical overlay layout ---------------------------
+# --- fixtures: current and pre-sessions overlay layouts ------------------
 WS_CURRENT="$TMP/ws-current"; mkdir -p "$WS_CURRENT"
-WS_RUNTIME="$TMP/ws-runtime"; mkdir -p "$WS_RUNTIME"
-WS_TMP="$TMP/ws-tmp"; mkdir -p "$WS_TMP"
 WS_LEGACY="$TMP/ws-legacy"; mkdir -p "$WS_LEGACY"
 WS_PERSIST="$TMP/ws-persist"; mkdir -p "$WS_PERSIST"
 
 CUR="$STATE_ROOT/aaaaaaaaaaaa/sessions/session.current"
 mkdir -p "$CUR/home" "$CUR/work"
 printf 'home=%s\nworkspace=%s\n' "$HOME" "$WS_CURRENT" > "$CUR/meta"
-
-RUNTIME_HASH="bbbbbbbbbbbb"
-RT="$XDG_RUNTIME_DIR/ai-sandbox/home-sessions/$RUNTIME_HASH/session.runtime"
-mkdir -p "$RT/home" "$RT/work"
-printf 'home=%s\nworkspace=%s\n' "$HOME" "$WS_RUNTIME" > "$RT/meta"
-
-TMP_HASH="cccccccccccc"
-TMPL="$TMPDIR/ai-sandbox-$(id -u)/home-sessions/$TMP_HASH/session.tmp"
-mkdir -p "$TMPL/home" "$TMPL/work"
-printf 'home=%s\nworkspace=%s\n' "$HOME" "$WS_TMP" > "$TMPL/meta"
 
 LEGACY_HASH="$(printf '%s' "$WS_LEGACY" | git hash-object --stdin | cut -c1-12)"
 LEGACY="$STATE_ROOT/$LEGACY_HASH"
@@ -57,15 +43,7 @@ PERSIST="$STATE_ROOT/$PERSIST_HASH"
 mkdir -p "$PERSIST/home"
 printf 'persistent data\n' > "$PERSIST/home/keep.txt"
 
-# A serve record resolves a meta-less session (runtime/tmp) by home_session,
-# and a legacy hash dir by workspace.
-mkdir -p "$SERVE_ROOT/ai-sandbox-serve-1-${RUNTIME_HASH}"
-cat > "$SERVE_ROOT/ai-sandbox-serve-1-${RUNTIME_HASH}/serve.state" <<EOF
-runtime=bwrap
-workspace=$WS_RUNTIME
-pgid=999999
-home_session=$RT
-EOF
+# A serve record resolves a pre-sessions legacy hash dir by workspace.
 mkdir -p "$SERVE_ROOT/ai-sandbox-serve-1-${LEGACY_HASH}"
 cat > "$SERVE_ROOT/ai-sandbox-serve-1-${LEGACY_HASH}/serve.state" <<EOF
 runtime=bwrap
@@ -82,32 +60,22 @@ EOF
 # --- discovery -----------------------------------------------------------
 rows="$(bwrap_overlay_collect)"
 
-echo "$rows" | grep -q "^read-home|state|$WS_CURRENT|$HOME|" &&
+echo "$rows" | grep -q "^read-home|$WS_CURRENT|$HOME|" &&
     ok "discovery: current session layout with meta workspace/home" ||
     bad "discovery: current session row ($rows)"
 
-echo "$rows" | grep -q "^read-home|runtime|$WS_RUNTIME|$HOME|" &&
-    ok "discovery: historical runtime session layout" ||
-    bad "discovery: runtime session row ($rows)"
-
-echo "$rows" | grep -q "^read-home|tmp|$WS_TMP|$HOME|" &&
-    ok "discovery: historical TMPDIR session layout" ||
-    bad "discovery: TMPDIR session row ($rows)"
-
-echo "$rows" | grep -q "^legacy|state|$WS_LEGACY|-|" &&
+echo "$rows" | grep -q "^legacy|$WS_LEGACY|-|" &&
     ok "discovery: pre-sessions legacy layer resolved by workspace hash" ||
     bad "discovery: legacy layer row ($rows)"
 
-echo "$rows" | grep -q "^persistent|state|$WS_PERSIST|-|" &&
+echo "$rows" | grep -q "^persistent|$WS_PERSIST|-|" &&
     ok "discovery: current persistent workspace layer shown separately" ||
     bad "discovery: persistent layer row ($rows)"
 
 if echo "$rows" | grep -q "session.current" &&
-    echo "$rows" | grep -q "session.runtime" &&
-    echo "$rows" | grep -q "session.tmp" &&
     echo "$rows" | grep -q "$LEGACY" &&
     echo "$rows" | grep -q "$PERSIST"; then
-    ok "discovery: all layouts are enumerated"
+    ok "discovery: current session and legacy layers are enumerated"
 else
     bad "discovery: a layout is missing ($rows)"
 fi
@@ -123,7 +91,7 @@ pgid=999999
 home_session=$NOMETA
 EOF
 rows="$(bwrap_overlay_collect)"
-echo "$rows" | grep -q "^read-home|state|$WS_CURRENT|-|" &&
+echo "$rows" | grep -q "^read-home|$WS_CURRENT|-|" &&
     ok "discovery: meta-less session resolves through serve.state" ||
     bad "discovery: serve.state home_session resolution ($rows)"
 
@@ -139,7 +107,7 @@ if echo "$out" | grep -q '^workspace home layers:'; then
 else
     bad "list: workspace home layer section missing ($out)"
 fi
-if echo "$out" | grep -q 'KIND.*SOURCE.*WORKSPACE.*HOME' &&
+if echo "$out" | grep -q 'KIND.*WORKSPACE.*HOME' &&
     echo "$out" | grep -q 'SIZE.*AGE.*STATUS.*PATH'; then
     ok "list: column headings are present"
 else
@@ -153,7 +121,6 @@ fi
 
 empty_home="$TMP/empty-home"
 empty_out="$(HOME="$empty_home" XDG_STATE_HOME="$empty_home/.local/state" \
-    XDG_RUNTIME_DIR="$TMP/empty-runtime" TMPDIR="$TMP/empty-tmp" \
     bwrap_overlay_list 2>&1)"
 echo "$empty_out" | grep -q "no bwrap overlays" &&
     ok "list: empty state is reported clearly" ||
@@ -165,7 +132,7 @@ LIVE="$STATE_ROOT/eeeeeeeeeeee/sessions/session.live"
 mkdir -p "$LIVE/home" "$LIVE/work"
 printf 'pid=%s\n' "$LIVE_PID" > "$LIVE/pid"
 rows="$(bwrap_overlay_collect)"
-echo "$rows" | grep -q "^read-home|state|unknown (eeeeeeeeeeee)|-|.*|live|$LIVE$" &&
+echo "$rows" | grep -q "^read-home|unknown (eeeeeeeeeeee)|-|.*|live|$LIVE$" &&
     ok "status: a live owner pid marks the overlay live" ||
     bad "status: live detection ($rows)"
 
@@ -176,7 +143,7 @@ if [[ -d /proc ]]; then
     bg_pid=$!
     sleep 1
     rows="$(bwrap_overlay_collect)"
-    echo "$rows" | grep -q "^legacy|state|.*|live|$LIVE_LEGACY$" &&
+    echo "$rows" | grep -q "^legacy|.*|live|$LIVE_LEGACY$" &&
         ok "status: a live bwrap process marks a legacy workspace layer live" ||
         bad "status: legacy live detection ($rows)"
     if ! bwrap_overlay_remove --legacy "$LIVE_LEGACY" >/dev/null 2>&1 &&
