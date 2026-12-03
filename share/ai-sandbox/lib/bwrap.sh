@@ -221,6 +221,331 @@ bwrap_sessions_base() {
   printf '%s/sessions' "$(dirname "$(bwrap_home_layer_path)")"
 }
 
+# Root holding the per-workspace layers and the current session overlays.
+bwrap_overlay_state_root() {
+  printf '%s/ai-sandbox/runtime/bwrap' "${XDG_STATE_HOME:-$HOME/.local/state}"
+}
+
+# Root holding host server records (`serve.state`), used to resolve a layer's
+# workspace when its `meta` file is absent (historical layouts).
+bwrap_overlay_serve_root() {
+  printf '%s/ai-sandbox/serve' "${XDG_STATE_HOME:-$HOME/.local/state}"
+}
+
+# Print the value of KEY from a KEY=VALUE file. Returns 1 when absent.
+bwrap_overlay_kv_get() {  # FILE KEY
+  local line
+  [[ -f "$1" ]] || return 1
+  while IFS= read -r line; do
+    case "$line" in
+      "$2="*) printf '%s' "${line#*=}"; return 0 ;;
+    esac
+  done < "$1"
+  return 1
+}
+
+# The 12-character workspace hash embedded in a layer path: the directory above
+# `sessions/` for a session layer, or the directory's own name for a workspace
+# layer.
+bwrap_overlay_hash() {  # LAYER_DIR
+  local p="${1%/}" parent
+  case "$p" in
+    */sessions/session.*)
+      parent="${p%/sessions/*}"
+      printf '%s' "${parent##*/}"
+      ;;
+    *) printf '%s' "${p##*/}" ;;
+  esac
+}
+
+# Resolve a workspace path from a 12-character hash by matching the workspaces
+# recorded in serve.state files. Hash collisions are ignored: the first match
+# wins, which is enough for a human-readable listing.
+bwrap_overlay_workspace_for_hash() {  # HASH
+  local st ws hash
+  for st in "$(bwrap_overlay_serve_root)"/*/serve.state; do
+    [[ -f "$st" ]] || continue
+    ws="$(bwrap_overlay_kv_get "$st" workspace 2>/dev/null || true)"
+    [[ -n "$ws" ]] || continue
+    hash="$(printf '%s' "$ws" | git hash-object --stdin 2>/dev/null)" || hash=""
+    [[ -n "$hash" ]] || hash="$(printf '%s' "$ws" | md5sum 2>/dev/null | cut -d' ' -f1)"
+    [[ "${hash:0:12}" == "$1" ]] && { printf '%s' "$ws"; return 0; }
+  done
+  return 1
+}
+
+# Resolve a layer's workspace: its own metadata first, then a serve record that
+# owns the layer, then the workspace hash recorded in a serve record.
+bwrap_overlay_workspace() {  # LAYER_DIR
+  local ws st
+  ws="$(bwrap_overlay_kv_get "$1/meta" workspace 2>/dev/null || true)"
+  [[ -n "$ws" ]] && { printf '%s' "$ws"; return 0; }
+  for st in "$(bwrap_overlay_serve_root)"/*/serve.state; do
+    [[ -f "$st" ]] || continue
+    [[ "$(bwrap_overlay_kv_get "$st" home_session 2>/dev/null || true)" == "$1" ]] || continue
+    ws="$(bwrap_overlay_kv_get "$st" workspace 2>/dev/null || true)"
+    [[ -n "$ws" ]] && { printf '%s' "$ws"; return 0; }
+  done
+  bwrap_overlay_workspace_for_hash "$(bwrap_overlay_hash "$1")"
+}
+
+# Print the directory of every kept read-home session layer.
+bwrap_overlay_session_entries() {
+  local d
+  for d in "$(bwrap_overlay_state_root)"/*/sessions/session.*; do
+    [[ -d "$d" ]] && printf '%s\n' "$d"
+  done
+}
+
+# Start time of PID (field 22 of /proc/PID/stat), used to disambiguate PID reuse
+# in the `pid` files written by historical session layers.
+bwrap_overlay_proc_starttime() {  # PID
+  local stat
+  stat="$(sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null)" || return 1
+  [[ -n "$stat" ]] || return 1
+  printf '%s' "$stat" | awk '{print $20}'
+}
+
+# True when the historical `pid` file in DIR names a live process. Accepts both
+# the historical "PID STARTTIME" form and a plain "pid=PID" record.
+bwrap_overlay_owner_live() {  # DIR
+  local line pid start current
+  [[ -f "$1/pid" ]] || return 1
+  IFS= read -r line < "$1/pid" || return 1
+  case "$line" in pid=*) line="${line#pid=}" ;; esac
+  pid="${line%% *}"
+  start=""
+  case "$line" in *" "*) start="${line#* }" ;; esac
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  [[ -z "$start" ]] && return 0
+  current="$(bwrap_overlay_proc_starttime "$pid" 2>/dev/null || true)"
+  [[ -z "$current" || "$current" == "$start" ]]
+}
+
+# True when a live bwrap process uses DIR as its overlay upper.
+bwrap_overlay_in_use() {  # DIR
+  [[ -d /proc ]] || return 1
+  grep -aqF -- "$1/home" /proc/[0-9]*/cmdline 2>/dev/null
+}
+
+# live / referenced / stale for a read-home session layer.
+bwrap_overlay_session_status() {  # DIR
+  local st pgid
+  if bwrap_overlay_owner_live "$1" || bwrap_overlay_in_use "$1"; then
+    printf 'live'
+    return 0
+  fi
+  for st in "$(bwrap_overlay_serve_root)"/*/serve.state; do
+    [[ -f "$st" ]] || continue
+    [[ "$(bwrap_overlay_kv_get "$st" home_session 2>/dev/null || true)" == "$1" ]] || continue
+    pgid="$(bwrap_overlay_kv_get "$st" pgid 2>/dev/null || true)"
+    if [[ -n "$pgid" ]] && kill -0 -- "-$pgid" 2>/dev/null; then
+      printf 'live'
+    else
+      printf 'referenced'
+    fi
+    return 0
+  done
+  printf 'stale'
+}
+
+# Human-readable size of a directory (best effort).
+bwrap_overlay_size() {  # DIR
+  du -sh "$1" 2>/dev/null | cut -f1
+}
+
+# Human-readable age from the directory's mtime (portable across GNU/BSD stat).
+bwrap_overlay_age() {  # DIR
+  local mtime now diff
+  mtime="$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null)" || {
+    printf '?'
+    return 0
+  }
+  now="$(date +%s)"
+  diff=$((now - mtime))
+  ((diff < 0)) && diff=0
+  if ((diff >= 86400)); then
+    printf '%dd' "$((diff / 86400))"
+  elif ((diff >= 3600)); then
+    printf '%dh' "$((diff / 3600))"
+  else
+    printf '%dm' "$((diff / 60))"
+  fi
+}
+
+# Print one "KIND|WORKSPACE|HOME|SIZE|AGE|STATUS|PATH" row per layer.
+# Read-home session overlays come first; persistent/legacy workspace home
+# layers are listed separately (their hash dir, removing home/work only).
+bwrap_overlay_collect() {
+  local dir ws home status kind
+  while IFS= read -r dir; do
+    [[ -n "$dir" ]] || continue
+    ws="$(bwrap_overlay_workspace "$dir" 2>/dev/null || true)"
+    [[ -n "$ws" ]] || ws="unknown ($(bwrap_overlay_hash "$dir"))"
+    home="$(bwrap_overlay_kv_get "$dir/meta" home 2>/dev/null || true)"
+    [[ -n "$home" ]] || home="-"
+    status="$(bwrap_overlay_session_status "$dir")"
+    printf 'read-home|%s|%s|%s|%s|%s|%s\n' \
+      "$ws" "$home" "$(bwrap_overlay_size "$dir")" \
+      "$(bwrap_overlay_age "$dir")" "$status" "$dir"
+  done < <(bwrap_overlay_session_entries)
+
+  for dir in "$(bwrap_overlay_state_root)"/*; do
+    [[ -d "$dir" && -d "$dir/home" ]] || continue
+    ws="$(bwrap_overlay_workspace_for_hash "$(bwrap_overlay_hash "$dir")" 2>/dev/null || true)"
+    [[ -n "$ws" ]] || ws="unknown ($(bwrap_overlay_hash "$dir"))"
+    if [[ -d "$dir/work" ]]; then
+      kind=legacy
+      status=legacy
+    else
+      kind=persistent
+      status=persistent
+    fi
+    bwrap_overlay_in_use "$dir" && status=live
+    printf '%s|%s|%s|%s|%s|%s|%s\n' \
+      "$kind" "$ws" "-" "$(bwrap_overlay_size "$dir")" \
+      "$(bwrap_overlay_age "$dir")" "$status" "$dir"
+  done
+}
+
+# Print a readable table for one section. Arguments are collected rows.
+bwrap_overlay_print_table() {  # ROW...
+  local r kind ws home size age status path
+  local w_kind=4 w_ws=9 w_home=4 w_size=4 w_age=3 w_status=6
+  for r in "$@"; do
+    IFS='|' read -r kind ws home size age status path <<< "$r"
+    ((${#kind} > w_kind)) && w_kind=${#kind}
+    ((${#ws} > w_ws)) && w_ws=${#ws}
+    ((${#home} > w_home)) && w_home=${#home}
+    ((${#size} > w_size)) && w_size=${#size}
+    ((${#age} > w_age)) && w_age=${#age}
+    ((${#status} > w_status)) && w_status=${#status}
+  done
+  printf '%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %s\n' \
+    "$w_kind" KIND "$w_ws" WORKSPACE "$w_home" HOME \
+    "$w_size" SIZE "$w_age" AGE "$w_status" STATUS PATH
+  for r in "$@"; do
+    IFS='|' read -r kind ws home size age status path <<< "$r"
+    printf '%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %s\n' \
+      "$w_kind" "$kind" "$w_ws" "$ws" "$w_home" "$home" \
+      "$w_size" "$size" "$w_age" "$age" "$w_status" "$status" "$path"
+  done
+}
+
+# List kept read-home overlays and per-workspace home layers.
+bwrap_overlay_list() {
+  local rows r s_rows=() h_rows=()
+  rows="$(bwrap_overlay_collect)"
+  if [[ -n "$rows" ]]; then
+    while IFS='|' read -r r; do
+      [[ -n "$r" ]] || continue
+      case "$r" in
+        read-home\|*) s_rows+=("$r") ;;
+        *) h_rows+=("$r") ;;
+      esac
+    done <<< "$rows"
+  fi
+  if ((${#s_rows[@]} == 0 && ${#h_rows[@]} == 0)); then
+    printf '%s: no bwrap overlays\n' "$PROG"
+    return 0
+  fi
+  printf 'read-home overlays:\n'
+  if ((${#s_rows[@]})); then
+    bwrap_overlay_print_table "${s_rows[@]}"
+  else
+    printf '  none\n'
+  fi
+  printf '\nworkspace home layers:\n'
+  if ((${#h_rows[@]})); then
+    bwrap_overlay_print_table "${h_rows[@]}"
+  else
+    printf '  none\n'
+  fi
+}
+
+# Remove one discovered layer. Session layers may be removed when stale;
+# workspace home layers require --legacy and must not contain session layers.
+bwrap_overlay_remove_one() {  # LEGACY(TRUE|FALSE) PATH
+  local legacy="$1" want="${2%/}" rows row kind ws home size age status path
+  rows="$(bwrap_overlay_collect)"
+  row=""
+  if [[ -n "$rows" ]]; then
+    while IFS= read -r r; do
+      IFS='|' read -r kind ws home size age status path <<< "$r"
+      if [[ "${path%/}" == "$want" ]]; then
+        row="$r"
+        break
+      fi
+    done <<< "$rows"
+  fi
+  [[ -n "$row" ]] || { launcher_error "not a known bwrap overlay: $2"; return 2; }
+  IFS='|' read -r kind ws home size age status path <<< "$row"
+  if [[ "$status" == live ]]; then
+    launcher_error "refusing to remove a live overlay: $path"
+    return 2
+  fi
+  if [[ "$kind" == read-home ]]; then
+    rm -rf -- "$path" || { launcher_error "cannot remove $path"; return 2; }
+    printf 'removed %s\n' "$path"
+    return 0
+  fi
+  if [[ "$legacy" != true ]]; then
+    launcher_error "refusing to remove $kind workspace layer without --legacy: $path"
+    return 2
+  fi
+  if [[ -d "$path/sessions" ]] && compgen -G "$path/sessions/session.*" >/dev/null; then
+    launcher_error "refusing to remove $path: it contains current session overlays"
+    return 2
+  fi
+  rm -rf -- "$path/home" "$path/work" || { launcher_error "cannot remove $path"; return 2; }
+  rmdir -- "$path" 2>/dev/null || true
+  printf 'removed %s\n' "$path"
+  return 0
+}
+
+# Remove explicit overlay paths. Paths must be discoverable by the listing.
+bwrap_overlay_remove() {
+  local legacy=false path rc=0
+  local -a paths=()
+  while (($#)); do
+    case "$1" in
+      --legacy) legacy=true; shift ;;
+      -h|--help) print_overlays_help; return 0 ;;
+      -*) launcher_error "unknown overlays rm option: $1"; return 2 ;;
+      *) paths+=("$1"); shift ;;
+    esac
+  done
+  ((${#paths[@]})) || { launcher_error "overlays rm requires at least one PATH"; return 2; }
+  for path in "${paths[@]}"; do
+    bwrap_overlay_remove_one "$legacy" "$path" || rc=$?
+  done
+  return "$rc"
+}
+
+# Entry point for `ai-sandbox overlays ...`.
+bwrap_overlay_main() {
+  local action="${1:-list}"
+  case "$action" in
+    list|ls)
+      (($# > 0)) && shift
+      (($# == 0)) || { launcher_error "overlays list takes no arguments"; return 2; }
+      bwrap_overlay_list
+      ;;
+    rm)
+      shift
+      bwrap_overlay_remove "$@"
+      ;;
+    -h|--help)
+      print_overlays_help
+      ;;
+    *)
+      launcher_error "unknown overlays action '$action'; use list or rm"
+      return 2
+      ;;
+  esac
+}
+
 # Remove a partially-created session layer after a setup failure. A successfully
 # started session is kept for inspection (see run_bwrap_agent / serve start).
 bwrap_cleanup_session() {  # [DIR]

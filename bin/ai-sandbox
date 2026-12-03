@@ -75,6 +75,15 @@ EXAMPLES:
   ai-sandbox ~/my-project -- --resume
   asb-codex -- --model gpt-5.4
 
+OVERLAY LAYERS:
+  ai-sandbox overlays [list|ls]     List kept bwrap read-home overlays and
+                                    workspace home layers, including old layers
+                                    from previous on-disk layouts.
+  ai-sandbox overlays rm <PATH>...  Remove stale overlays. Layers still in use
+                                    are refused; workspace home layers require
+                                    --legacy.
+  ai-sandbox overlays --help        Show the overlay command reference.
+
 OPENCODE SERVER / OPENCHAMBER:
   The 'serve' and 'openchamber' subcommands now live in 'oc-sandbox'. The
   'ai-sandbox oc ...' form is a temporary alias; run 'oc-sandbox --help'.
@@ -83,6 +92,45 @@ CONFIGURATION:
   Per-project:   $WORKSPACE_DIR/.ai-sandbox.yaml
   User defaults: ${XDG_CONFIG_HOME:-~/.config}/ai-sandbox/config.yaml
   See docs/configuration.md for the full schema.
+EOF
+}
+
+# Print the overlay-layer command reference. Kept outside the main guard for
+# testability and as the single source of truth for `overlays`.
+print_overlays_help() {
+  cat <<'EOF'
+ai-sandbox overlays - list and clean up bwrap read-home overlay layers
+
+USAGE:
+  ai-sandbox overlays [list|ls]
+  ai-sandbox overlays rm [--legacy] <PATH>...
+  ai-sandbox overlays --help
+
+ACTIONS:
+  list, ls              List kept read-home session overlays plus persistent
+                        and legacy per-workspace home layers. Sections are
+                        separate; each row shows the backend kind, workspace,
+                        real home, size, age, status, and path.
+  rm <PATH>...          Remove explicitly named stale session overlays. A layer
+                        whose owner is still running (or that a live serve
+                        record references) is refused.
+  rm --legacy <PATH>... Also allow removing a persistent/legacy workspace home
+                        layer. The hash directory is removed only when it does
+                        not contain current session overlays.
+
+COLUMNS:
+  KIND      read-home (kept --read-home layer), legacy (pre-sessions overlay
+            upper), or persistent (per-workspace home layer).
+  WORKSPACE Workspace from the layer's meta or a matching serve record; unknown
+            when the hash cannot be resolved.
+  HOME      Real home recorded in meta (session layers only).
+  STATUS    live (owner/serve process alive), referenced (serve record exists
+            but is stopped), stale, legacy, or persistent.
+
+EXAMPLES:
+  ai-sandbox overlays
+  ai-sandbox overlays rm ~/.local/state/ai-sandbox/runtime/bwrap/<hash>/sessions/session.abc123
+  ai-sandbox overlays rm --legacy ~/.local/state/ai-sandbox/runtime/bwrap/<hash>
 EOF
 }
 
@@ -206,6 +254,11 @@ _oc_sandbox_bin() {
   fi
 }
 case "${1:-}" in
+  overlays)
+    shift
+    bwrap_overlay_main "$@"
+    exit $?
+    ;;
   oc)
     shift
     OC_SANDBOX_BIN="$(_oc_sandbox_bin)"
