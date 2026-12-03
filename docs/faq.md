@@ -55,3 +55,9 @@ Yes to the first, no to the second. Every launch generates a short environment n
 - Your project/global `AGENTS.md`, `CLAUDE.md`, and tool config are not modified.
 
 Caveats: if you already define `developer_instructions` in `~/.codex/config.toml`, the launcher warns and leaves yours in place rather than overriding it; the note remains at the path above. On Seatbelt, a host `OPENCODE_CONFIG_CONTENT` is preserved and the brief is not injected (also warned). Interactive note/brief files are temporary; `serve` keeps them until `serve stop`. The note is a discovery aid; the actual boundary is the sandbox's mounts/policy.
+
+## Does the sandbox see my Android SDK and AVDs?
+
+Yes, by default. `mounts.android` locates the SDK from `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the Android Studio defaults (`~/Android/Sdk`, or `~/Library/Android/sdk` on macOS), or the common system locations (`/opt/android-sdk`, `/usr/lib/android-sdk`), mounts the SDK and a separately installed NDK at their host paths, and exports `ANDROID_HOME`/`ANDROID_SDK_ROOT` and `ANDROID_NDK_HOME`/`ANDROID_NDK_ROOT` inside the sandbox. It also shares `~/.android` (AVDs, debug keystore, adb keys), `~/.gradle/wrapper/dists`, and `~/.konan`. Only existing directories are mounted.
+
+The default `mode: rw` lets Gradle/`sdkmanager` update the shared SDK and tooling; set `mounts.android.mode: ro` (or `SANDBOX_ANDROID_MODE=ro`) to reuse the host installation without writes, or `mounts.android.enabled: false` (or `SANDBOX_ANDROID_ENABLED=false`) to keep it out of the sandbox. The emulator and USB devices are not available inside Docker/bwrap (no `/dev/kvm` or USB passthrough); run them on the host.

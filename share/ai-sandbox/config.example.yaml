@@ -235,6 +235,21 @@ mounts:
   #   enabled: true
   #   mode: rw
   #
+  # Android development tooling (enabled by default). Detects the SDK from
+  # ANDROID_HOME, ANDROID_SDK_ROOT, the Android Studio defaults
+  # (~/Android/Sdk; ~/Library/Android/sdk on macOS), or the common system
+  # locations (/opt/android-sdk, /usr/lib/android-sdk). The SDK and NDK are
+  # mounted at their host paths and exported as ANDROID_HOME/ANDROID_SDK_ROOT
+  # and ANDROID_NDK_HOME/ANDROID_NDK_ROOT; ~/.android, ~/.gradle/wrapper/dists,
+  # and ~/.konan are shared so AVDs, the debug keystore, Gradle distributions,
+  # and the Kotlin/Native compiler survive across sandboxes. Only existing dirs
+  # are mounted. mode: rw (default) lets sdkmanager/Gradle install missing SDK
+  # packages from inside; ro reuses the host SDK read-only.
+  # Env overrides: SANDBOX_ANDROID_ENABLED (bool), SANDBOX_ANDROID_MODE (ro|rw).
+  # android:
+  #   enabled: true
+  #   mode: rw
+  #
   # Whole XDG cache root, separate from the language caches above and off by
   # default. When enabled, ${XDG_CACHE_HOME:-~/.cache} is mounted at
   # ${SANDBOX_HOME}/.cache (rw or ro), sharing every tool's cache. It is
