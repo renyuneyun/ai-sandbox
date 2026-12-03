@@ -1300,7 +1300,7 @@ rm -f "$WORKSPACE_DIR/npm-link"
 ANDROID_DIR="$(mktemp -d)"
 PROFILE_TMP_DIRS+=("$ANDROID_DIR")
 mkdir -p "$ANDROID_DIR/home/Android/Sdk" "$ANDROID_DIR/home/.android" \
-         "$ANDROID_DIR/home/.gradle/wrapper/dists" "$ANDROID_DIR/home/.konan" \
+         "$ANDROID_DIR/home/.gradle/caches" "$ANDROID_DIR/home/.konan" \
          "$ANDROID_DIR/ws"
 HOME="$ANDROID_DIR/home"
 WORKSPACE_DIR="$ANDROID_DIR/ws"
@@ -1317,9 +1317,12 @@ ANDROID_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
 [[ "$ANDROID_JOINED" == *"<-v><$ANDROID_DIR/home/.android:/home/tester/.android:rw>"* ]] &&
   ok "android: ~/.android mounted rw at the sandbox home" ||
   bad "android: ~/.android mount ($ANDROID_JOINED)"
-[[ "$ANDROID_JOINED" == *"<-v><$ANDROID_DIR/home/.gradle/wrapper/dists:/home/tester/.gradle/wrapper/dists:rw>"* ]] &&
-  ok "android: Gradle wrapper distributions mounted rw" ||
-  bad "android: Gradle wrapper distributions mount ($ANDROID_JOINED)"
+# The entire Gradle user home is shared: wrapper distributions, artifact
+# caches, native libs, daemon/worker state, toolchain JDKs, notifications, and
+# temp files all live under it.
+[[ "$ANDROID_JOINED" == *"<-v><$ANDROID_DIR/home/.gradle:/home/tester/.gradle:rw>"* ]] &&
+  ok "android: whole Gradle user home mounted rw" ||
+  bad "android: whole Gradle user home mount ($ANDROID_JOINED)"
 [[ "$ANDROID_JOINED" == *"<-v><$ANDROID_DIR/home/.konan:/home/tester/.konan:rw>"* ]] &&
   ok "android: Kotlin/Native cache mounted rw" ||
   bad "android: Kotlin/Native cache mount ($ANDROID_JOINED)"
@@ -1328,6 +1331,22 @@ ANDROID_ENV_JOINED="$(printf '<%s>' "${AUTO_ENV_ARGS[@]}")"
 assert_eq "android: ANDROID_HOME/ANDROID_SDK_ROOT exported" \
   "<-e><ANDROID_HOME=$ANDROID_DIR/home/Android/Sdk><-e><ANDROID_SDK_ROOT=$ANDROID_DIR/home/Android/Sdk>" \
   "$ANDROID_ENV_JOINED"
+
+# The whole Gradle home is mounted before the language catalog, so the nested
+# ~/.gradle/caches mount wins and keeps its own (here: rw vs android ro) mode.
+reset_auto_mounts
+SANDBOX_ANDROID_ENABLED=true
+SANDBOX_ANDROID_MODE=ro
+SANDBOX_LANGUAGE_CACHES_ENABLED=true
+SANDBOX_LANGUAGE_CACHES_MODE=rw
+configure_auto_mounts
+ANDROID_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$ANDROID_JOINED" == *"<-v><$ANDROID_DIR/home/.gradle:/home/tester/.gradle:ro>"*"<-v><$ANDROID_DIR/home/.gradle/caches:/home/tester/.gradle/caches:rw>"* ]] &&
+  ok "android: nested Gradle caches keep their language-cache mode" ||
+  bad "android: Gradle/nested cache mount order ($ANDROID_JOINED)"
+SANDBOX_ANDROID_MODE=rw
+SANDBOX_LANGUAGE_CACHES_ENABLED=false
+unset SANDBOX_LANGUAGE_CACHES_MODE
 
 # ANDROID_HOME wins over the default and ANDROID_SDK_ROOT; the custom path is
 # mounted at its own host path so local.properties/ANDROID_HOME stay valid.
@@ -1401,6 +1420,9 @@ ANDROID_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
 [[ "$ANDROID_JOINED" == *"<-v><$ANDROID_DIR/home/Android/Sdk:$ANDROID_DIR/home/Android/Sdk:ro>"* ]] &&
   ok "android: mode ro mounts read-only" ||
   bad "android: mode ro ($ANDROID_JOINED)"
+[[ "$ANDROID_JOINED" == *"<-v><$ANDROID_DIR/home/.gradle:/home/tester/.gradle:ro>"* ]] &&
+  ok "android: mode ro applies to the Gradle home too" ||
+  bad "android: mode ro Gradle home ($ANDROID_JOINED)"
 
 # Enabled=off and the mounts master switch both disable it.
 reset_auto_mounts

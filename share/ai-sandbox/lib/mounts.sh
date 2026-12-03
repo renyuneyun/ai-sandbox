@@ -8,6 +8,12 @@
 # after the mount catalog is resolved.
 AUTO_ENV_ARGS=()
 
+# True when mounts.android found any Android tooling on the host. The Seatbelt
+# backend uses it to decide whether to widen writes to the home-level tooling
+# dirs (Gradle user home, emulator temp dir); a plain macOS host must not get
+# those grants.
+ANDROID_PRESENT=false
+
 
 # Parse one extra-mount spec (HOST[:SANDBOX_PATH[:MODE]]) and append the matching
 # "-v ARG" pair to EXTRA_MOUNT_VOLUME_ARGS. Shared by configure_extra_mounts
@@ -275,12 +281,12 @@ detect_language_cache_mounts() {
 
 # --- Android development passthrough ---
 # Android tooling is not a generic package cache: Gradle/AGP needs a real SDK
-# tree, and a few state dirs must be shared so the sandbox sees the host's AVDs,
-# debug keystore, Gradle distributions, and Kotlin/Native compiler. The SDK/NDK
-# paths are mounted at their host paths (not the sandbox home) because
-# local.properties and ANDROID_HOME already name those absolute paths, and a
-# system package keeps them under /opt or /usr/lib. Only existing dirs are
-# mounted; missing tools are skipped like the language cache catalog.
+# tree, and the Gradle user home plus a few state dirs must be shared so the
+# sandbox sees the host's AVDs, debug keystore, Gradle setup, and Kotlin/Native
+# compiler. The SDK/NDK paths are mounted at their host paths (not the sandbox
+# home) because local.properties and ANDROID_HOME already name those absolute
+# paths, and a system package keeps them under /opt or /usr/lib. Only existing
+# dirs are mounted; missing tools are skipped like the language cache catalog.
 
 # Print the first existing Android SDK directory. ANDROID_HOME and
 # ANDROID_SDK_ROOT win, then the platform/Android Studio defaults, then the
@@ -346,16 +352,19 @@ detect_android_mounts() {
   if [[ -n "$sdk" ]]; then
     _auto_add_mount "$sdk" "$sdk" "$ANDROID_MODE"
     AUTO_ENV_ARGS+=(-e "ANDROID_HOME=$sdk" -e "ANDROID_SDK_ROOT=$sdk")
+    ANDROID_PRESENT=true
   fi
   ndk="$(_android_ndk_dir)" || ndk=""
   if [[ -n "$ndk" ]]; then
     _auto_add_mount "$ndk" "$ndk" "$ANDROID_MODE"
     AUTO_ENV_ARGS+=(-e "ANDROID_NDK_HOME=$ndk" -e "ANDROID_NDK_ROOT=$ndk")
+    ANDROID_PRESENT=true
   fi
   [[ -n "${HOME:-}" ]] || return 0
-  for rel in .android .gradle/wrapper/dists .konan; do
+  for rel in .android .gradle .konan; do
     [[ -d "$HOME/$rel" ]] || continue
     _auto_add_mount "$HOME/$rel" "${SANDBOX_HOME}/$rel" "$ANDROID_MODE"
+    ANDROID_PRESENT=true
   done
   return 0
 }
@@ -649,6 +658,7 @@ configure_auto_mounts() {
   AUTO_MOUNT_HOSTS=()
   AUTO_SYMLINK_ROOTS=()
   AUTO_ENV_ARGS=()
+  ANDROID_PRESENT=false
   [[ "$SANDBOX_EXTRA_MOUNTS_ENABLED" == "true" ]] || return 0  # global mounts.enabled
 
   # Hold the explicit extra mounts aside while auto detection appends its own:
@@ -667,13 +677,16 @@ configure_auto_mounts() {
   if [[ "$XDG_CACHE_ENABLED" == "true" ]]; then
     detect_xdg_cache_mount
   fi
-  resolve_language_caches
-  if [[ "$LANGUAGE_CACHES_ENABLED" == "true" ]]; then
-    detect_language_cache_mounts
-  fi
+  # Android mounts the whole ~/.gradle user home, so detect it before the
+  # language cache catalog; the catalog's nested ~/.gradle/caches mount then
+  # wins and keeps its own mode.
   resolve_android
   if [[ "$ANDROID_ENABLED" == "true" ]]; then
     detect_android_mounts
+  fi
+  resolve_language_caches
+  if [[ "$LANGUAGE_CACHES_ENABLED" == "true" ]]; then
+    detect_language_cache_mounts
   fi
   resolve_symlinks
   _init_symlink_roots
