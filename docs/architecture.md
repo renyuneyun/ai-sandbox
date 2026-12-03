@@ -45,7 +45,7 @@ Binds are applied in order (later wins):
 3. Per-user toolchain directories (`.nvm`, `.cargo`, ...) and configured `bwrap.passthrough` paths read-only (or `:rw`).
 4. Tool-config passthrough directories read-write (the same arrays the Docker backend mounts).
 5. The workspace read-write.
-6. `mounts.language_caches` host cache dirs and the `mounts.android` SDK/NDK/tooling dirs (both on by default; `rw` binds, or `ro` when configured), the whole `mounts.xdg_cache` root when enabled, then `mounts.extra` / auto-detected mounts.
+6. The whole `mounts.xdg_cache` root when enabled, then the `mounts.android` SDK/NDK and `~/.gradle` home dirs, then `mounts.language_caches` host cache dirs (so a nested Gradle cache keeps its own mode), then `mounts.extra` / auto-detected mounts.
 7. Secret `bwrap.deny` paths shadowed (read-home mode only).
 
 With `--read-home`, step 2 is an overlayfs whose lower layer is the real home and whose upper is the same layer, so the real home is readable but writes still land in the layer. The home layer lives under `${XDG_STATE_HOME:-~/.local/state}/ai-sandbox/runtime/bwrap/<hash>/home`.
@@ -118,7 +118,7 @@ A selected agent does not get a browser inside the container. Instead, browser a
 | Host `/etc/timezone` bind | Host timezone name, when the file exists | Read-only for each agent container |
 | Extra/auto passthrough bind | Host paths from `mounts.extra` / `mounts.auto` | Host files persist; read-only by default (manual `:rw` opts in; auto git-worktree is read-write) |
 | Cache passthrough bind | Language/package caches from `mounts.language_caches` (default on) and the XDG root from `mounts.xdg_cache` (default off) | Host files persist; per-switch `mode` (default read-write) |
-| Android passthrough bind | SDK/NDK (env or standard paths) plus `~/.android`, `~/.gradle/wrapper/dists`, and `~/.konan` from `mounts.android` (default on) | Host files persist; per-switch `mode` (default read-write) |
+| Android passthrough | SDK/NDK (env or standard paths) plus `~/.android`, `~/.konan`, and the whole `~/.gradle` user home from `mounts.android` (default on) as binds on Docker/bwrap, with the language catalog’s nested `~/.gradle/caches` mount applied after it; Seatbelt grants the same Gradle home and `~/Library/Caches/TemporaryItems` when Android tooling is detected | Host files persist; per-switch `mode` (default read-write); `ro` grants no Seatbelt writes |
 
 The tool-config bind targets `${SANDBOX_HOME}/.claude` and `${SANDBOX_HOME}/.claude.json` for Claude, or `${SANDBOX_HOME}/.codex` for Codex. Each can be disabled independently. Bind mounts follow their host files' lifecycle; unlike them, the Docker-managed named volume outlives each ephemeral container.
 
