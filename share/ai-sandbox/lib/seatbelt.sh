@@ -86,6 +86,7 @@ seatbelt_collect_grants() {  # ARGS...
   _seatbelt_add_builtin_write_roots
   SEATBELT_WRITE_DIRS=("${GRANT_WRITE_DIRS[@]}")
   SEATBELT_WRITE_FILES=("${GRANT_WRITE_FILES[@]}")
+  seatbelt_grant_android_paths
   return 0
 }
 
@@ -141,6 +142,24 @@ seatbelt_grant_configured_tool_paths() {
     _seatbelt_add_dir \
       "$(host_canonicalize_path "${OPENCODE_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/opencode}")"
   fi
+  return 0
+}
+
+# Android tooling writes beyond the three mounted leaves: Gradle uses its user
+# home for native libraries, daemon/worker state, toolchain JDKs, notifications,
+# and temp files, and the macOS emulator stages temp files under
+# ~/Library/Caches/TemporaryItems. Grant the whole Gradle home plus that temp
+# dir. ~/.android and ~/.konan are granted even when absent so a first build can
+# create them. Gate on a host where Android tooling was detected so a plain
+# macOS machine does not get these writes; mode ro deliberately grants none.
+seatbelt_grant_android_paths() {
+  [[ "${ANDROID_PRESENT:-false}" == "true" ]] || return 0
+  [[ "${ANDROID_MODE:-}" == "rw" ]] || return 0
+  local p
+  for p in "$HOME/.android" "$HOME/.gradle" "$HOME/.konan" \
+           "$HOME/Library/Caches/TemporaryItems"; do
+    _seatbelt_add_dir "$(host_canonicalize_path "$p")"
+  done
   return 0
 }
 
@@ -251,7 +270,8 @@ seatbelt_prepare_env() {
   fi
   seatbelt_env_from_specs \
     "${TOOL_ENV_ARGS[@]}" "${GIT_ENV_ARGS[@]}" "${GIT_MODE_ENV_ARGS[@]}" \
-    "${PROXY_ENV_ARGS[@]}" "${HOST_SETTINGS_ENV_ARGS[@]}" "${BROWSER_ENV_ARGS[@]}"
+    "${PROXY_ENV_ARGS[@]}" "${HOST_SETTINGS_ENV_ARGS[@]}" "${AUTO_ENV_ARGS[@]}" \
+    "${BROWSER_ENV_ARGS[@]}"
   return 0
 }
 

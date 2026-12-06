@@ -89,6 +89,9 @@ mounts:
   language_caches:              # curated language/package-manager caches
     enabled: true               # bool,    default: true
     mode: rw                    # ro|rw,   default: rw - rw lets installs update the host cache
+  android:                      # Android SDK/NDK + tooling dirs
+    enabled: true               # bool,    default: true - only existing dirs are mounted
+    mode: rw                    # ro|rw,   default: rw - rw lets sdkmanager/Gradle install components
   xdg_cache:                    # whole XDG cache root (~/.cache), separate switch
     enabled: false              # bool,    default: false
     mode: rw                    # ro|rw,   default: rw
@@ -458,6 +461,32 @@ The catalog covers **npm** (`~/.npm`), **Yarn** (`.cache/yarn`, `~/Library/Cache
 
 This catalog is **not** the whole cache directory: arbitrary caches elsewhere under `~/.cache` are only shared when the XDG switch below is enabled.
 
+### Android tooling (`mounts.android`)
+
+Android builds need more than a package cache: Gradle/AGP expects a real SDK tree, and AVDs, the debug keystore, Gradle distributions, and the Kotlin/Native compiler live in separate home directories. `mounts.android` shares those automatically.
+
+```yaml
+mounts:
+  android:
+    enabled: true       # default: true
+    mode: rw            # ro|rw, default: rw
+```
+
+- **`enabled`** *(default `true`)* — enable Android auto-detection. Hosts without Android tooling see no change because only existing directories are mounted. Environment override: `SANDBOX_ANDROID_ENABLED`.
+- **`mode`** *(default `rw`)* — `rw` lets `sdkmanager`/Gradle install missing SDK/NDK components from inside the sandbox and update the shared tooling dirs; `ro` reuses the host's existing installation without allowing writes. Environment override: `SANDBOX_ANDROID_MODE`; an invalid value warns and falls back to `ro`.
+
+The launcher finds the SDK in this order: `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the Android Studio default (`~/Android/Sdk`, or `~/Library/Android/sdk` on macOS), then the common Linux package locations `/opt/android-sdk` and `/usr/lib/android-sdk`. An explicitly set `ANDROID_HOME`/`ANDROID_SDK_ROOT` is authoritative: if it names a missing directory, the launcher does not silently substitute another SDK. The NDK is taken from `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, or `/opt/android-ndk`; an NDK inside the SDK needs no separate mount.
+
+The SDK and NDK are mounted at their **host paths** (not under `${SANDBOX_HOME}`) because `local.properties` and `ANDROID_HOME` already contain those absolute paths, and the launcher exports `ANDROID_HOME`/`ANDROID_SDK_ROOT` plus `ANDROID_NDK_HOME`/`ANDROID_NDK_ROOT` into the sandbox. The tooling dirs are mounted at their conventional sandbox-home locations on Docker/bwrap:
+
+- `~/.android` — AVD metadata, `debug.keystore`, adb keys, and SDK-manager state.
+- `~/.gradle` — the whole Gradle user home: wrapper distributions, artifact caches, native libraries, daemon and worker state, auto-provisioned toolchain JDKs, notifications, and temp files. The Android mount is applied before the language catalog, so when `mounts.language_caches` is enabled its nested `~/.gradle/caches` mount keeps its own mode. If the catalog is disabled, the caches still come along with the Gradle home.
+- `~/.konan` — Kotlin/Native compiler and dependency cache.
+
+Seatbelt has no mounts; it grants writes at the real host paths instead. When Android tooling is detected (an SDK/NDK or one of the tooling dirs) and `mode: rw`, it grants the whole `~/.gradle` user home plus `~/Library/Caches/TemporaryItems` for the emulator's staging files. A plain macOS host and `mode: ro` get none of those broader grants.
+
+A custom `ANDROID_USER_HOME`/`GRADLE_USER_HOME` is not auto-detected; add it with `mounts.extra`. Running the Android emulator or accessing USB devices inside Docker/bwrap is out of scope: neither backend provides `/dev/kvm` or USB passthrough. The host-native Seatbelt backend grants the emulator's staging dir so it can run there; otherwise build and deploy to a device from the host (or use `adb` over TCP where reachable). Docker's `node:22-bookworm` image does not include a JDK or Gradle; install a JDK into the persistent sandbox volume (and use the project's Gradle wrapper) or use the host-native `bwrap`/`seatbelt` backend, which reuses the host's JDK.
+
 ### Whole XDG cache root (`mounts.xdg_cache`)
 
 A separate, broader switch mounts `${XDG_CACHE_HOME:-$HOME/.cache}` as a whole:
@@ -472,7 +501,7 @@ mounts:
 - **`enabled`** *(default `false`)* — mount the entire XDG cache root. Because it shares every tool's cache (not just package downloads), it is off by default. Environment override: `SANDBOX_XDG_CACHE_ENABLED`.
 - **`mode`** *(default `rw`)* — same meaning as above. Environment override: `SANDBOX_XDG_CACHE_MODE`.
 
-The directory must exist; it is mounted at `${SANDBOX_HOME}/.cache` on Docker (so it appears even when `sandbox.home` differs) and at the real host path under bwrap/Seatbelt. When both switches are enabled, the whole XDG root is mounted **first** and the language catalog **after** it, so a nested language cache keeps its own mode (for example general `rw` with `mounts.language_caches.mode: ro`).
+The directory must exist; it is mounted at `${SANDBOX_HOME}/.cache` on Docker (so it appears even when `sandbox.home` differs) and at the real host path under bwrap/Seatbelt. When the cache switches are enabled, the whole XDG root is mounted **first**, then the Android Gradle home, and the language catalog **last**, so every nested language cache keeps its own mode (for example general `rw` with `mounts.language_caches.mode: ro`).
 
 `mounts.enabled: false` (or `SANDBOX_EXTRA_MOUNTS_ENABLED=false`) disables both cache switches along with every other extra and auto mount. Explicit `mounts.extra` / `--mount` entries are applied after auto-detected mounts, so they win on a same-path overlap. A workspace or extra-mount symlink whose target is inside an auto-mounted cache is not re-mounted read-only, so the cache stays writable.
 

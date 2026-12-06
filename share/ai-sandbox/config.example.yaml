@@ -235,6 +235,28 @@ mounts:
   #   enabled: true
   #   mode: rw
   #
+  # Android development tooling (enabled by default). Detects the SDK from
+  # ANDROID_HOME, ANDROID_SDK_ROOT, the Android Studio defaults
+  # (~/Android/Sdk; ~/Library/Android/sdk on macOS), or the common system
+  # locations (/opt/android-sdk, /usr/lib/android-sdk). The SDK and NDK are
+  # mounted at their host paths and exported as ANDROID_HOME/ANDROID_SDK_ROOT
+  # and ANDROID_NDK_HOME/ANDROID_NDK_ROOT; ~/.android, ~/.konan, and the whole
+  # ~/.gradle user home are shared so AVDs, the debug keystore, Gradle
+  # distributions/caches/toolchains, and the Kotlin/Native compiler survive
+  # across sandboxes. On Docker/bwrap the Android mount is applied before the
+  # language catalog, so an enabled mounts.language_caches keeps its own
+  # ~/.gradle/caches mode; when that catalog is disabled the caches still come
+  # with the Gradle home. Only existing dirs are mounted. On macOS/Seatbelt the
+  # launcher instead grants writes to the whole Gradle user home (including the
+  # caches) and to ~/Library/Caches/TemporaryItems (the emulator's staging
+  # dir), but only when Android tooling was detected and mode is rw. mode: rw
+  # (default) lets sdkmanager/Gradle install missing SDK packages from inside;
+  # ro reuses the host SDK read-only.
+  # Env overrides: SANDBOX_ANDROID_ENABLED (bool), SANDBOX_ANDROID_MODE (ro|rw).
+  # android:
+  #   enabled: true
+  #   mode: rw
+  #
   # Whole XDG cache root, separate from the language caches above and off by
   # default. When enabled, ${XDG_CACHE_HOME:-~/.cache} is mounted at
   # ${SANDBOX_HOME}/.cache (rw or ro), sharing every tool's cache. It is

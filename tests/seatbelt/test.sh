@@ -108,10 +108,106 @@ grep -qF "(subpath \"$(host_canonicalize_path "$HOME_DIR/.npm")\")" "$TMP/cache.
 grep -qF "(subpath \"$(host_canonicalize_path "$HOME_DIR/.cache")\")" "$TMP/cache.sb" &&
   ok "seatbelt xdg cache passthrough grants the real cache root rw" ||
   bad "seatbelt xdg cache passthrough grant"
+# Android passthrough: the macOS SDK default plus ~/.android become write
+# grants, and the detected SDK path is exported into the sandbox environment.
+# Explicit env vars would win over the macOS default, so clear them first.
+unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK_HOME ANDROID_NDK_ROOT
+mkdir -p "$HOME_DIR/Library/Android/sdk" "$HOME_DIR/.android"
+SANDBOX_ANDROID_ENABLED=true
+SANDBOX_ANDROID_MODE=rw
+SANDBOX_LANGUAGE_CACHES_ENABLED=false
+SANDBOX_EXTRA_MOUNTS_ENABLED=true
+SANDBOX_AUTO_GIT_WORKTREE=false
+SANDBOX_AUTO_SYMLINKS=false
+RUNTIME=seatbelt
+EXTRA_MOUNT_VOLUME_ARGS=()
+configure_auto_mounts
+seatbelt_collect_grants "${EXTRA_MOUNT_VOLUME_ARGS[@]}"
+seatbelt_generate_profile "$TMP/android.sb"
+grep -qF "(subpath \"$(host_canonicalize_path "$HOME_DIR/Library/Android/sdk")\")" "$TMP/android.sb" &&
+  ok "seatbelt android passthrough grants the SDK rw" ||
+  bad "seatbelt android passthrough SDK grant"
+grep -qF "(subpath \"$(host_canonicalize_path "$HOME_DIR/.android")\")" "$TMP/android.sb" &&
+  ok "seatbelt android passthrough grants ~/.android rw" ||
+  bad "seatbelt android passthrough .android grant"
+# Gradle's user home is broader than the wrapper distributions that are mounted:
+# it writes native libraries, daemon/worker state, toolchain JDKs, notifications,
+# and temp files at the root. Seatbelt must grant the whole home, not only the
+# mounted leaves. The Kotlin/Native dir is granted even when missing so a first
+# build can create it.
+grep -qF "(subpath \"$(host_canonicalize_path "$HOME_DIR/.gradle")\")" "$TMP/android.sb" &&
+  ok "seatbelt android passthrough grants the whole Gradle home rw" ||
+  bad "seatbelt android passthrough Gradle home grant"
+grep -qF "(subpath \"$(host_canonicalize_path "$HOME_DIR/.konan")\")" "$TMP/android.sb" &&
+  ok "seatbelt android passthrough grants a missing ~/.konan rw" ||
+  bad "seatbelt android passthrough .konan grant"
+# The macOS emulator stages temp files outside ~/.android.
+grep -qF "(subpath \"$(host_canonicalize_path "$HOME_DIR/Library/Caches/TemporaryItems")\")" "$TMP/android.sb" &&
+  ok "seatbelt android passthrough grants the emulator temp dir rw" ||
+  bad "seatbelt android passthrough emulator temp dir grant"
+ANDROID_ENV_JOINED="$(printf '<%s>' "${AUTO_ENV_ARGS[@]}")"
+[[ "$ANDROID_ENV_JOINED" == *"<ANDROID_HOME=$HOME_DIR/Library/Android/sdk>"* ]] &&
+  ok "seatbelt android passthrough records the detected SDK path" ||
+  bad "seatbelt android passthrough SDK env ($ANDROID_ENV_JOINED)"
+SEATBELT_GENERATED_DIR="$GENERATED_DIR"
+SEATBELT_ENV_ASSIGNMENTS=()
+seatbelt_prepare_env
+ANDROID_ENV_JOINED="$(printf '<%s>' "${SEATBELT_ENV_ASSIGNMENTS[@]}")"
+[[ "$ANDROID_ENV_JOINED" == *"<ANDROID_HOME=$HOME_DIR/Library/Android/sdk>"* &&
+   "$ANDROID_ENV_JOINED" == *"<ANDROID_SDK_ROOT=$HOME_DIR/Library/Android/sdk>"* ]] &&
+  ok "seatbelt env forwards the Android SDK path" ||
+  bad "seatbelt env Android SDK path ($ANDROID_ENV_JOINED)"
+unset SANDBOX_ANDROID_ENABLED SANDBOX_ANDROID_MODE
 unset SANDBOX_LANGUAGE_CACHES_ENABLED SANDBOX_LANGUAGE_CACHES_MODE
 unset SANDBOX_XDG_CACHE_ENABLED SANDBOX_XDG_CACHE_MODE
 unset SANDBOX_EXTRA_MOUNTS_ENABLED SANDBOX_AUTO_GIT_WORKTREE SANDBOX_AUTO_SYMLINKS RUNTIME
+AUTO_ENV_ARGS=()
 EXTRA_MOUNT_VOLUME_ARGS=()
+
+# configure_auto_mounts reads the global switches, so restore the ones the
+# block above cleared for the two Android edge-case checks.
+SANDBOX_EXTRA_MOUNTS_ENABLED=true
+SANDBOX_AUTO_GIT_WORKTREE=false
+SANDBOX_AUTO_SYMLINKS=false
+RUNTIME=seatbelt
+
+# mode: ro reuses the SDK without granting Android writes, including the broad
+# Gradle home / emulator temp grants.
+SANDBOX_ANDROID_ENABLED=true
+SANDBOX_ANDROID_MODE=ro
+SANDBOX_LANGUAGE_CACHES_ENABLED=false
+EXTRA_MOUNT_VOLUME_ARGS=()
+AUTO_ENV_ARGS=()
+configure_auto_mounts
+seatbelt_collect_grants "${EXTRA_MOUNT_VOLUME_ARGS[@]}"
+seatbelt_generate_profile "$TMP/android-ro.sb"
+! grep -qF "(subpath \"$(host_canonicalize_path "$HOME_DIR/.gradle")\")" "$TMP/android-ro.sb" &&
+  ! grep -qF "(subpath \"$(host_canonicalize_path "$HOME_DIR/Library/Caches/TemporaryItems")\")" "$TMP/android-ro.sb" &&
+  ok "seatbelt android mode ro grants no Gradle/emulator writes" ||
+  bad "seatbelt android mode ro write grant leaked"
+unset SANDBOX_ANDROID_ENABLED SANDBOX_ANDROID_MODE SANDBOX_LANGUAGE_CACHES_ENABLED
+
+# No detected Android tooling means no Android grants: a plain sandbox must not
+# open the Gradle home or emulator temp dir for every macOS user.
+EMPTY_HOME="$TMP/empty-home"; mkdir -p "$EMPTY_HOME"
+EMPTY_WS="$TMP/empty-ws"; mkdir -p "$EMPTY_WS"
+HOME="$EMPTY_HOME"
+WORKSPACE_DIR="$EMPTY_WS"
+export ANDROID_HOME="$TMP/missing-sdk" ANDROID_NDK_HOME="$TMP/missing-ndk"
+SANDBOX_ANDROID_ENABLED=true
+SANDBOX_ANDROID_MODE=rw
+EXTRA_MOUNT_VOLUME_ARGS=()
+AUTO_ENV_ARGS=()
+configure_auto_mounts
+seatbelt_collect_grants "${EXTRA_MOUNT_VOLUME_ARGS[@]}"
+seatbelt_generate_profile "$TMP/android-none.sb"
+! grep -qF "(subpath \"$(host_canonicalize_path "$EMPTY_HOME/.gradle")\")" "$TMP/android-none.sb" &&
+  ! grep -qF "(subpath \"$(host_canonicalize_path "$EMPTY_HOME/Library/Caches/TemporaryItems")\")" "$TMP/android-none.sb" &&
+  ok "seatbelt android grants appear only when Android tooling exists" ||
+  bad "seatbelt android grant leaked on a plain host"
+unset ANDROID_HOME ANDROID_NDK_HOME SANDBOX_ANDROID_ENABLED SANDBOX_ANDROID_MODE
+HOME="$HOME_DIR"
+WORKSPACE_DIR="$WS"
 grep -qF "(literal \"$HOME_CANON/.claude.json\")" "$TMP/profile.sb" &&
   ok "seatbelt profile grants a writable file literally" || bad "seatbelt profile file grant"
 expected_sibling_regex="(regex #\"^$(seatbelt_regex_quote "$HOME_CANON/.claude.json")\\.[^/]+$\")"
