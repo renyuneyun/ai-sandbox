@@ -2251,6 +2251,52 @@ else
   bad "bwrap base: bwrap_prepare_base exists"
 fi
 
+# bwrap base: a symlinked toolchain entry must not be a bind destination.
+# Under --read-home the link lives in the read-only lower layer, so binding over
+# it fails with "Can't mount on symlink destination"; bind the physical target
+# instead, and skip it when the target is already visible (system root/home).
+if declare -F bwrap_prepare_base >/dev/null; then
+  SYM_DIR="$(mktemp -d)"
+  PROFILE_TMP_DIRS+=("$SYM_DIR")
+  mkdir -p "$SYM_DIR/home/.local/state" "$SYM_DIR/state" "$SYM_DIR/toolchain/bin"
+  ln -s "$SYM_DIR/toolchain/bin" "$SYM_DIR/home/.local/bin"
+  OLD_HOME="${HOME:-}"
+  OLD_STATE="${XDG_STATE_HOME:-}"
+  OLD_RUNTIME="${RUNTIME:-}"
+  WORKSPACE_DIR="/ws/proj"
+  XDG_STATE_HOME="$SYM_DIR/state"
+  HOME="$SYM_DIR/home"
+  RUNTIME=bwrap
+  READ_HOME=true
+  SANDBOX_BWRAP_PASSTHROUGH=""
+  SANDBOX_BWRAP_DENY=""
+  bwrap_prepare_base
+  SYM_JOINED="$(printf '<%s>' "${BWRAP_BASE_ARGS[@]}")"
+  [[ "$SYM_JOINED" == *"<--ro-bind><$SYM_DIR/toolchain/bin><$SYM_DIR/toolchain/bin>"* ]] &&
+    ok "bwrap base: symlinked .local/bin binds its physical target" ||
+    bad "bwrap base: symlinked .local/bin target ($SYM_JOINED)"
+  [[ "$SYM_JOINED" != *"<--ro-bind><$HOME/.local/bin>"* ]] &&
+    ok "bwrap base: symlinked .local/bin is not a bind destination" ||
+    bad "bwrap base: .local/bin bound over the symlink ($SYM_JOINED)"
+  bwrap_cleanup_session
+
+  # A symlink into an already-bound system root is hidden there already.
+  rm -f "$HOME/.local/bin"
+  ln -s /usr/bin "$HOME/.local/bin"
+  bwrap_prepare_base
+  SYM_JOINED="$(printf '<%s>' "${BWRAP_BASE_ARGS[@]}")"
+  [[ "$SYM_JOINED" != *"<--ro-bind></usr/bin>"* && "$SYM_JOINED" != *"<--ro-bind><$HOME/.local/bin>"* ]] &&
+    ok "bwrap base: symlinked toolchain into a system root is skipped" ||
+    bad "bwrap base: system-root symlink target was bound ($SYM_JOINED)"
+  bwrap_cleanup_session
+  HOME="${OLD_HOME:-}"
+  XDG_STATE_HOME="${OLD_STATE:-}"
+  RUNTIME="${OLD_RUNTIME:-}"
+  unset READ_HOME SANDBOX_BWRAP_PASSTHROUGH SANDBOX_BWRAP_DENY
+else
+  bad "bwrap base: bwrap_prepare_base exists"
+fi
+
 # bwrap git: wrapper rebound at /usr/local/bin/git; generated system config.
 if declare -F bwrap_prepare_git >/dev/null; then
   GITPREP_DIR="$(mktemp -d)"

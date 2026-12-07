@@ -42,7 +42,7 @@ Binds are applied in order (later wins):
 
 1. System toolchain read-only.
 2. `$HOME` bound to the persistent per-workspace layer (writes never touch the real home). With `--read-home`, a **per-session** overlay instead, using the real home as the read-only lower layer.
-3. Per-user toolchain directories (`.nvm`, `.cargo`, ...) and configured `bwrap.passthrough` paths read-only (or `:rw`).
+3. Per-user toolchain directories (`.nvm`, `.cargo`, ...) and configured `bwrap.passthrough` paths read-only (or `:rw`). A symlinked toolchain entry is resolved and its physical target bound instead, because bwrap refuses to mount over a symlink destination; a target already visible in the namespace is skipped.
 4. Tool-config passthrough directories read-write (the same arrays the Docker backend mounts).
 5. The workspace read-write.
 6. The whole `mounts.xdg_cache` root when enabled, then the `mounts.android` SDK/NDK and `~/.gradle` home dirs, then `mounts.language_caches` host cache dirs (so a nested Gradle cache keeps its own mode), then `mounts.extra` / auto-detected mounts.

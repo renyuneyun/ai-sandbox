@@ -663,9 +663,28 @@ bwrap_prepare_base() {
   # toolchain parts of ~/.local are exposed: ~/.local/state (the default
   # XDG_STATE_HOME) and ~/.local/share stay on the writable home layer so agents
   # can create their own state/locks there instead of hitting a read-only bind.
-  local rel
+  # A symlinked entry (e.g. ~/.local/bin -> ~/toolchain/bin) cannot be a bind
+  # destination: under --read-home the symlink is already present in the lower
+  # layer and bwrap aborts with "Can't mount on symlink destination". Bind the
+  # physical target at its own path instead, unless the target is already
+  # visible (a system root or the read-only real home).
+  local rel p target
   for rel in .nvm .volta .asdf .fnm .bun .cargo .rustup .deno .local/bin; do
-    [[ -e "$HOME/$rel" ]] && BWRAP_BASE_ARGS+=(--ro-bind "$HOME/$rel" "$HOME/$rel")
+    p="$HOME/$rel"
+    [[ -e "$p" ]] || continue
+    if [[ -L "$p" ]]; then
+      target="$(readlink -f "$p" 2>/dev/null)" || continue
+      [[ -n "$target" && -e "$target" ]] || continue
+      _already_visible_in_sandbox "$target" && continue
+      if [[ "$READ_HOME" == "true" ]] ||
+         [[ -n "$BWRAP_LAYER_DIR" && -L "$BWRAP_LAYER_DIR/$rel" ]]; then
+        BWRAP_BASE_ARGS+=(--ro-bind "$target" "$target")
+      else
+        BWRAP_BASE_ARGS+=(--ro-bind "$target" "$p")
+      fi
+    else
+      BWRAP_BASE_ARGS+=(--ro-bind "$p" "$p")
+    fi
   done
 
   # 5. The workspace, read-write (the primary writable tree).

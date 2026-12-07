@@ -65,6 +65,25 @@ if echo "$out" | grep -q "PWD=$WS"; then
 else
     bad "bwrap integration: sandbox cwd ($out)"
 fi
+
+# Regression: a symlinked ~/.local/bin must not abort a --read-home launch with
+# "bwrap: Can't mount on symlink destination". The link is in the read-only
+# lower layer, so the launcher binds its physical target instead.
+RH_HOME="$TMP/rh-home"; RH_TOOL="$TMP/rh-toolchain"
+mkdir -p "$RH_HOME/.local" "$RH_TOOL/bin"
+ln -s "$RH_TOOL/bin" "$RH_HOME/.local/bin"
+out="$(HOME="$RH_HOME" XDG_STATE_HOME="$RH_HOME/.local/state" \
+    DOCKER_CAPTURE="$TMP/docker.rh" \
+    SANDBOX_UID="$(id -u)" SANDBOX_GID="$(id -g)" SANDBOX_USERNAME="$(id -un)" \
+    SANDBOX_CLEANUP=false SANDBOX_PROGRESS=false SANDBOX_PROXY_ENV_PASSTHROUGH=false \
+    SANDBOX_BWRAP_PASSTHROUGH="$TOOLBIN" \
+    AI_SANDBOX_DIR="$SCRIPT_DIR/../../share/ai-sandbox" PATH="$TOOLBIN:$TMP/bin:$PATH" \
+    bash "$LAUNCHER" --runtime bwrap --read-home --tool claude "$WS" -- 2>&1 || true)"
+if echo "$out" | grep -q "IS_SANDBOX=1"; then
+    ok "bwrap integration: symlinked .local/bin works under --read-home"
+else
+    bad "bwrap integration: symlinked .local/bin under --read-home ($out)"
+fi
 if [[ ! -e "$TMP/docker.called" ]]; then
     ok "bwrap integration: launcher does not call docker"
 else
