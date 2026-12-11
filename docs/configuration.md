@@ -287,6 +287,16 @@ opencode:
   version: "2"        # or a full version like "2.0.18"
 ```
 
+### Tool auto-update
+
+The launcher disables each tool's own updater so the resolved version (host mirror, version pin, or npm default) is what runs for the whole session:
+
+- **Claude Code** gets `DISABLE_AUTOUPDATER=1`. The background update check is skipped; the version pinned or mirrored at launch stays in effect.
+- **OpenCode** gets `OPENCODE_DISABLE_AUTOUPDATE=true` (honored by both v1 and v2), which also skips its update check.
+- **Codex** 0.156+ gets `--no-daemon` and `-c check_for_update_on_startup=false`; 0.157+ is where the shared background daemon starts automatically. `--no-daemon` keeps that server from outliving the sandbox and prevents its separate self-updater from replacing the pinned CLI; `check_for_update_on_startup=false` skips the startup update prompt. It is omitted when you invoke the shared-server-only modes (`codex agents`, `codex queue`, or `--remote`), which reject it. Codex releases older than 0.156 do not have `--no-daemon`, so the launcher leaves their arguments unchanged rather than failing to start.
+
+These are sandbox policies, not configurable knobs.
+
 ### OpenCode v2 concurrency
 
 The launcher passes `--standalone` to v2, so each TUI starts a private server instead of connecting to the managed background service on a fixed loopback port. v1 keeps the managed service, so concurrent v1 TUIs join the same server. `oc-sandbox serve start|stop|attach` supports both v1 and v2: v2 runs `@opencode/cli serve` (web UI and API always on; `--headless` is accepted as a no-op), takes its password from `OPENCODE_PASSWORD` or `OPENCODE_SERVER_PASSWORD` (or `--server-password-file <FILE>`), is health-checked at `/api/info`, attaches a TUI with `opencode --server <url>`, and links browsers/apps via `opencode pair`.

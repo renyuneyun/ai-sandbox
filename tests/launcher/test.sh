@@ -378,7 +378,22 @@ reset_profile_context() {
     unset XDG_STATE_HOME
     unset ANTHROPIC_API_KEY OPENAI_API_KEY
     unset CLI_TOOL_VERSION CLI_RESOLVED_TOOL
+    unset TOOL_USER_ARGS
 }
+
+# Feature gates probe the resolved tool version before passing new flags.
+if declare -F version_ge >/dev/null; then
+    if version_ge "0.157.0" "0.157.0"; then ok "version_ge: equal versions pass"; else bad "version_ge: equal versions pass"; fi
+    if version_ge "1.2.3" "0.157.0"; then ok "version_ge: newer major passes"; else bad "version_ge: newer major passes"; fi
+    if version_ge "0.158.0" "0.157.0"; then ok "version_ge: newer minor passes"; else bad "version_ge: newer minor passes"; fi
+    if version_ge "0.156.9" "0.157.0"; then bad "version_ge: older version rejected"; else ok "version_ge: older version rejected"; fi
+    if version_ge "0.100.0" "0.157.0"; then bad "version_ge: much older version rejected"; else ok "version_ge: much older version rejected"; fi
+    if version_ge "v0.160.0" "0.157.0"; then ok "version_ge: leading v accepted"; else bad "version_ge: leading v accepted"; fi
+    if version_ge "latest" "0.157.0"; then ok "version_ge: dist-tag treated as current"; else bad "version_ge: dist-tag treated as current"; fi
+    if version_ge "" "0.157.0"; then ok "version_ge: empty version treated as current"; else bad "version_ge: empty version treated as current"; fi
+else
+    bad "version_ge function exists"
+fi
 
 reset_profile_context
 CLAUDE_VERSION=2.1.152
@@ -388,8 +403,9 @@ configure_tool claude
 assert_eq "profile Claude: package" "@anthropic-ai/claude-code@2.1.152" "$TOOL_PACKAGE"
 assert_eq "profile Claude: autonomy flag" "--dangerously-skip-permissions" "${TOOL_DEFAULT_ARGS[0]}"
 assert_eq "profile Claude: two mounts" "4" "${#TOOL_VOLUME_ARGS[@]}"
-assert_eq "profile Claude: only one API key pair" "2" "${#TOOL_ENV_ARGS[@]}"
-assert_eq "profile Claude: API key name" "ANTHROPIC_API_KEY=anthropic-secret" "${TOOL_ENV_ARGS[1]}"
+assert_eq "profile Claude: two env argument pairs" "4" "${#TOOL_ENV_ARGS[@]}"
+assert_eq "profile Claude: auto-update disabled" "DISABLE_AUTOUPDATER=1" "${TOOL_ENV_ARGS[1]}"
+assert_eq "profile Claude: API key name" "ANTHROPIC_API_KEY=anthropic-secret" "${TOOL_ENV_ARGS[3]}"
 
 reset_profile_context
 CODEX_VERSION=1.2.3
@@ -398,10 +414,41 @@ OPENAI_API_KEY=openai-secret
 configure_tool codex
 assert_eq "profile Codex: package" "@openai/codex@1.2.3" "$TOOL_PACKAGE"
 assert_eq "profile Codex: autonomy flag" "--dangerously-bypass-approvals-and-sandbox" "${TOOL_DEFAULT_ARGS[0]}"
+assert_eq "profile Codex: daemon disabled" "--no-daemon" "${TOOL_DEFAULT_ARGS[1]}"
+assert_eq "profile Codex: startup update check disabled" "check_for_update_on_startup=false" "${TOOL_DEFAULT_ARGS[3]}"
 assert_eq "profile Codex: one mount" "2" "${#TOOL_VOLUME_ARGS[@]}"
 assert_eq "profile Codex: mount destination" "$HOME/.codex:$SANDBOX_HOME/.codex" "${TOOL_VOLUME_ARGS[1]}"
 assert_eq "profile Codex: only one API key pair" "2" "${#TOOL_ENV_ARGS[@]}"
 assert_eq "profile Codex: API key name" "OPENAI_API_KEY=openai-secret" "${TOOL_ENV_ARGS[1]}"
+
+reset_profile_context
+CODEX_VERSION=0.155.9
+configure_tool codex
+assert_eq "profile Codex: pre-daemon-flag version keeps autonomy flag only" "1" "${#TOOL_DEFAULT_ARGS[@]}"
+
+reset_profile_context
+CODEX_VERSION=0.156.0
+configure_tool codex
+assert_eq "profile Codex: first daemon-flag version gets it" "--no-daemon" "${TOOL_DEFAULT_ARGS[1]}"
+
+reset_profile_context
+CODEX_VERSION=latest
+configure_tool codex
+assert_eq "profile Codex: latest keeps daemon flag" "--no-daemon" "${TOOL_DEFAULT_ARGS[1]}"
+assert_eq "profile Codex: latest package" "@openai/codex@latest" "$TOOL_PACKAGE"
+
+reset_profile_context
+CODEX_VERSION=0.160.0
+TOOL_USER_ARGS=(agents)
+configure_tool codex
+assert_eq "profile Codex: agents mode omits daemon flag" "3" "${#TOOL_DEFAULT_ARGS[@]}"
+assert_eq "profile Codex: agents mode keeps update check off" "check_for_update_on_startup=false" "${TOOL_DEFAULT_ARGS[2]}"
+
+reset_profile_context
+CODEX_VERSION=0.160.0
+TOOL_USER_ARGS=(--remote ws://localhost:3999)
+configure_tool codex
+assert_eq "profile Codex: remote mode omits daemon flag" "3" "${#TOOL_DEFAULT_ARGS[@]}"
 
 reset_profile_context
 CODEX_CONFIG_PASSTHROUGH=false
@@ -446,7 +493,8 @@ assert_eq "profile OpenCode: config mount destination" "$HOME/.config/opencode:$
 assert_eq "profile OpenCode: data mount destination" "$HOME/.local/share/opencode:$SANDBOX_HOME/.local/share/opencode" "${TOOL_VOLUME_ARGS[3]}"
 assert_eq "profile OpenCode: cache mount destination" "$HOME/.cache/opencode:$SANDBOX_HOME/.cache/opencode" "${TOOL_VOLUME_ARGS[5]}"
 assert_eq "profile OpenCode: state mount destination" "$HOME/.local/state/opencode:$SANDBOX_HOME/.local/state/opencode" "${TOOL_VOLUME_ARGS[7]}"
-assert_eq "profile OpenCode: two API key pairs" "4" "${#TOOL_ENV_ARGS[@]}"
+assert_eq "profile OpenCode: two API keys plus auto-update" "6" "${#TOOL_ENV_ARGS[@]}"
+assert_eq "profile OpenCode: auto-update disabled" "OPENCODE_DISABLE_AUTOUPDATE=true" "${TOOL_ENV_ARGS[1]}"
 [[ "$(printf '<%s>' "${TOOL_ENV_ARGS[@]}")" == *"<ANTHROPIC_API_KEY=anthropic-secret>"* &&
    "$(printf '<%s>' "${TOOL_ENV_ARGS[@]}")" == *"<OPENAI_API_KEY=openai-secret>"* ]] &&
   ok "profile OpenCode: both API key names forwarded" ||
@@ -461,7 +509,7 @@ assert_eq "profile OpenCode: v2 package" "@opencode/cli@2.0.18" "$TOOL_PACKAGE"
 assert_eq "profile OpenCode: v2 autonomy flag" "--auto" "${TOOL_DEFAULT_ARGS[0]}"
 assert_eq "profile OpenCode: v2 standalone flag" "--standalone" "${TOOL_DEFAULT_ARGS[1]}"
 assert_eq "profile OpenCode: v2 four mounts" "8" "${#TOOL_VOLUME_ARGS[@]}"
-assert_eq "profile OpenCode: v2 two API key pairs" "4" "${#TOOL_ENV_ARGS[@]}"
+assert_eq "profile OpenCode: v2 three env pairs" "6" "${#TOOL_ENV_ARGS[@]}"
 
 reset_profile_context
 OPENCODE_VERSION=latest
@@ -672,7 +720,7 @@ CAPTURED_JOINED="$(printf '<%s>' "${CAPTURED_DOCKER_ARGS[@]}")"
 [[ "$CAPTURED_JOINED" == *"<@openai/codex"* ]] &&
   ok "integration: Codex package reaches Docker" ||
   bad "integration: Codex package reaches Docker ($CAPTURED_JOINED)"
-[[ "$CAPTURED_JOINED" == *"<--dangerously-bypass-approvals-and-sandbox><-c><developer_instructions="*"<--model><gpt test><resume>"* ]] &&
+[[ "$CAPTURED_JOINED" == *"<--dangerously-bypass-approvals-and-sandbox><--no-daemon><-c><check_for_update_on_startup=false><-c><developer_instructions="*"<--model><gpt test><resume>"* ]] &&
   ok "integration: defaults and sandbox instructions precede exact passthrough args" ||
   bad "integration: passthrough ordering ($CAPTURED_JOINED)"
 [[ "$CAPTURED_JOINED" == *"<-v><"*":/etc/ai-sandbox/environment.md:ro>"* ]] &&
@@ -692,6 +740,9 @@ CAPTURED_JOINED="$(printf '<%s>' "${CAPTURED_DOCKER_ARGS[@]}")"
 [[ "$CAPTURED_JOINED" == *"<--auto><--standalone><--model><test model><resume>"* ]] &&
   ok "integration: OpenCode defaults precede exact passthrough args" ||
   bad "integration: OpenCode passthrough ordering ($CAPTURED_JOINED)"
+[[ "$CAPTURED_JOINED" == *"<-e><OPENCODE_DISABLE_AUTOUPDATE=true>"* ]] &&
+  ok "integration: OpenCode auto-update disabled reaches Docker" ||
+  bad "integration: OpenCode auto-update disabled missing ($CAPTURED_JOINED)"
 [[ "$CAPTURED_JOINED" == *'OPENCODE_CONFIG_CONTENT={"instructions":["/etc/ai-sandbox/environment-brief.md"]}'* &&
    "$CAPTURED_JOINED" == *":/etc/ai-sandbox/environment-brief.md:ro"* ]] &&
   ok "integration: OpenCode receives the brief (not the full note) as instructions" ||
@@ -705,6 +756,9 @@ CAPTURED_JOINED="$(printf '<%s>' "${CAPTURED_DOCKER_ARGS[@]}")"
 [[ "$CAPTURED_JOINED" == *"<@anthropic-ai/claude-code"*"<--dangerously-skip-permissions>"* ]] &&
   ok "integration: default invocation remains Claude" ||
   bad "integration: default invocation remains Claude ($CAPTURED_JOINED)"
+[[ "$CAPTURED_JOINED" == *"<-e><DISABLE_AUTOUPDATER=1>"* ]] &&
+  ok "integration: Claude auto-update disabled reaches Docker" ||
+  bad "integration: Claude auto-update disabled missing ($CAPTURED_JOINED)"
 [[ "$CAPTURED_JOINED" == *"<--append-system-prompt>"*"Read /etc/ai-sandbox/environment.md"* ]] &&
   ok "integration: Claude gets the sandbox brief as an appended system prompt" ||
   bad "integration: Claude sandbox prompt missing ($CAPTURED_JOINED)"
