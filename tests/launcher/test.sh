@@ -1424,6 +1424,119 @@ ANDROID_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
   ok "android: mode ro applies to the Gradle home too" ||
   bad "android: mode ro Gradle home ($ANDROID_JOINED)"
 
+# The emulator console auth token is a *file* the emulator reads from the host
+# home while a sandboxed `adb emu ...` reads it from the sandbox home. It is
+# mounted at the conventional sandbox-home path when it exists, and is not
+# invented on the host when it does not (a host that never ran the emulator has
+# nothing to share).
+HOME="$ANDROID_DIR/home"
+rm -f "$HOME/.emulator_console_auth_token"
+reset_auto_mounts
+SANDBOX_ANDROID_ENABLED=true
+SANDBOX_ANDROID_MODE=rw
+configure_auto_mounts
+ANDROID_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$ANDROID_JOINED" != *".emulator_console_auth_token"* ]] &&
+  ok "android: missing console token is not mounted or created" ||
+  bad "android: missing console token handled ($ANDROID_JOINED)"
+[[ ! -e "$HOME/.emulator_console_auth_token" ]] &&
+  ok "android: missing console token is not created on the host" ||
+  bad "android: missing console token created on the host"
+
+printf 'host-token-value' > "$HOME/.emulator_console_auth_token"
+chmod 600 "$HOME/.emulator_console_auth_token"
+reset_auto_mounts
+SANDBOX_ANDROID_ENABLED=true
+SANDBOX_ANDROID_MODE=rw
+configure_auto_mounts
+ANDROID_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$ANDROID_JOINED" == *"<-v><$ANDROID_DIR/home/.emulator_console_auth_token:/home/tester/.emulator_console_auth_token:rw>"* ]] &&
+  ok "android: console token mounted rw at the sandbox home" ||
+  bad "android: console token mount ($ANDROID_JOINED)"
+[[ "$ANDROID_JOINED" != *"$ANDROID_DIR/home:$ANDROID_DIR/home"* ]] &&
+  ok "android: console token does not widen to the whole host home" ||
+  bad "android: console token widened the host home ($ANDROID_JOINED)"
+assert_eq "android: token makes five mounts" "10" "${#EXTRA_MOUNT_VOLUME_ARGS[@]}"
+
+# One spec serves all three backends: Docker mounts it at the sandbox home, and
+# bwrap rewrites that path to the real host home (so the sandboxed `adb` and the
+# host emulator read the same file); Seatbelt derives its write grant from the
+# host side.
+reset_auto_mounts
+RUNTIME=bwrap
+BWRAP_HOME="$HOME"
+SANDBOX_ANDROID_ENABLED=true
+SANDBOX_ANDROID_MODE=rw
+configure_auto_mounts
+bwrap_translate_mounts "${EXTRA_MOUNT_VOLUME_ARGS[@]}"
+BWRAP_JOINED="$(printf '<%s>' "${BWRAP_MOUNT_ARGS[@]}")"
+[[ "$BWRAP_JOINED" == *"<--bind><$HOME/.emulator_console_auth_token><$HOME/.emulator_console_auth_token>"* ]] &&
+  ok "android: bwrap binds the token at the real home path" ||
+  bad "android: bwrap console token path ($BWRAP_JOINED)"
+unset BWRAP_HOME
+RUNTIME=docker
+
+# Read-only mode shares the token read-only as well, matching every other
+# Android leaf in that mode.
+reset_auto_mounts
+SANDBOX_ANDROID_ENABLED=true
+SANDBOX_ANDROID_MODE=ro
+configure_auto_mounts
+ANDROID_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$ANDROID_JOINED" == *"<-v><$ANDROID_DIR/home/.emulator_console_auth_token:/home/tester/.emulator_console_auth_token:ro>"* ]] &&
+  ok "android: console token follows mode ro" ||
+  bad "android: console token mode ro ($ANDROID_JOINED)"
+SANDBOX_ANDROID_MODE=rw
+rm -f "$HOME/.emulator_console_auth_token"
+
+# Under bwrap --read-home HOME is the real home, so the token is already visible
+# and a second bind would be redundant (and would target a symlink destination).
+printf 'host-token-value' > "$HOME/.emulator_console_auth_token"
+reset_auto_mounts
+RUNTIME=bwrap
+READ_HOME=true
+SANDBOX_ANDROID_ENABLED=true
+SANDBOX_ANDROID_MODE=rw
+configure_auto_mounts
+BWRAP_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$BWRAP_JOINED" != *".emulator_console_auth_token"* ]] &&
+  ok "android: read-home bwrap does not duplicate the visible token bind" ||
+  bad "android: read-home token duplicate ($BWRAP_JOINED)"
+READ_HOME=false
+RUNTIME=docker
+
+# A symlinked token (a dotfiles manager keeping it outside the home) still gets
+# one bind: bwrap resolves the source to its physical file.
+mv "$HOME/.emulator_console_auth_token" "$ANDROID_DIR/dotfiles-token"
+ln -s "$ANDROID_DIR/dotfiles-token" "$HOME/.emulator_console_auth_token"
+reset_auto_mounts
+SANDBOX_ANDROID_ENABLED=true
+SANDBOX_ANDROID_MODE=rw
+configure_auto_mounts
+ANDROID_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$ANDROID_JOINED" == *"<-v><$HOME/.emulator_console_auth_token:/home/tester/.emulator_console_auth_token:rw>"* ]] &&
+  ok "android: a symlinked console token still gets one bind" ||
+  bad "android: symlinked console token ($ANDROID_JOINED)"
+rm -f "$HOME/.emulator_console_auth_token"
+
+# A bind of a missing source makes Docker create a root-owned *directory* stub on
+# the host (which would then silently break the emulator console for good), so a
+# token path that is not a regular file is reported and never mounted.
+rm -f "$HOME/.emulator_console_auth_token"
+mkdir -p "$HOME/.emulator_console_auth_token"
+reset_auto_mounts
+SANDBOX_ANDROID_ENABLED=true
+SANDBOX_ANDROID_MODE=rw
+configure_auto_mounts 2>"$ANDROID_DIR/stub.err"
+ANDROID_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$ANDROID_JOINED" != *".emulator_console_auth_token"* ]] &&
+  ok "android: a directory in place of the token is not mounted" ||
+  bad "android: token directory stub mounted ($ANDROID_JOINED)"
+grep -q "not a regular file" "$ANDROID_DIR/stub.err" &&
+  ok "android: a directory in place of the token warns" ||
+  bad "android: token directory stub warning missing"
+rm -rf "$HOME/.emulator_console_auth_token"
+
 # Enabled=off and the mounts master switch both disable it.
 reset_auto_mounts
 SANDBOX_ANDROID_ENABLED=false

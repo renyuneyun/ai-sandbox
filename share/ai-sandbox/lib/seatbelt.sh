@@ -152,14 +152,21 @@ seatbelt_grant_configured_tool_paths() {
 # dir. ~/.android and ~/.konan are granted even when absent so a first build can
 # create them. Gate on a host where Android tooling was detected so a plain
 # macOS machine does not get these writes; mode ro deliberately grants none.
+#
+# The emulator console auth token is a file in the real home. Reads are open, so
+# a sandboxed emulator can read whatever token the host wrote; grant it as a
+# literal so it can also create the file on first use and rewrite a rotated
+# token, exactly like the running host emulator does.
 seatbelt_grant_android_paths() {
   [[ "${ANDROID_PRESENT:-false}" == "true" ]] || return 0
   [[ "${ANDROID_MODE:-}" == "rw" ]] || return 0
-  local p
+  local p token
   for p in "$HOME/.android" "$HOME/.gradle" "$HOME/.konan" \
            "$HOME/Library/Caches/TemporaryItems"; do
     _seatbelt_add_dir "$(host_canonicalize_path "$p")"
   done
+  token="$(_android_console_token_path)" || token=""
+  [[ -n "$token" ]] && _seatbelt_add_file "$(host_canonicalize_path "$token")"
   return 0
 }
 
