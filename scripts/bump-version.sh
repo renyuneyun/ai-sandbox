@@ -2,7 +2,8 @@
 # Bump the ai-sandbox version. The version lives in exactly two
 # placeholders -- share/ai-sandbox/lib/common.sh (VERSION=) and
 # packaging/PKGBUILD (pkgver=) -- so this rewrites both, then commits and
-# tags the result.
+# tags the result. packaging/.SRCINFO is regenerated with makepkg so the AUR
+# metadata cannot drift from PKGBUILD.
 # Dev-only helper; not installed by install.sh / packaging.
 # See "Version bumps" in docs/development.md.
 set -euo pipefail
@@ -16,8 +17,11 @@ Usage: scripts/bump-version.sh <patch|minor|major|X.Y.Z> [options]
 
 Bump the ai-sandbox version. By default it rewrites both version
 placeholders (VERSION= in share/ai-sandbox/lib/common.sh, pkgver=/pkgrel= in
-packaging/PKGBUILD), commits "chore: bump version to vX.Y.Z", and creates
-the lightweight tag vX.Y.Z.
+packaging/PKGBUILD), regenerates packaging/.SRCINFO when makepkg is
+available, commits "chore: bump version to vX.Y.Z", and creates the
+lightweight tag vX.Y.Z. The AUR checksum is refreshed later with
+updpkgsums, once the new tag exists upstream (see "Publishing to the AUR"
+in docs/development.md).
 
 Options:
   --no-commit   Only rewrite the version files (implies --no-tag).
@@ -52,9 +56,29 @@ ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || die "not inside a git rep
 cd "$ROOT"
 LIB_FILE="$ROOT/$LIB_REL"
 PKG_FILE="$ROOT/$PKG_REL"
+SRCINFO_FILE="$ROOT/packaging/.SRCINFO"
 
 [[ -f "$LIB_FILE" ]] || die "missing $LIB_REL"
 [[ -f "$PKG_FILE" ]] || die "missing $PKG_REL"
+
+# Keep the AUR metadata in step with PKGBUILD. Trees without a committed
+# .SRCINFO (the unit tests, old checkouts) are left alone, and a host without
+# makepkg gets a warning instead of a hard failure.
+regen_srcinfo() {
+  [[ -f "$SRCINFO_FILE" ]] || return 0
+  if ! command -v makepkg >/dev/null 2>&1; then
+    echo "bump-version: warning: makepkg not found; regenerate packaging/.SRCINFO before pushing to the AUR" >&2
+    return 0
+  fi
+  local tmp
+  tmp="$(mktemp)"
+  if ! ( cd "$ROOT/packaging" && makepkg --printsrcinfo > "$tmp" ); then
+    rm -f "$tmp"
+    die "makepkg --printsrcinfo failed; packaging/.SRCINFO was left unchanged"
+  fi
+  cat "$tmp" > "$SRCINFO_FILE"
+  rm -f "$tmp"
+}
 
 current="$(sed -n 's/^VERSION="\([0-9][0-9.]*\)"$/\1/p' "$LIB_FILE" | head -n1)"
 [[ -n "$current" ]] || die "could not read VERSION from $LIB_REL"
@@ -87,6 +111,9 @@ if [[ "$dry_run" == true ]]; then
   echo "bump-version: would set $current -> $new"
   echo "  - $LIB_REL"
   echo "  - $PKG_REL"
+  if [[ -f "$SRCINFO_FILE" ]]; then
+    echo "  - packaging/.SRCINFO (regenerated; skipped without makepkg)"
+  fi
   if [[ "$do_commit" == true ]]; then
     echo "  - commit: chore: bump version to v$new"
     if [[ "$do_tag" == true ]]; then
@@ -111,9 +138,13 @@ subst() {  # FILE SED_ARGS...
 
 subst "$LIB_FILE" "s#^VERSION=.*#VERSION=\"$new\"#"
 subst "$PKG_FILE" -e "s#^pkgver=.*#pkgver=$new#" -e "s#^pkgrel=.*#pkgrel=1#"
+regen_srcinfo
 
 if [[ "$do_commit" == true ]]; then
   git add -- "$LIB_FILE" "$PKG_FILE"
+  if [[ -f "$SRCINFO_FILE" ]]; then
+    git add -- "$SRCINFO_FILE"
+  fi
   git commit -q -m "chore: bump version to v$new"
   echo "bump-version: committed v$new"
   if [[ "$do_tag" == true ]]; then
