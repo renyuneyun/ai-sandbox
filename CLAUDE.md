@@ -10,7 +10,7 @@ This is a Docker-sandboxed coding-agent launcher with first-class Claude Code an
 | `bin/oc-sandbox` | OpenCode server + OpenChamber UI manager (bash) |
 | `share/ai-sandbox/lib/` | Shared launcher engine sourced by both entry scripts |
 | `share/ai-sandbox/docker-compose.yml` | Container definition and other runtime data files |
-| `packaging/PKGBUILD` | Arch Linux package recipe |
+| `packaging/PKGBUILD` | Arch Linux package recipe (also the AUR package source, with `.SRCINFO` and `LICENSE`) |
 | `install.sh` | Cross-platform install script (macOS, WSL, Linux) |
 | `scripts/bump-version.sh` | Dev-only version-bump helper (not installed) |
 | `website/` | Starlight docs site; English pages are generated from `README.md` + `docs/` |

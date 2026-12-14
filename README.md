@@ -25,11 +25,16 @@ You may directly run `bin/ai-sandbox` or `bin/oc-sandbox`, but they may change. 
 
 ### Arch Linux
 
+The package is in the [AUR](https://aur.archlinux.org/packages/ai-sandbox):
+
 ```sh
-git clone <repo-url>
-cd ai-sandbox/packaging
-makepkg -si
+yay -S ai-sandbox
+# or: paru -S ai-sandbox
 ```
+
+The AUR package builds the latest tagged release. To install the current
+working tree instead, run `./install.sh` from the repository root; note that
+`cd packaging && makepkg -si` builds the *released* version, not your edits.
 
 ### Any Unix (macOS, WSL, Linux)
 

@@ -29,12 +29,15 @@ sudo ./install.sh              # default prefix: /usr/local
 To remove the installed files, run the same command with `--uninstall`; user
 configuration and state are kept.
 
-Arch Linux (from the repository root):
+Arch Linux — the package is in the AUR:
 
 ```sh
-cd packaging
-makepkg -si
+yay -S ai-sandbox     # or: paru -S ai-sandbox
 ```
+
+The AUR package builds the latest tagged release. To install the working tree
+instead, run `./install.sh` from the repository root; `cd packaging && makepkg
+-si` builds the released version, not your edits.
 
 ## First run
 

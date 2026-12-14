@@ -42,7 +42,7 @@ These must not be broken without updating all affected documentation:
 - OpenCode's state directory is the fourth `TOOL_VOLUME_ARGS` mount (after config/data/cache) and is gated by `opencode.state_passthrough`. It must stay in that array: bwrap applies tool mounts after the home layer (so the bind wins, including under `--read-home`), Docker applies it over the `ai-agent-home` volume, and Seatbelt reuses the source list for its write grant.
 - `AUTO_ENV_ARGS` is the non-mount environment seam filled by `configure_auto_mounts` (currently the Android SDK/NDK paths). All three renderers must forward it: `run_docker_agent` as `-e`, `bwrap_assemble` through `bwrap_translate_env`, and `seatbelt_prepare_env` through `seatbelt_env_from_specs`. It is reset by `configure_auto_mounts`, so a disabled detector leaves stale paths out. `ANDROID_PRESENT` is likewise set by `detect_android_mounts` and reset there; Seatbelt's broad Android grants (whole Gradle user home, emulator temp dir) are gated on it plus `ANDROID_MODE=rw`.
 - `run_docker_agent`, `run_bwrap_agent`, `run_seatbelt_agent`, `bwrap_assemble`, `seatbelt_assemble`, `seatbelt_generate_profile`, `seatbelt_collect_grants`, `seatbelt_collect_denies`, `seatbelt_prepare_git`, `seatbelt_prepare_env`, `seatbelt_export_env`, `seatbelt_probe`, `seatbelt_available`, `resolve_runtime`, `resolve_read_home`, `host_platform`, `runtime_priority`, `runtime_supported`, `runtime_probe`, `select_runtime`, `runtime_is_host`, `host_resolve_tool`, `host_canonicalize_path`, `host_write_grants`, `host_detach`, `bwrap_available`, `bwrap_rewrite_cont_path`, `bwrap_translate_mounts`, `bwrap_translate_env`, `bwrap_home_layer_path`, `bwrap_sessions_base`, `bwrap_cleanup_session`, `bwrap_run`, `bwrap_prepare_base`, `bwrap_prepare_git`, `bwrap_resolve_host_tool`, `bwrap_prepare_env`, `bwrap_overlay_state_root`, `bwrap_overlay_serve_root`, `bwrap_overlay_session_entries`, `bwrap_overlay_collect`, `bwrap_overlay_list`, `bwrap_overlay_remove`, `bwrap_overlay_remove_one`, `bwrap_overlay_main`, `sandbox_info_prepare`, `sandbox_info_write`, `sandbox_info_brief`, `sandbox_info_json_escape`, `sandbox_info_toml_escape`, `serve_state_write`, `serve_state_get`, `serve_resolve_shape`, `serve_pw_var`, `serve_probe_host`, `serve_start_host`, `serve_stop_host`, `serve_running_url`, and `serve_attach_host` must remain defined outside the main guard (source-level tests call them directly). `run_docker_agent` lives in `lib/docker.sh`; the `bwrap_*` functions and `run_bwrap_agent` in `lib/bwrap.sh`; `host_*`/runtime functions and `host_detach` in `lib/host.sh`; the `seatbelt_*` functions and `run_seatbelt_agent` in `lib/seatbelt.sh`; the `serve_*` functions and the `openchamber_*` functions in `bin/oc-sandbox`. `oc_sandbox_list` and `_state_get` (read by `list`) are also in `bin/oc-sandbox` and must stay outside its main guard.
-- `share/ai-sandbox/lib/common.sh` is the single source of `VERSION` (and `PROG`); `bin/ai-sandbox` and `bin/oc-sandbox` print `"$PROG $VERSION"`. `scripts/bump-version.sh` rewrites the lib's `VERSION=` and `packaging/PKGBUILD`'s `pkgver=`.
+- `share/ai-sandbox/lib/common.sh` is the single source of `VERSION` (and `PROG`); `bin/ai-sandbox` and `bin/oc-sandbox` print `"$PROG $VERSION"`. `scripts/bump-version.sh` rewrites the lib's `VERSION=` and `packaging/PKGBUILD`'s `pkgver=`, then regenerates `packaging/.SRCINFO` with `makepkg --printsrcinfo`, so the AUR metadata cannot drift from the PKGBUILD.
 - `docker_compose_run` (in `lib/docker.sh`) is the only place that builds the `docker compose -p "$COMPOSE_PROJECT" -f "$SANDBOX_COMPOSE_DIR/docker-compose.yml" run --remove-orphans` prefix; the interactive run, the warm-up, the serve run, and the post-exit cleanup container all go through it.
 - `GENERATED_DIR` selects where `launcher_prepare_run` writes its one-per-run files: empty means `mktemp` (interactive), non-empty means that directory (the OpenCode server's state dir). `SERVE_REUSE=true` suppresses regenerating the git policy. These replace the old `SERVE_ACTION == start` branching.
 - `ai-sandbox serve`, `ai-sandbox openchamber`, and `ai-sandbox oc` must `exec` the sibling `oc-sandbox` (located next to the running script, else on `PATH`); no serve/OpenChamber logic may remain in `bin/ai-sandbox`.
@@ -77,6 +77,7 @@ Any change to behavior, the CLI, volumes, config/env knobs, or the install layou
 - [ ] `docs/architecture.md` — Volume-layout table, Container-environment table, and lifecycle/security-model sections that touch mounts, volumes, env, or network.
 - [ ] `docs/development.md` — Key invariants (launcher-side-only knobs, functions that must stay outside the main guard), the config-resolution defaults, and the Manual testing checklist (add/refresh numbered items).
 - [ ] `install.sh` — add any new installed file (launcher, data file, completion file). `packaging/PKGBUILD` reuses it for the common layout; only the packaged systemd unit is PKGBUILD-specific.
+- [ ] `packaging/.SRCINFO` — regenerate after any PKGBUILD metadata change (`cd packaging && makepkg --printsrcinfo > .SRCINFO`). It is published verbatim to the AUR and `tests/aur` fails when it lags the PKGBUILD; `scripts/bump-version.sh` does this for version bumps.
 - [ ] `--help` + shell completions — when a CLI option, supported tool, or alias changes, update the relevant `print_help()` (`bin/ai-sandbox` for the interactive surface, `bin/oc-sandbox` for serve/OpenChamber) **and** the matching completion pair (`share/ai-sandbox/completions/ai-sandbox.bash` + `_ai-sandbox`, `oc-sandbox.bash` + `_oc-sandbox`) so each stays in sync with its parser (`parse_launcher_args` / `parse_oc_args`).
 
 **Drift audit** — do this even when you did not author the change:
@@ -147,6 +148,12 @@ placeholders in sync (the script only reads and writes them; it does not
 reconcile them if they disagree). The script is dev-only: `install.sh` and
 `packaging/PKGBUILD` do **not** install it, so it needs no packaging changes.
 
+The bump also regenerates `packaging/.SRCINFO` (when `makepkg` is on `PATH`), so
+the PKGBUILD and the AUR metadata always agree. The release tarball checksum is
+deliberately **not** updated there: GitHub only serves the archive once the tag
+is pushed, so `updpkgsums` runs afterwards as part of the publish flow in
+"Publishing to the AUR" below.
+
 ## Config resolution
 
 Identity, git, proxy, cleanup, policy, browser, mounts, and tool-profile knobs (`SANDBOX_TOOL`, all `CLAUDE_*`, all `CODEX_*`, and all `OPENCODE_*`) are resolved per-knob from four sources in priority order:
@@ -178,14 +185,68 @@ Priority order (first match wins), resolved at load time in both `bin/ai-sandbox
 
 The resolved directory also holds `lib/`, which the entry scripts source; a missing `lib/common.sh` fails fast with an actionable error instead of undefined functions.
 
-## PKGBUILD notes
+## PKGBUILD and the AUR
 
+- The package source lives entirely in `packaging/`, and that directory is also
+  the AUR repo content: `PKGBUILD`, the generated `.SRCINFO`, and `LICENSE`
+  (0BSD, covering the packaging files; the packaged software stays Apache-2.0).
+  Keep it **flat** — the AUR pre-receive hook rejects subdirectories, requires
+  `PKGBUILD` in every pushed commit, and only accepts the `master` branch.
 - `arch=('any')` — no compiled code, pure shell + config.
-- PKGBUILD lives in `packaging/`; run `cd packaging && makepkg -si` to build.
-- `source=()` is empty — no fetching step. `_repodir="$(realpath ..)"` is evaluated at parse time (CWD is `packaging/`) and captures the repo root; `package()` installs from there directly.
-- Adding new files to `bin/` or `share/` requires updating `install.sh`; `package()` reuses it (with `--no-systemd`) and only installs the packaged systemd unit itself.
-- `url=` points at the GitHub repository; update it if the project moves (for example to a custom website domain). Switch to `source=("git+https://...")` with `sha256sums=('SKIP')` and a proper `pkgver()` function before publishing to AUR.
-- Package installs are removed with the package manager (`pacman -R ai-sandbox`). `install.sh --uninstall` is for manual installs; it does not know about package-managed files.
+- `source=` downloads the tagged release tarball
+  (`$url/archive/refs/tags/v$pkgver.tar.gz`) with its sha256, so the package is
+  reproducible from the AUR alone. Building it therefore packages the last
+  **release**, not the working tree: to install uncommitted changes run
+  `./install.sh --prefix ~/.local` (or `sudo ./install.sh`) from the repo root.
+- Adding new files to `bin/` or `share/` requires updating `install.sh`;
+  `package()` reuses it (with `--no-systemd`) and only installs the packaged
+  systemd unit itself.
+- `url=` points at the GitHub repository; update it if the project moves (for
+  example to a custom website domain).
+- Package installs are removed with the package manager (`pacman -R ai-sandbox`).
+  `install.sh --uninstall` is for manual installs; it does not know about
+  package-managed files.
+- `tests/aur` guards the publishable shape: flat directory, remote-only
+  `source=`, SPDX license, `pkgver` == `VERSION`, and a `.SRCINFO` that matches
+  `makepkg --printsrcinfo`.
+
+### Publishing to the AUR
+
+One-time setup: create a dedicated key (`ssh-keygen -f ~/.ssh/aur`), paste
+`~/.ssh/aur.pub` into the AUR account settings, and map the host:
+
+```sh
+# ~/.ssh/config
+Host aur.archlinux.org
+  User aur
+  IdentityFile ~/.ssh/aur
+```
+
+Then, from the repository root:
+
+```sh
+# first release only: the first push creates the package
+git remote add aur ssh://aur@aur.archlinux.org/ai-sandbox.git
+
+# every release
+scripts/bump-version.sh minor     # rewrites VERSION, pkgver and .SRCINFO; commits and tags
+git push origin main --tags      # the tag must exist upstream before the tarball does
+cd packaging
+updpkgsums                       # refresh the release tarball checksum
+makepkg --printsrcinfo > .SRCINFO
+makepkg -f                       # must build cleanly before publishing
+cd ..
+git add packaging
+git commit -m "upgpkg: ai-sandbox X.Y.Z-1"
+git subtree push --prefix=packaging aur master
+```
+
+`git subtree push` sends `packaging/` as a standalone history rooted at the
+directory contents, which is exactly what the AUR expects; it is the same
+mechanism used for the other packages in `~/vcs/mybuilds`. Changes that do not
+affect package metadata (code, tests, docs) need only the version bump; changes
+to the PKGBUILD itself (`depends`, `package()`, …) must regenerate `.SRCINFO`
+and be pushed with `pkgrel` bumped (or with a new `pkgver`).
 
 ## Website
 
@@ -214,7 +275,7 @@ npm run preview  # serve the built output
 ## Manual testing checklist
 
 1. **Dev mode:** run `./bin/ai-sandbox` from the repo root — should pick up `share/ai-sandbox/docker-compose.yml`.
-2. **Installed mode:** run `cd packaging && makepkg -si`, then run `ai-sandbox` from an unrelated directory — should pick up `/usr/share/ai-sandbox/docker-compose.yml`.
+2. **Installed mode:** run `cd packaging && makepkg -si` (it packages the latest tagged release), then run `ai-sandbox` from an unrelated directory — should pick up `/usr/share/ai-sandbox/docker-compose.yml`. For uncommitted changes use `./install.sh --prefix /tmp/asb-test` and prepend `/tmp/asb-test/bin` to `PATH` instead.
 3. **Override mode:** `AI_SANDBOX_DIR=/some/path ai-sandbox` — should use that path regardless.
 4. **Push protection:** inside the container, `git push` should fail with the security message. Reads must still work: `git ls-remote https://github.com/renyuneyun/ai-sandbox.git` and `git clone` succeed (the config rewrites push URLs only). `/usr/bin/git config --system --get-all url.https://prohibited.invalid/.pushinsteadof` lists the three rewrite rules; `GIT_CONFIG_SYSTEM=<generated> git ls-remote --get-url https://github.com/a/b.git` still prints the GitHub URL. An SSH push (`git push git@github.com:o/r.git`) fails; an SSH fetch reaches the remote (or fails on auth, not on the wrapper).
 5. **Git wrapper:** inside the container, `which git` shows `/usr/local/bin/git`.
