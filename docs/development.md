@@ -152,7 +152,7 @@ The bump also regenerates `packaging/.SRCINFO` (when `makepkg` is on `PATH`), so
 the PKGBUILD and the AUR metadata always agree. The release tarball checksum is
 deliberately **not** updated there: GitHub only serves the archive once the tag
 is pushed, so `updpkgsums` runs afterwards as part of the publish flow in
-"Publishing to the AUR" below.
+"Publishing to the AUR" below, which `scripts/aur-publish.sh` automates.
 
 ## Config resolution
 
@@ -208,7 +208,7 @@ The resolved directory also holds `lib/`, which the entry scripts source; a miss
   package-managed files.
 - `tests/aur` guards the publishable shape: flat directory, remote-only
   `source=`, SPDX license, `pkgver` == `VERSION`, and a `.SRCINFO` that matches
-  `makepkg --printsrcinfo`.
+  `makepkg --printsrcinfo`; `tests/aur-publish` covers the publish helper.
 
 ### Publishing to the AUR
 
@@ -222,24 +222,29 @@ Host aur.archlinux.org
   IdentityFile ~/.ssh/aur
 ```
 
-Then, from the repository root:
+Then add the remote once (the first push creates the package):
 
 ```sh
-# first release only: the first push creates the package
 git remote add aur ssh://aur@aur.archlinux.org/ai-sandbox.git
-
-# every release
-scripts/bump-version.sh minor     # rewrites VERSION, pkgver and .SRCINFO; commits and tags
-git push origin main --tags      # the tag must exist upstream before the tarball does
-cd packaging
-updpkgsums                       # refresh the release tarball checksum
-makepkg --printsrcinfo > .SRCINFO
-makepkg -f                       # must build cleanly before publishing
-cd ..
-git add packaging
-git commit -m "upgpkg: ai-sandbox X.Y.Z-1"
-git subtree push --prefix=packaging aur master
 ```
+
+Every release, from the repository root:
+
+```sh
+scripts/bump-version.sh minor   # rewrites VERSION, pkgver and .SRCINFO; commits and tags
+git push origin main --tags     # the archive only exists upstream after the tag is pushed
+scripts/aur-publish.sh          # checksum, .SRCINFO, upgpkg commit, subtree push
+```
+
+`scripts/aur-publish.sh` refreshes the release-tarball checksum with
+`updpkgsums`, regenerates `.SRCINFO`, commits `upgpkg: ai-sandbox X.Y.Z-1` when
+packaging changed, and pushes `packaging/` with
+`git subtree push --prefix=packaging aur master`. It refuses to run from a dirty
+tree, without the local `v$pkgver` tag, while that tag is missing on `origin`,
+or without the `aur` remote. Build the package yourself (`cd packaging &&
+makepkg -f`) if you want a pre-flight check before publishing. The script needs
+`pacman-contrib` (for `updpkgsums`) and must run on the host, where pushes are
+allowed.
 
 `git subtree push` sends `packaging/` as a standalone history rooted at the
 directory contents, which is exactly what the AUR expects; it is the same

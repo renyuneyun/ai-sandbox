@@ -13,6 +13,7 @@ This is a Docker-sandboxed coding-agent launcher with first-class Claude Code an
 | `packaging/PKGBUILD` | Arch Linux package recipe (also the AUR package source, with `.SRCINFO` and `LICENSE`) |
 | `install.sh` | Cross-platform install script (macOS, WSL, Linux) |
 | `scripts/bump-version.sh` | Dev-only version-bump helper (not installed) |
+| `scripts/aur-publish.sh` | Dev-only AUR publish helper (not installed) |
 | `website/` | Starlight docs site; English pages are generated from `README.md` + `docs/` |
 | `.github/workflows/pages.yml` | Install, test, build, link-check, and deploy the website to GitHub Pages |
 | `README.md` | Full documentation |
