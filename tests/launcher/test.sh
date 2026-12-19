@@ -2630,9 +2630,16 @@ if [[ -s "$COMPLETION_FILE" ]]; then
         COMP_WORDS=("ai-sandbox" "overlays" ""); COMP_CWORD=2
         _ai_sandbox
         COMPLETION_JOINED="$(printf '<%s>' "${COMPREPLY[@]}")"
-        [[ "$COMPLETION_JOINED" == *"<list>"* && "$COMPLETION_JOINED" == *"<ls>"* && "$COMPLETION_JOINED" == *"<rm>"* ]] &&
+        [[ "$COMPLETION_JOINED" == *"<list>"* && "$COMPLETION_JOINED" == *"<ls>"* && "$COMPLETION_JOINED" == *"<rm>"* && "$COMPLETION_JOINED" == *"<prune>"* ]] &&
           ok "completion: overlays actions offered" ||
           bad "completion: overlays actions offered ($COMPLETION_JOINED)"
+
+        COMP_WORDS=("ai-sandbox" "overlays" "prune" "--ol"); COMP_CWORD=3
+        _ai_sandbox
+        COMPLETION_JOINED="$(printf '<%s>' "${COMPREPLY[@]}")"
+        [[ "$COMPLETION_JOINED" == *"<--older-than>"* ]] &&
+          ok "completion: overlays prune offers --older-than" ||
+          bad "completion: overlays prune offers --older-than ($COMPLETION_JOINED)"
 
         COMP_WORDS=("ai-sandbox" "overlays" "rm" "--le"); COMP_CWORD=3
         _ai_sandbox

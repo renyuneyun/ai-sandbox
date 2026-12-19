@@ -209,6 +209,149 @@ else
     ok "rm: legacy cleanup refuses when session layers live under the hash"
 fi
 
+# --- empty detection and pruning -----------------------------------------
+# A session layer that captured no $HOME writes is empty; any entry (file,
+# symlink, directory, whiteout) means the layer recorded something and must be
+# kept for inspection.
+PRUNE_WS="$TMP/ws-prune"; mkdir -p "$PRUNE_WS"
+PRUNE_BASE="$STATE_ROOT/333333333333"
+EMPTY_LAYER="$PRUNE_BASE/sessions/session.empty"
+DIR_LAYER="$PRUNE_BASE/sessions/session.dir"
+FILE_LAYER="$PRUNE_BASE/sessions/session.file"
+mkdir -p "$EMPTY_LAYER/home" "$EMPTY_LAYER/work"
+mkdir -p "$DIR_LAYER/home/.cache/opencode" "$DIR_LAYER/work"
+mkdir -p "$FILE_LAYER/home" "$FILE_LAYER/work"
+printf 'x\n' > "$FILE_LAYER/home/x.txt"
+for d in "$EMPTY_LAYER" "$DIR_LAYER" "$FILE_LAYER"; do
+    printf 'home=%s\nworkspace=%s\n' "$HOME" "$PRUNE_WS" > "$d/meta"
+done
+
+if bwrap_overlay_session_empty "$EMPTY_LAYER"; then
+    ok "empty: a zero-write layer is empty"
+else
+    bad "empty: a zero-write layer was not detected as empty"
+fi
+if bwrap_overlay_session_empty "$DIR_LAYER"; then
+    bad "empty: a created directory was treated as empty"
+else
+    ok "empty: a created directory counts as content"
+fi
+if bwrap_overlay_session_empty "$FILE_LAYER"; then
+    bad "empty: a written file was treated as empty"
+else
+    ok "empty: a written file counts as content"
+fi
+
+# Backdate a layer's mtime for the --older-than tests (GNU and BSD date).
+age_layer() {  # DIR SECONDS_OLD
+    local target stamp
+    target=$(( $(date +%s) - $2 ))
+    if stamp="$(date -d "@$target" +%Y%m%d%H%M 2>/dev/null)"; then :
+    else stamp="$(date -r "$target" +%Y%m%d%H%M)"; fi
+    touch -t "$stamp" "$1"
+}
+
+OLD_FILE="$PRUNE_BASE/sessions/session.oldfile"
+mkdir -p "$OLD_FILE/home" "$OLD_FILE/work"
+printf 'old write\n' > "$OLD_FILE/home/old.txt"
+printf 'home=%s\nworkspace=%s\n' "$HOME" "$PRUNE_WS" > "$OLD_FILE/meta"
+age_layer "$OLD_FILE" $((10 * 86400))
+
+out="$(bwrap_overlay_prune 2>&1)"
+if [[ ! -e "$EMPTY_LAYER" ]]; then
+    ok "prune: the default removes a stale empty session layer"
+else
+    bad "prune: the default kept a stale empty session layer ($out)"
+fi
+if [[ -d "$DIR_LAYER" && -d "$FILE_LAYER" ]]; then
+    ok "prune: the default keeps layers that captured writes"
+else
+    bad "prune: the default removed a layer with content"
+fi
+if [[ -d "$OLD_FILE" ]]; then
+    ok "prune: the default keeps a non-empty stale layer"
+else
+    bad "prune: the default removed a non-empty stale layer"
+fi
+if [[ -d "$LIVE" ]]; then
+    ok "prune: the default keeps a live empty layer"
+else
+    bad "prune: the default removed a live layer"
+fi
+
+OLD_EMPTY="$PRUNE_BASE/sessions/session.oldempty"
+mkdir -p "$OLD_EMPTY/home" "$OLD_EMPTY/work"
+printf 'home=%s\nworkspace=%s\n' "$HOME" "$PRUNE_WS" > "$OLD_EMPTY/meta"
+age_layer "$OLD_EMPTY" $((10 * 86400))
+
+out="$(bwrap_overlay_prune --older-than 7d 2>&1)"
+if [[ ! -e "$OLD_FILE" && ! -e "$OLD_EMPTY" ]]; then
+    ok "prune: --older-than removes stale layers of any content past the age"
+else
+    bad "prune: --older-than did not remove old layers ($out)"
+fi
+if [[ -d "$DIR_LAYER" && -d "$FILE_LAYER" ]]; then
+    ok "prune: --older-than keeps recent layers"
+else
+    bad "prune: --older-than removed a recent layer"
+fi
+
+OLD_FILE2="$PRUNE_BASE/sessions/session.oldfile2"
+OLD_EMPTY2="$PRUNE_BASE/sessions/session.oldempty2"
+mkdir -p "$OLD_FILE2/home" "$OLD_FILE2/work" "$OLD_EMPTY2/home" "$OLD_EMPTY2/work"
+printf 'old write\n' > "$OLD_FILE2/home/old.txt"
+printf 'home=%s\nworkspace=%s\n' "$HOME" "$PRUNE_WS" > "$OLD_FILE2/meta"
+printf 'home=%s\nworkspace=%s\n' "$HOME" "$PRUNE_WS" > "$OLD_EMPTY2/meta"
+age_layer "$OLD_FILE2" $((10 * 86400))
+age_layer "$OLD_EMPTY2" $((10 * 86400))
+
+out="$(bwrap_overlay_prune --older-than 7d --empty 2>&1)"
+if [[ ! -e "$OLD_EMPTY2" && -d "$OLD_FILE2" ]]; then
+    ok "prune: --older-than --empty removes only old empty layers"
+else
+    bad "prune: --older-than --empty selection was wrong ($out)"
+fi
+
+PERSIST_EMPTY="$STATE_ROOT/555555555555"
+mkdir -p "$PERSIST_EMPTY/home"
+out="$(bwrap_overlay_prune --older-than 1d --empty 2>&1)"
+if [[ -d "$PERSIST_EMPTY" ]]; then
+    ok "prune: never removes a workspace home layer"
+else
+    bad "prune: a workspace home layer was removed ($out)"
+fi
+
+if bwrap_overlay_prune --older-than 7x >/dev/null 2>&1; then
+    bad "prune: an invalid duration was accepted"
+else
+    ok "prune: an invalid duration is refused"
+fi
+if bwrap_overlay_prune --bogus >/dev/null 2>&1; then
+    bad "prune: an unknown option was accepted"
+else
+    ok "prune: an unknown option is refused"
+fi
+
+# Releasing a finished session keeps a layer with writes and removes a silent
+# zero-write layer (both the interactive runner and `serve stop` use this).
+KEEP_LAYER="$STATE_ROOT/777777777777/sessions/session.keepme"
+mkdir -p "$KEEP_LAYER/home" "$KEEP_LAYER/work"
+printf 'kept\n' > "$KEEP_LAYER/home/kept.txt"
+rel_out="$(bwrap_release_session "$KEEP_LAYER" 2>&1)"
+if [[ -d "$KEEP_LAYER" ]] && echo "$rel_out" | grep -q "read-home writes kept at"; then
+    ok "release: a layer with writes is kept and reported"
+else
+    bad "release: layer with writes was not kept/reported ($rel_out)"
+fi
+DROP_LAYER="$STATE_ROOT/777777777777/sessions/session.dropme"
+mkdir -p "$DROP_LAYER/home" "$DROP_LAYER/work"
+rel_out="$(bwrap_release_session "$DROP_LAYER" 2>&1)"
+if [[ ! -e "$DROP_LAYER" && -z "$rel_out" ]]; then
+    ok "release: an empty layer is removed without a kept-path message"
+else
+    bad "release: empty layer handling ($rel_out)"
+fi
+
 # --- CLI ----------------------------------------------------------------
 out="$(bash "$LAUNCHER" overlays list 2>&1)"
 if echo "$out" | grep -q "$WS_CURRENT"; then
@@ -230,10 +373,25 @@ fi
 out="$(bash "$LAUNCHER" overlays --help 2>&1)"
 if echo "$out" | grep -q "ai-sandbox overlays" &&
     echo "$out" | grep -q "rm" &&
+    echo "$out" | grep -q "prune" &&
+    echo "$out" | grep -q -- "--older-than" &&
     echo "$out" | grep -q -- "--legacy"; then
-    ok "cli: 'overlays --help' documents list and rm"
+    ok "cli: 'overlays --help' documents list, rm, and prune"
 else
     bad "cli: 'overlays --help' ($out)"
+fi
+CLI_PRUNE="$STATE_ROOT/666666666666/sessions/session.cli-empty"
+mkdir -p "$CLI_PRUNE/home" "$CLI_PRUNE/work"
+out="$(bash "$LAUNCHER" overlays prune 2>&1)"
+if [[ ! -e "$CLI_PRUNE" ]] && echo "$out" | grep -q "removed"; then
+    ok "cli: 'overlays prune' removes a stale empty layer"
+else
+    bad "cli: 'overlays prune' ($out)"
+fi
+if bash "$LAUNCHER" overlays prune --older-than nope >/dev/null 2>&1; then
+    bad "cli: 'overlays prune' accepted an invalid duration"
+else
+    ok "cli: 'overlays prune' refuses an invalid duration"
 fi
 if bash "$LAUNCHER" overlays bogus >/dev/null 2>&1; then
     bad "cli: unknown overlays action was accepted"

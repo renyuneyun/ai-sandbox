@@ -17,12 +17,18 @@ _ai_sandbox() {
     if [[ "${COMP_WORDS[1]:-}" == "overlays" ]]; then
         case "$prev" in
             overlays)
-                COMPREPLY=($(compgen -W "list ls rm --help -h" -- "$cur"))
+                COMPREPLY=($(compgen -W "list ls rm prune --help -h" -- "$cur"))
                 return 0
                 ;;
             rm)
                 if [[ "$cur" == -* ]]; then
                     COMPREPLY=($(compgen -W "--legacy --help -h" -- "$cur"))
+                    return 0
+                fi
+                ;;
+            prune)
+                if [[ "$cur" == -* ]]; then
+                    COMPREPLY=($(compgen -W "--empty --older-than --help -h" -- "$cur"))
                     return 0
                 fi
                 ;;

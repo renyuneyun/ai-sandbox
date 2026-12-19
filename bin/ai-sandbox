@@ -46,7 +46,8 @@ OPTIONS:
   --read-home                      bwrap only: make the whole real home
                                    readable. Writes go to a per-session overlay
                                    under the workspace state dir (discarded at
-                                   exit, kept for inspection). Default: off.
+                                   exit; kept for inspection when it captured
+                                   writes). Default: off.
   --mount <HOST[:SANDBOX_PATH[:MODE]]>
                                    Extra host path to make available in the
                                    sandbox (repeatable). MODE defaults to ro;
@@ -82,6 +83,9 @@ OVERLAY LAYERS:
   ai-sandbox overlays rm <PATH>...  Remove stale overlays. Layers still in use
                                     are refused; workspace home layers require
                                     --legacy.
+  ai-sandbox overlays prune         Remove stale session layers that captured
+                                    no writes; --older-than <n>[mhd] also
+                                    removes older layers with content.
   ai-sandbox overlays --help        Show the overlay command reference.
 
 OPENCODE SERVER / OPENCHAMBER:
@@ -104,6 +108,7 @@ ai-sandbox overlays - list and clean up bwrap read-home overlay layers
 USAGE:
   ai-sandbox overlays [list|ls]
   ai-sandbox overlays rm [--legacy] <PATH>...
+  ai-sandbox overlays prune [--empty] [--older-than <n>[mhd]]
   ai-sandbox overlays --help
 
 ACTIONS:
@@ -117,6 +122,12 @@ ACTIONS:
   rm --legacy <PATH>... Also allow removing a persistent/legacy workspace home
                         layer. The hash directory is removed only when it does
                         not contain current session overlays.
+  prune                 Remove stale read-home session layers that captured no
+                        writes (an empty overlay upper). Add --older-than <n>[mhd]
+                        (minutes, hours, or days) to remove layers of any content
+                        past that age; add --empty to keep the empty-only rule
+                        with an age filter. Live/referenced layers and workspace
+                        home layers are never removed.
 
 COLUMNS:
   KIND      read-home (kept --read-home layer), legacy (pre-sessions overlay
@@ -129,6 +140,8 @@ COLUMNS:
 
 EXAMPLES:
   ai-sandbox overlays
+  ai-sandbox overlays prune
+  ai-sandbox overlays prune --older-than 7d
   ai-sandbox overlays rm ~/.local/state/ai-sandbox/runtime/bwrap/<hash>/sessions/session.abc123
   ai-sandbox overlays rm --legacy ~/.local/state/ai-sandbox/runtime/bwrap/<hash>
 EOF

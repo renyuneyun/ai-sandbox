@@ -760,7 +760,7 @@ sandbox_info_write() {
       ;;
     bwrap)
       if [[ "$READ_HOME" == "true" ]]; then
-        home_text="bwrap user namespace on the host: \$HOME is a per-session writable overlay over the read-only real home; session writes are scratch and discarded at exit (the launcher prints the kept layer path for inspection), while the persistent per-workspace layer is at ${layer:-<state>/ai-sandbox/runtime/bwrap/<hash>/home}. Exception: the explicitly shared OpenCode state directory persists on the host when state passthrough is on. Do not modify the raw session layer."
+        home_text="bwrap user namespace on the host: \$HOME is a per-session writable overlay over the read-only real home; session writes are scratch and discarded at exit (a layer that captured writes is kept for inspection and its path printed; an empty one is removed), while the persistent per-workspace layer is at ${layer:-<state>/ai-sandbox/runtime/bwrap/<hash>/home}. Exception: the explicitly shared OpenCode state directory persists on the host when state passthrough is on. Do not modify the raw session layer."
       else
         home_text="bwrap user namespace on the host: \$HOME is the private per-workspace layer at ${layer:-<state>/ai-sandbox/runtime/bwrap/<hash>/home}; the real host home is not readable."
       fi
