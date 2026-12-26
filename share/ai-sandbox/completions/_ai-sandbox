@@ -15,7 +15,7 @@ _ai-sandbox() {
         '--git-preset=[Git policy preset]:preset:(strict daily relaxed)'
         '--runtime=[Sandbox backend]:backend:(auto docker bwrap seatbelt)'
         '--read-home[Make the whole real home readable (bwrap only)]'
-        '--mount=[Extra host path mount (HOST, optional path and mode, or symlinks=N)]:spec:'
+        '--mount=[Extra host path mount (HOST, optional path/mode, symlinks=N, symlinks_mode=ro|rw)]:spec:'
         '--allow-local-git[Block only git push; allow other local git operations]'
     )
     if [[ $words[2] == overlays ]]; then

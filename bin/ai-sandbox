@@ -52,8 +52,9 @@ OPTIONS:
                                    sandbox (repeatable). MODE defaults to ro;
                                    use :rw to allow writes. A ",symlinks=N"
                                    suffix sets that mount's symlink scan depth
-                                   (0 = off). Same grammar as mounts.extra in
-                                   the config.
+                                   (0 = off); ",symlinks_mode=ro|rw" sets the
+                                   mode for targets discovered by the scans.
+                                   Same grammar as mounts.extra in the config.
   -h, --help                       Show this help and exit.
   -V, --version                    Show the version and exit.
 

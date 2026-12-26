@@ -23,8 +23,10 @@ ANDROID_PRESENT=false
 #     home mirrors the host home, e.g. CC Switch's own directory).
 #   - MODE defaults to "ro" (read-only safety default); use ":rw" to opt in.
 #     MODE is comma-separated like Docker volume options; a "symlinks=N"
-#     pseudo-flag sets that mount's symlink scan depth (0 = off) and is removed
-#     before the -v argument is built.
+#     pseudo-flag sets that mount's symlink scan depth (0 = off), and a
+#     "symlinks_mode=ro|rw" pseudo-flag sets the mode for symlink targets
+#     discovered while scanning it; both are removed before the -v argument is
+#     built.
 #   - A leading "~" / "~/" in either path expands to the host $HOME.
 # A spec whose path is empty after expansion is skipped with a warning.
 _add_extra_mount_spec() {  # SPEC
@@ -60,13 +62,14 @@ _add_extra_mount_spec() {  # SPEC
   fi
 
   flags="$(echo "$flags" | tr -d '[:space:]')"
-  local depth="" part
+  local depth="" symlinks_mode="" part
   local kept=()
   if [[ -n "$flags" ]]; then
     IFS=',' read -ra parts <<< "$flags"
     for part in "${parts[@]}"; do
       case "$part" in
         symlinks=*) depth="${part#symlinks=}" ;;
+        symlinks_mode=*) symlinks_mode="${part#symlinks_mode=}" ;;
         '') ;;
         *) kept+=("$part") ;;
       esac
@@ -85,30 +88,41 @@ _add_extra_mount_spec() {  # SPEC
         ;;
     esac
   fi
+  if [[ -n "$symlinks_mode" ]]; then
+    case "$symlinks_mode" in
+      ro|rw) ;;
+      *)
+        warn_msg "ignoring invalid symlinks_mode '$symlinks_mode' in spec '$spec'"
+        symlinks_mode=""
+        ;;
+    esac
+  fi
 
   local vol_arg="$host:$cont"
   [[ -n "$flags" ]] && vol_arg="$vol_arg:$flags"
   EXTRA_MOUNT_VOLUME_ARGS+=(-v "$vol_arg")
-  [[ -d "$host" ]] && _record_extra_mount_host "$host" "$depth"
+  [[ -d "$host" ]] && _record_extra_mount_host "$host" "$depth" "$symlinks_mode"
   return 0
 }
 
 # Record one extra-mount host dir (dedup) and its optional per-mount symlink
-# depth for the scan below. Only the host side matters: a symlink inside the
-# extra mount points at its host path, so the target must be mounted at that
-# same path. A later duplicate updates the depth (last entry wins, matching
-# mount precedence).
-_record_extra_mount_host() {  # HOST [DEPTH]
+# scan depth / target mode for the scan below. Only the host side matters: a
+# symlink inside the extra mount points at its host path, so the target must be
+# mounted at that same path. A later duplicate updates the depth and mode (last
+# entry wins, matching mount precedence).
+_record_extra_mount_host() {  # HOST [DEPTH] [SYMLINKS_MODE]
   local h i=0
   for h in "${EXTRA_MOUNT_HOSTS[@]:-}"; do
     if [[ -n "$h" && "$h" == "$1" ]]; then
       EXTRA_MOUNT_DEPTHS[i]="${2:-}"
+      EXTRA_MOUNT_SYMLINK_MODES[i]="${3:-}"
       return 0
     fi
     i=$((i+1))
   done
   EXTRA_MOUNT_HOSTS+=("$1")
   EXTRA_MOUNT_DEPTHS+=("${2:-}")
+  EXTRA_MOUNT_SYMLINK_MODES+=("${3:-}")
   return 0
 }
 
@@ -119,6 +133,7 @@ configure_extra_mounts() {
   EXTRA_MOUNT_VOLUME_ARGS=()
   EXTRA_MOUNT_HOSTS=()
   EXTRA_MOUNT_DEPTHS=()
+  EXTRA_MOUNT_SYMLINK_MODES=()
   [[ "$SANDBOX_EXTRA_MOUNTS_ENABLED" == "true" ]] || return 0
 
   local spec
@@ -441,8 +456,9 @@ detect_git_worktree_mount() {
 # Skill/config symlink auto-detect. A bind mount of a config dir keeps any
 # symlink it contains as an unresolved symlink inside the container, so a skill
 # shared from elsewhere (~/code/myskill ∉ ~/.claude) would be a dangling link.
-# Mount the canonical real target read-only (at its own path) when it lies
-# outside every mounted config root, so the symlink resolves as on the host.
+# Mount the canonical real target (at its own path) when it lies outside every
+# mounted config root, so the symlink resolves as on the host. The target mode
+# is SYMLINKS_TARGET_MODE (default ro).
 detect_symlink_mounts() {
   local root link target t
   for root in "${AUTO_SYMLINK_ROOTS[@]:-}"; do
@@ -457,7 +473,7 @@ detect_symlink_mounts() {
       t="$(canonicalize "$t")"
       [[ -e "$t" ]] || continue
       _already_visible_in_sandbox "$t" && continue
-      _auto_add_mount "$t" "$t" "ro"
+      _auto_add_mount "$t" "$t" "${SYMLINKS_TARGET_MODE:-ro}"
     done < <(find "$root" -type l -print0 2>/dev/null)
   done
   return 0
@@ -466,9 +482,10 @@ detect_symlink_mounts() {
 # Workspace / extra-mount symlink auto-detect. A mounted directory is bound
 # whole, so a symlink inside it that points WITHIN another mounted root already
 # resolves; but one pointing OUTSIDE every mounted root (a sibling repo, /mnt/...,
-# a cache dir) dangles inside the sandbox. Mount such targets read-only at their
-# own path, mirroring detect_symlink_mounts. Scans only to -maxdepth <depth>;
-# depth 0 => off.
+# a cache dir) dangles inside the sandbox. Mount such targets at their own path
+# with MODE (global SYMLINKS_TARGET_MODE, default ro; an extra-mount scan can
+# override it per root), mirroring detect_symlink_mounts. Scans only to
+# -maxdepth <depth>; depth 0 => off.
 
 # True when TARGET lies inside (or equals) a root that is already mounted whole:
 # the workspace, a tool config dir, or a mounts.extra / auto-detected host dir.
@@ -504,9 +521,10 @@ _already_visible_in_sandbox() {  # PATH
 }
 
 # Scan ROOT to DEPTH levels for symlinks whose canonical target is outside every
-# mounted root, and mount each such target read-only at its own path.
-_mount_symlink_targets() {  # ROOT DEPTH
-  local root="$1" depth="$2" link target t
+# mounted root, and mount each such target at MODE (ro by default) at its own
+# path.
+_mount_symlink_targets() {  # ROOT DEPTH [MODE]
+  local root="$1" depth="$2" mode="${3:-${SYMLINKS_TARGET_MODE:-ro}}" link target t
   [[ "$depth" =~ ^[0-9]+$ && "$depth" -gt 0 && -d "$root" ]] || return 0
   while IFS= read -r -d '' link; do
     target="$(readlink "$link")" || continue
@@ -518,28 +536,32 @@ _mount_symlink_targets() {  # ROOT DEPTH
     t="$(canonicalize "$t")"
     [[ -e "$t" ]] || continue
     _already_visible_in_sandbox "$t" && continue
-    _auto_add_mount "$t" "$t" "ro"
+    _auto_add_mount "$t" "$t" "$mode"
   done < <(find "$root" -maxdepth "$depth" -type l -print0 2>/dev/null)
   return 0
 }
 
 detect_workspace_symlink_mounts() {  # DEPTH
-  _mount_symlink_targets "${WORKSPACE_DIR:-}" "$1"
+  _mount_symlink_targets "${WORKSPACE_DIR:-}" "$1" "${SYMLINKS_TARGET_MODE:-ro}"
   return 0
 }
 
 # Extra mounts (`mounts.extra` / --mount) get the same treatment: a link inside
 # an extra host dir can point at a path that is not itself mounted (e.g. a
 # project symlink under a broadly mounted parent dir), so scan each recorded
-# host dir and mount outside targets read-only. Each root uses its own
-# `symlinks:` depth when set; otherwise it inherits FALLBACK_DEPTH.
+# host dir and mount outside targets at that root's symlink target mode (own
+# `symlinks_mode:` when set, else the global SYMLINKS_TARGET_MODE; default ro).
+# Each root uses its own `symlinks:` depth when set; otherwise it inherits
+# FALLBACK_DEPTH.
 detect_extra_symlink_mounts() {  # FALLBACK_DEPTH
-  local fallback="${1:-0}" h d i=0
+  local fallback="${1:-0}" h d m i=0
   for h in "${EXTRA_MOUNT_HOSTS[@]:-}"; do
     if [[ -n "$h" ]]; then
       d="${EXTRA_MOUNT_DEPTHS[i]:-}"
       [[ -n "$d" ]] || d="$fallback"
-      _mount_symlink_targets "$h" "$d"
+      m="${EXTRA_MOUNT_SYMLINK_MODES[i]:-}"
+      [[ -n "$m" ]] || m="${SYMLINKS_TARGET_MODE:-ro}"
+      _mount_symlink_targets "$h" "$d" "$m"
     fi
     i=$((i+1))
   done
@@ -573,22 +595,29 @@ _init_symlink_roots() {
   esac
 }
 
-# Resolve the polymorphic mounts.auto.symlinks knob into two normalized globals:
+# Resolve the polymorphic mounts.auto.symlinks knob into normalized globals:
 #   SYMLINKS_CONFIG_ENABLED   (true|false) — config-dir / skills symlink detection
 #   SYMLINKS_WORKSPACE_DEPTH  (integer)    — default find -maxdepth for the
 #                                            workspace scan and for extra mounts
 #                                            without their own `symlinks:` depth;
 #                                            0 = off for those (an extra entry can
 #                                            still set its own depth)
+#   SYMLINKS_TARGET_MODE      (ro|rw)      — mode for auto-detected symlink
+#                                            targets (default ro; an extra mount
+#                                            can override it per root with
+#                                            symlinks_mode)
 # The YAML node may be a bool (shorthand for both knobs), an int (workspace depth,
-# config stays on), or a {config, workspace} map. Env overrides, most-specific-wins:
+# config stays on), or a {config, workspace, mode} map. Env overrides,
+# most-specific-wins:
 #   SANDBOX_AUTO_SYMLINKS          bool|int shorthand (keeps the old bool's meaning)
 #   SANDBOX_AUTO_SYMLINKS_CONFIG   bool
 #   SANDBOX_AUTO_SYMLINKS_DEPTH    int
+#   SANDBOX_AUTO_SYMLINKS_MODE     ro|rw (invalid warns and falls back to ro)
 resolve_symlinks() {
     local file="" raw
     SYMLINKS_CONFIG_ENABLED=true
     SYMLINKS_WORKSPACE_DEPTH=3
+    SYMLINKS_TARGET_MODE=ro
 
     # YAML: whole-node precedence — workspace config beats user config.
     if [[ "${WORKSPACE_CONFIG_VALID:-}" == "true" ]]; then
@@ -616,12 +645,15 @@ resolve_symlinks() {
     # Specific env overrides win over the shorthand / YAML.
     [[ -n "${SANDBOX_AUTO_SYMLINKS_CONFIG:-}" ]] && SYMLINKS_CONFIG_ENABLED="${SANDBOX_AUTO_SYMLINKS_CONFIG}"
     [[ -n "${SANDBOX_AUTO_SYMLINKS_DEPTH:-}" ]] && SYMLINKS_WORKSPACE_DEPTH="${SANDBOX_AUTO_SYMLINKS_DEPTH}"
+    if [[ -n "${SANDBOX_AUTO_SYMLINKS_MODE:-}" ]]; then
+        _normalize_cache_mode SYMLINKS_TARGET_MODE "${SANDBOX_AUTO_SYMLINKS_MODE}" mounts.auto.symlinks.mode
+    fi
     return 0
 }
 
-# Normalize a resolved symlinks node (from FILE) into the two globals.
+# Normalize a resolved symlinks node (from FILE) into the globals.
 _normalize_symlinks_node() {  # FILE
-    local file="$1" raw cfg ws
+    local file="$1" raw cfg ws mode
     raw=$(yq -r '.mounts.auto.symlinks' "$file" 2>/dev/null) || raw=""
     case "$raw" in
         ""|"null") ;;
@@ -631,8 +663,12 @@ _normalize_symlinks_node() {  # FILE
             # map form: read per-knob sub-keys; null/empty keep the defaults
             cfg=$(yq -r '.mounts.auto.symlinks.config' "$file" 2>/dev/null || true)
             ws=$(yq -r '.mounts.auto.symlinks.workspace' "$file" 2>/dev/null || true)
+            mode=$(yq -r '.mounts.auto.symlinks.mode' "$file" 2>/dev/null || true)
             [[ -n "$cfg" && "$cfg" != "null" ]] && SYMLINKS_CONFIG_ENABLED="$cfg"
             [[ -n "$ws" && "$ws" != "null" ]] && _normalize_symlinks_workspace "$ws"
+            if [[ -n "$mode" && "$mode" != "null" ]]; then
+                _normalize_cache_mode SYMLINKS_TARGET_MODE "$mode" mounts.auto.symlinks.mode
+            fi
             ;;
         *)     SYMLINKS_WORKSPACE_DEPTH="$raw" ;;   # pure-integer shorthand
     esac

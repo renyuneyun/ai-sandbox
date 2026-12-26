@@ -450,6 +450,45 @@ env_joined="$(printf '<%s>' "${SEATBELT_ENV_ASSIGNMENTS[@]}")"
 
 unset TOOL_ENV_ARGS PROXY_ENV_ARGS
 
+# Auto-detected symlink targets add a write grant under Seatbelt only when the
+# target mode is rw; the default ro adds no rule (reads are already open).
+AUTO_SB_TARGET="$TMP/skill-target"; mkdir -p "$AUTO_SB_TARGET"
+ln -sfn "$AUTO_SB_TARGET" "$WS/auto-skill-link"
+AUTO_SB_STATE="$TMP/auto-sb"; mkdir -p "$AUTO_SB_STATE"
+WORKSPACE_DIR="$WS"
+RUNTIME=seatbelt
+SANDBOX_EXTRA_MOUNTS_ENABLED=true
+SANDBOX_AUTO_GIT_WORKTREE=false
+SANDBOX_AUTO_SYMLINKS=true
+SANDBOX_AUTO_SYMLINKS_DEPTH=1
+SANDBOX_LANGUAGE_CACHES_ENABLED=false
+SANDBOX_ANDROID_ENABLED=false
+SANDBOX_XDG_CACHE_ENABLED=false
+WORKSPACE_CONFIG_VALID=false
+USER_CONFIG_VALID=false
+unset SANDBOX_AUTO_SYMLINKS_MODE
+EXTRA_MOUNT_VOLUME_ARGS=()
+configure_auto_mounts
+seatbelt_collect_grants "${EXTRA_MOUNT_VOLUME_ARGS[@]}"
+seatbelt_generate_profile "$AUTO_SB_STATE/symlink-ro.sb"
+! grep -qF "(subpath \"$(host_canonicalize_path "$AUTO_SB_TARGET")\")" "$AUTO_SB_STATE/symlink-ro.sb" &&
+  ok "seatbelt auto symlink: default ro target adds no write grant" ||
+  bad "seatbelt auto symlink: default ro target leaked a write grant"
+
+EXTRA_MOUNT_VOLUME_ARGS=()
+SANDBOX_AUTO_SYMLINKS_MODE=rw
+configure_auto_mounts
+seatbelt_collect_grants "${EXTRA_MOUNT_VOLUME_ARGS[@]}"
+seatbelt_generate_profile "$AUTO_SB_STATE/symlink-rw.sb"
+grep -qF "(subpath \"$(host_canonicalize_path "$AUTO_SB_TARGET")\")" "$AUTO_SB_STATE/symlink-rw.sb" &&
+  ok "seatbelt auto symlink: mode rw grants the target directory" ||
+  bad "seatbelt auto symlink: mode rw target write grant missing"
+unset SANDBOX_AUTO_SYMLINKS_MODE
+rm -f "$WS/auto-skill-link"
+unset SANDBOX_EXTRA_MOUNTS_ENABLED SANDBOX_AUTO_GIT_WORKTREE SANDBOX_AUTO_SYMLINKS \
+  SANDBOX_AUTO_SYMLINKS_DEPTH SANDBOX_LANGUAGE_CACHES_ENABLED SANDBOX_ANDROID_ENABLED \
+  SANDBOX_XDG_CACHE_ENABLED RUNTIME
+
 # --- availability ---
 cat > "$SEATBELT_EXEC" <<'EOF'
 #!/bin/bash

@@ -41,7 +41,9 @@ OPTIONS:
                                    dir, discarded at exit and kept for
                                    inspection).
   --mount <HOST[:CONTAINER[:FLAGS]]>
-                                   Extra sandbox path (repeatable; :rw to write).
+                                   Extra sandbox path (repeatable; :rw to write;
+                                   also accepts symlinks=N and
+                                   symlinks_mode=ro|rw pseudo-flags).
   --hostname <ADDRESS|all|lo>      Server bind address (default: all / 0.0.0.0).
   --port <PORT>                    Server port (default: 4096).
   --headless                       API-only server (OpenCode v1 only; no-op v2).

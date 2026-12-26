@@ -846,18 +846,36 @@ configure_extra_mounts
 assert_eq "extra: symlinks pseudo-flag stripped from -v" "$EXTRA_DEPTH_DIR:$EXTRA_DEPTH_DIR:rw" "${EXTRA_MOUNT_VOLUME_ARGS[1]}"
 assert_eq "extra: per-host symlink depth recorded" "2" "${EXTRA_MOUNT_DEPTHS[0]}"
 
-# Duplicate host dirs are recorded once and the last depth wins.
+# A "symlinks_mode=ro|rw" pseudo-flag sets the target mode for symlinks
+# discovered under that mount and is stripped from the Docker -v flags.
 reset_extra_mounts
-SANDBOX_EXTRA_MOUNTS="$EXTRA_DEPTH_DIR:rw,symlinks=2"$'\n'"$EXTRA_DEPTH_DIR:ro,symlinks=0"
+SANDBOX_EXTRA_MOUNTS="$EXTRA_DEPTH_DIR:rw,symlinks=2,symlinks_mode=rw"
+configure_extra_mounts
+assert_eq "extra: symlinks_mode pseudo-flag stripped from -v" "$EXTRA_DEPTH_DIR:$EXTRA_DEPTH_DIR:rw" "${EXTRA_MOUNT_VOLUME_ARGS[1]}"
+assert_eq "extra: per-host symlink mode recorded" "rw" "${EXTRA_MOUNT_SYMLINK_MODES[0]:-}"
+
+# Duplicate host dirs are recorded once and the last depth/mode wins.
+reset_extra_mounts
+SANDBOX_EXTRA_MOUNTS="$EXTRA_DEPTH_DIR:rw,symlinks=2,symlinks_mode=rw"$'\n'"$EXTRA_DEPTH_DIR:ro,symlinks=0,symlinks_mode=ro"
 configure_extra_mounts
 assert_eq "extra: duplicate host recorded once" "1" "${#EXTRA_MOUNT_HOSTS[@]}"
 assert_eq "extra: duplicate host keeps last depth" "0" "${EXTRA_MOUNT_DEPTHS[0]}"
+assert_eq "extra: duplicate host keeps last mode" "ro" "${EXTRA_MOUNT_SYMLINK_MODES[0]:-}"
 
 # An invalid depth warns and falls back to the inherited global depth.
 reset_extra_mounts
 SANDBOX_EXTRA_MOUNTS="$EXTRA_DEPTH_DIR:rw,symlinks=deep"
 configure_extra_mounts 2>/dev/null
 assert_eq "extra: invalid symlinks depth ignored" "" "${EXTRA_MOUNT_DEPTHS[0]:-}"
+
+# An invalid symlinks_mode warns and inherits the global mode.
+reset_extra_mounts
+SANDBOX_EXTRA_MOUNTS="$EXTRA_DEPTH_DIR:rw,symlinks_mode=banana"
+EXTRA_MODE_WARN="$(configure_extra_mounts 2>&1 >/dev/null)"
+assert_eq "extra: invalid symlinks_mode ignored" "" "${EXTRA_MOUNT_SYMLINK_MODES[0]:-}"
+[[ "$EXTRA_MODE_WARN" == *"symlinks_mode"* ]] &&
+  ok "extra: invalid symlinks_mode warns" ||
+  bad "extra: invalid symlinks_mode warns ($EXTRA_MODE_WARN)"
 
 # --- CLI --mount (configure_cli_mounts) tests ---
 # CLI entries reuse the exact mounts.extra grammar and ro/rw default.
@@ -933,7 +951,7 @@ reset_auto_mounts() {
     SANDBOX_EXTRA_MOUNTS_ENABLED=true
     SANDBOX_AUTO_GIT_WORKTREE=true
     SANDBOX_AUTO_SYMLINKS=true
-    unset SANDBOX_AUTO_SYMLINKS_CONFIG SANDBOX_AUTO_SYMLINKS_DEPTH
+    unset SANDBOX_AUTO_SYMLINKS_CONFIG SANDBOX_AUTO_SYMLINKS_DEPTH SANDBOX_AUTO_SYMLINKS_MODE
     unset SANDBOX_ANDROID_MODE ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK_ROOT
     # Suppress the host's system NDK so unrelated auto-mount tests stay stable.
     ANDROID_NDK_HOME=/nonexistent/ai-sandbox-test-ndk
@@ -942,6 +960,7 @@ reset_auto_mounts() {
     AUTO_SYMLINK_ROOTS=()
     EXTRA_MOUNT_HOSTS=()
     EXTRA_MOUNT_DEPTHS=()
+    EXTRA_MOUNT_SYMLINK_MODES=()
     EXTRA_MOUNT_VOLUME_ARGS=()
     AUTO_ENV_ARGS=()
 }
@@ -1032,6 +1051,12 @@ reset_auto_mounts
 configure_auto_mounts
 assert_eq "auto symlink: external target mounted ro" "$SKILL_REAL:$SKILL_REAL:ro" "${EXTRA_MOUNT_VOLUME_ARGS[1]}"
 
+# symlink: mounting the discovered target rw is opted in globally (or per mount)
+reset_auto_mounts
+SANDBOX_AUTO_SYMLINKS_MODE=rw
+configure_auto_mounts
+assert_eq "auto symlink: mode rw mounts external target rw" "$SKILL_REAL:$SKILL_REAL:rw" "${EXTRA_MOUNT_VOLUME_ARGS[1]}"
+
 # symlink: target already inside a mounted root -> skipped
 ln -s "$AUTO_SYM/.claude/skills" "$CLAUDE_CONFIG_DIR/internal"
 reset_auto_mounts
@@ -1073,6 +1098,13 @@ SANDBOX_AUTO_SYMLINKS_DEPTH=1
 configure_auto_mounts
 assert_eq "auto ws: external target mounted ro" "$AUTO_WS_DIR/outside:$AUTO_WS_DIR/outside:ro" "${EXTRA_MOUNT_VOLUME_ARGS[1]}"
 assert_eq "auto ws: internal + beyond-depth links skipped" "2" "${#EXTRA_MOUNT_VOLUME_ARGS[@]}"
+
+# workspace scan honors the global target mode
+reset_auto_mounts
+SANDBOX_AUTO_SYMLINKS_DEPTH=1
+SANDBOX_AUTO_SYMLINKS_MODE=rw
+configure_auto_mounts
+assert_eq "auto ws: mode rw mounts external target rw" "$AUTO_WS_DIR/outside:$AUTO_WS_DIR/outside:rw" "${EXTRA_MOUNT_VOLUME_ARGS[1]}"
 
 # workspace depth 0 disables the workspace scan
 reset_auto_mounts
@@ -1153,6 +1185,39 @@ AUTO_PD_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
   bad "auto extra depth: explicit 0 disables that root ($AUTO_PD_JOINED)"
 unset SANDBOX_AUTO_SYMLINKS_DEPTH SANDBOX_EXTRA_MOUNTS
 
+# Per-extra-mount symlinks_mode overrides the global target mode in both
+# directions; roots without it inherit the global mode.
+AUTO_SM_DIR="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$AUTO_SM_DIR")
+mkdir -p "$AUTO_SM_DIR/a" "$AUTO_SM_DIR/b" \
+         "$AUTO_SM_DIR/targets/out-a" "$AUTO_SM_DIR/targets/out-b" "$AUTO_SM_DIR/ws"
+WORKSPACE_DIR="$AUTO_SM_DIR/ws"
+ln -s "$AUTO_SM_DIR/targets/out-a" "$AUTO_SM_DIR/a/link-a"
+ln -s "$AUTO_SM_DIR/targets/out-b" "$AUTO_SM_DIR/b/link-b"
+reset_auto_mounts
+SANDBOX_EXTRA_MOUNTS="$AUTO_SM_DIR/a:rw,symlinks=1,symlinks_mode=rw"$'\n'"$AUTO_SM_DIR/b:rw,symlinks=1"
+configure_extra_mounts
+SANDBOX_AUTO_SYMLINKS_MODE=ro
+configure_auto_mounts
+AUTO_SM_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$AUTO_SM_JOINED" == *"<-v><$AUTO_SM_DIR/targets/out-a:$AUTO_SM_DIR/targets/out-a:rw>"* ]] &&
+  ok "auto extra mode: per-mount rw overrides the global ro default" ||
+  bad "auto extra mode: per-mount rw overrides the global ro default ($AUTO_SM_JOINED)"
+[[ "$AUTO_SM_JOINED" == *"<-v><$AUTO_SM_DIR/targets/out-b:$AUTO_SM_DIR/targets/out-b:ro>"* ]] &&
+  ok "auto extra mode: omitted mode inherits the global ro default" ||
+  bad "auto extra mode: omitted mode inherits the global ro default ($AUTO_SM_JOINED)"
+
+reset_auto_mounts
+SANDBOX_EXTRA_MOUNTS="$AUTO_SM_DIR/b:rw,symlinks=1,symlinks_mode=ro"
+configure_extra_mounts
+SANDBOX_AUTO_SYMLINKS_MODE=rw
+configure_auto_mounts
+AUTO_SM_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$AUTO_SM_JOINED" == *"<-v><$AUTO_SM_DIR/targets/out-b:$AUTO_SM_DIR/targets/out-b:ro>"* ]] &&
+  ok "auto extra mode: per-mount ro overrides global rw" ||
+  bad "auto extra mode: per-mount ro overrides global rw ($AUTO_SM_JOINED)"
+unset SANDBOX_AUTO_SYMLINKS_DEPTH SANDBOX_AUTO_SYMLINKS_MODE SANDBOX_EXTRA_MOUNTS
+
 # Explicit mounts are replayed after auto-detected ones, so they win on overlap
 # (and a broad auto ro bind cannot shadow an explicitly mounted rw child).
 AUTO_ORDER_DIR="$(mktemp -d)"
@@ -1178,7 +1243,7 @@ reset_auto_mounts
 SANDBOX_EXTRA_MOUNTS_ENABLED=false
 configure_auto_mounts
 assert_eq "auto: global mounted.enabled=false disables all" "0" "${#EXTRA_MOUNT_VOLUME_ARGS[@]}"
-unset SELECTED_TOOL CLAUDE_CONFIG_DIR CLAUDE_CONFIG_PASSTHROUGH SANDBOX_AUTO_GIT_WORKTREE SANDBOX_AUTO_SYMLINKS SANDBOX_AUTO_SYMLINKS_CONFIG SANDBOX_AUTO_SYMLINKS_DEPTH SANDBOX_EXTRA_MOUNTS_ENABLED
+unset SELECTED_TOOL CLAUDE_CONFIG_DIR CLAUDE_CONFIG_PASSTHROUGH SANDBOX_AUTO_GIT_WORKTREE SANDBOX_AUTO_SYMLINKS SANDBOX_AUTO_SYMLINKS_CONFIG SANDBOX_AUTO_SYMLINKS_DEPTH SANDBOX_AUTO_SYMLINKS_MODE SANDBOX_EXTRA_MOUNTS_ENABLED
 
 # --- Language cache passthrough (mounts.language_caches) tests ---
 CACHE_DIR="$(mktemp -d)"
@@ -1520,6 +1585,19 @@ CAPTURED_JOINED="$(printf '<%s>' "${CAPTURED_DOCKER_ARGS[@]}")"
 [[ "$CAPTURED_JOINED" == *"<-v><$AUTO_INT/common-git:$AUTO_INT/common-git>"* ]] &&
   ok "auto integration: worktree common git dir reaches docker" ||
   bad "auto integration: worktree common git dir reaches docker ($CAPTURED_JOINED)"
+
+# Auto-detected symlink targets honor the rw mode end-to-end.
+AUTO_SYM_INT="$(mktemp -d)"
+PROFILE_TMP_DIRS+=("$AUTO_SYM_INT")
+mkdir -p "$AUTO_SYM_INT/ws" "$AUTO_SYM_INT/target"
+ln -s "$AUTO_SYM_INT/target" "$AUTO_SYM_INT/ws/link-out"
+SANDBOX_AUTO_SYMLINKS_DEPTH=1 \
+SANDBOX_AUTO_SYMLINKS_MODE=rw \
+run_captured_launcher "$AUTO_SYM_INT/run" "$AUTO_SYM_INT/ws"
+CAPTURED_JOINED="$(printf '<%s>' "${CAPTURED_DOCKER_ARGS[@]}")"
+[[ "$CAPTURED_JOINED" == *"<-v><$AUTO_SYM_INT/target:$AUTO_SYM_INT/target:rw>"* ]] &&
+  ok "auto integration: rw symlink target reaches docker" ||
+  bad "auto integration: rw symlink target reaches docker ($CAPTURED_JOINED)"
 
 # Cache passthrough reaches docker compose run when enabled.
 CACHE_INT="$(mktemp -d)"

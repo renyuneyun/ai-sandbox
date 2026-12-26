@@ -190,16 +190,20 @@ mounts:
   #     writes from inside the sandbox.
   #   - A leading "~" / "~/" in either path expands to the host $HOME.
   #
-  # An entry may instead be a map with the same knobs plus a per-mount symlink
-  # scan depth:
+  # An entry may instead be a map with the same knobs plus per-mount symlink
+  # scan settings:
   #   - path:       required host path
   #   - sandbox_path: optional destination, default: path
   #   - mode:       ro | rw, default: ro
   #   - symlinks:   find -maxdepth for this host dir's symlink scan; default:
   #                 inherit mounts.auto.symlinks.workspace (normally 3).
   #                 `0` / false disables the scan for this mount; true inherits.
-  # Maps serialize to the spec form with a ",symlinks=N" suffix, so the same
-  # suffix works in SANDBOX_EXTRA_MOUNTS and --mount.
+  #   - symlinks_mode: ro | rw, default: inherit mounts.auto.symlinks.mode.
+  #                 Mode for targets discovered by this host dir's symlink
+  #                 scan (not the mount itself; see `mode`).
+  # Maps serialize to the spec form with ",symlinks=N" and
+  # ",symlinks_mode=ro|rw" suffixes, so the same suffixes work in
+  # SANDBOX_EXTRA_MOUNTS and --mount.
   #
   # Env override: SANDBOX_EXTRA_MOUNTS (newline-separated specs).
   # CLI equivalent: a repeatable --mount SPEC flag (same grammar).
@@ -213,6 +217,7 @@ mounts:
   #   - path: "~/workspaces/ac/Misc"                          # map form
   #     mode: rw
   #     symlinks: 2                                           # per-mount depth
+  #     symlinks_mode: rw                                     # discovered targets rw
   #
   # Language / package-manager caches (enabled by default). The launcher mounts
   # well-known host cache directories for common programming languages and
@@ -274,9 +279,11 @@ mounts:
   #     COMMON git dir (objects/refs) read-write so git behaves as on the host.
   #     For a submodule the gitdir target is itself the common dir (single mount).
   #     Default: true.
-  #   symlinks: mount read-only the canonical target of any symlink that
-  #     resolves OUTSIDE a mounted root, so e.g. a skill shared from elsewhere
-  #     is usable instead of dangling. Two sub-scans, gated independently:
+  #   symlinks: mount the canonical target of any symlink that resolves
+  #     OUTSIDE a mounted root, so e.g. a skill shared from elsewhere is usable
+  #     instead of dangling. Targets are mounted read-only by default; set
+  #     mode: rw (or a mounts.extra entry's `symlinks_mode: rw`) to make
+  #     discovered targets writable. Two sub-scans, gated independently:
   #       config:    scan the selected tool's mounted config dir(s) (~/.claude,
   #                  ~/.codex, ~/.config/opencode, ~/.local/share/opencode; only
   #                  those whose passthrough is enabled). Default: true.
@@ -287,13 +294,17 @@ mounts:
   #                  find -maxdepth <depth> levels. Default: 3. `0` (or false)
   #                  disables it; true = default depth. A mounts.extra map's
   #                  own `symlinks:` overrides the depth for that host dir.
-  #   The symlinks node is polymorphic — these all mean the same two knobs:
-  #     symlinks: true | false        # both on (depth 3) | both off
+  #       mode:      ro | rw, default: ro. Mode for auto-detected symlink
+  #                  targets across both scans; a mounts.extra map's own
+  #                  `symlinks_mode:` overrides it for that host dir.
+  #   The symlinks node is polymorphic — these all mean the same knobs:
+  #     symlinks: true | false        # both on (depth 3, mode ro) | both off
   #     symlinks: N                   # config on + workspace depth N (0 = off)
-  #     symlinks: {config: <bool>, workspace: <true|false|N>}
+  #     symlinks: {config: <bool>, workspace: <true|false|N>, mode: <ro|rw>}
   # Env overrides: SANDBOX_AUTO_SYMLINKS (bool|int shorthand; keeps the old
   #   boolean's meaning), SANDBOX_AUTO_SYMLINKS_CONFIG (bool),
-  #   SANDBOX_AUTO_SYMLINKS_DEPTH (int). Plus SANDBOX_AUTO_GIT_WORKTREE.
+  #   SANDBOX_AUTO_SYMLINKS_DEPTH (int), SANDBOX_AUTO_SYMLINKS_MODE (ro|rw).
+  #   Plus SANDBOX_AUTO_GIT_WORKTREE.
   # auto:
   #   git_worktree: true
   #   symlinks: true

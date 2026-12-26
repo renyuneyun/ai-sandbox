@@ -86,6 +86,7 @@ mounts:
       sandbox_path: ~/workspaces/ac/Misc  # string, default: path (same location)
       mode: rw                  # ro|rw,  default: ro
       symlinks: 2               # int|bool, default: inherit the workspace scan depth
+      symlinks_mode: rw         # ro|rw, default: inherit mounts.auto.symlinks.mode (targets of this scan)
   language_caches:              # curated language/package-manager caches
     enabled: true               # bool,    default: true
     mode: rw                    # ro|rw,   default: rw - rw lets installs update the host cache
@@ -97,7 +98,7 @@ mounts:
     mode: rw                    # ro|rw,   default: rw
   auto:
     git_worktree: true          # bool,    default: true - mount a linked worktree/submodule git-dir + common git dir
-    symlinks: true              # bool|int|map, default: config on + workspace depth 3 - see "Automatic mount detection"
+    symlinks: true              # bool|int|map, default: config on + workspace depth 3 + target mode ro - see "Automatic mount detection"
 
 browser:
   enabled: true                 # bool,    default: false - drive a visible host browser
@@ -178,7 +179,7 @@ Under `bwrap`, `$HOME` is a persistent per-workspace layer under `${XDG_STATE_HO
 |---|---|---|---|
 | `seatbelt.deny` | `SANDBOX_SEATBELT_DENY` (newline list) | empty | Extra host paths to deny (read and write). Added to the built-in secret list; `~` is expanded and paths are canonicalized. Missing paths are skipped. macOS only. |
 
-Under `seatbelt`, the host tool runs with the real home (`HOME` is not remapped) and the inherited host environment plus `IS_SANDBOX=1`, `GIT_CONFIG_SYSTEM`, `GIT_POLICY_FILE`, and `REAL_GIT`. Writes are limited to the workspace, `$TMPDIR`/`/private/tmp`, the selected tool's config/data/cache directories (granted even before they exist, so a fresh account's tool can create them), OpenCode's state directory (`opencode.state_dir`, default `${XDG_STATE_HOME:-~/.local/state}/opencode`, which holds its locks and prompt-input history), and `:rw` extra/auto mounts; reads are open except the built-in secret list (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, `~/.docker`) plus `seatbelt.deny`. Version pins do not apply (the host CLI is used), and `--read-home` has no effect. The launcher installs the git wrapper into a generated `bin/` on `PATH` and writes the push-blocking system gitconfig; credentials never enter argv. `/usr/bin/sandbox-exec` is pinned and the profile is passed with `-f`.
+Under `seatbelt`, the host tool runs with the real home (`HOME` is not remapped) and the inherited host environment plus `IS_SANDBOX=1`, `GIT_CONFIG_SYSTEM`, `GIT_POLICY_FILE`, and `REAL_GIT`. Writes are limited to the workspace, `$TMPDIR`/`/private/tmp`, the selected tool's config/data/cache directories (granted even before they exist, so a fresh account's tool can create them), OpenCode's state directory (`opencode.state_dir`, default `${XDG_STATE_HOME:-~/.local/state}/opencode`, which holds its locks and prompt-input history), `:rw` extra/auto mounts, and auto-detected symlink targets opted into `mounts.auto.symlinks.mode: rw` (or per-mount `symlinks_mode: rw`); reads are open except the built-in secret list (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, `~/.docker`) plus `seatbelt.deny`. Version pins do not apply (the host CLI is used), and `--read-home` has no effect. The launcher installs the git wrapper into a generated `bin/` on `PATH` and writes the push-blocking system gitconfig; credentials never enter argv. `/usr/bin/sandbox-exec` is pinned and the profile is passed with `-f`.
 
 Known Seatbelt limitations:
 
@@ -400,6 +401,7 @@ Each entry is either a shorthand spec `HOST[:SANDBOX_PATH[:MODE]]` or a map:
 - **`SANDBOX_PATH`** / **`sandbox_path`** *(optional)* — where the path appears inside the sandbox. Defaults to the expanded `HOST` path. Because the sandbox home mirrors the host home by default, omitting it mounts CC Switch's dir at the same logical place inside the container. Set it explicitly to mount elsewhere.
 - **`MODE`** / **`mode`** *(optional)* — `ro` or `rw`. Defaults to `ro` (read-only safety default); use `rw` to let the agent write through the mount.
 - **`symlinks`** *(map form, optional)* — how many directory levels below this host path the auto-detected symlink scan descends (`find -maxdepth <n>`). Defaults to the workspace scan depth (`mounts.auto.symlinks.workspace`, normally `3`); `0` or `false` disables the scan for this mount, and `true` means inherit. An explicit value still applies when the global workspace depth is `0`. See "Automatic mount detection" below.
+- **`symlinks_mode`** *(map form, optional)* — `ro` or `rw` target mode for symlinks discovered by this host path's scan. Defaults to the global `mounts.auto.symlinks.mode` (itself `ro` by default). This applies to the discovered targets, not to the extra mount itself (`mode`).
 
 ```yaml
 mounts:
@@ -407,13 +409,14 @@ mounts:
     - path: ~/workspaces/ac/Misc
       mode: rw
       symlinks: 2            # override the global depth for this mount only
+      symlinks_mode: rw      # discovered targets are writable
 ```
 
-The map form is serialized to the shorthand plus a `,symlinks=N` pseudo-flag, so the same suffix works in the environment override and on the CLI:
+The map form is serialized to the shorthand plus `,symlinks=N` and `,symlinks_mode=ro|rw` pseudo-flags, so the same suffixes work in the environment override and on the CLI:
 
 ```sh
-SANDBOX_EXTRA_MOUNTS='~/workspaces/ac/Misc:rw,symlinks=2' ai-sandbox
-ai-sandbox --mount ~/workspaces/ac/Misc:rw,symlinks=2 ~/my-project
+SANDBOX_EXTRA_MOUNTS='~/workspaces/ac/Misc:rw,symlinks=2,symlinks_mode=rw' ai-sandbox
+ai-sandbox --mount ~/workspaces/ac/Misc:rw,symlinks=2,symlinks_mode=rw ~/my-project
 ```
 
 The environment override is `SANDBOX_EXTRA_MOUNTS` (newline-separated specs, same format), following the normal precedence. Example from the shell:
@@ -509,31 +512,33 @@ The directory must exist; it is mounted at `${SANDBOX_HOME}/.cache` on Docker (s
 
 ## Automatic mount detection
 
-Beyond the explicit `mounts.extra` list, the launcher can **auto-detect** paths the selected agent needs and mount them too. These only trigger when the situation actually exists, so the result mirrors how the agent would run on the host. `git_worktree` defaults to `true`; `symlinks` defaults to on (both of its sub-scans). Explicit `mounts.extra` / `--mount` entries are applied **after** auto-detected mounts, so they win when the same path is mounted twice (e.g. a symlink's read-only target and an explicitly writable subdirectory).
+Beyond the explicit `mounts.extra` list, the launcher can **auto-detect** paths the selected agent needs and mount them too. These only trigger when the situation actually exists, so the result mirrors how the agent would run on the host. `git_worktree` defaults to `true`; `symlinks` defaults to on (both of its sub-scans, with target mode `ro`). Explicit `mounts.extra` / `--mount` entries are applied **after** auto-detected mounts, so they win when the same path is mounted twice (e.g. a symlink's read-only target and an explicitly writable subdirectory).
 
 ```yaml
 mounts:
   auto:
     git_worktree: true   # default true
-    symlinks: true       # default: config scan on + workspace scan at depth 3
+    symlinks: true       # default: config scan on + workspace scan at depth 3 + target mode ro
 ```
 
 - **`git_worktree`** — When the workspace is a *linked git worktree* or a *git submodule*, its `.git` is a file containing a `gitdir: <path>` line pointing to the worktree's git-dir, which lives inside the main worktree / superproject and therefore **outside** the workspace mount. That git-dir (`<repo>/.git/worktrees/<name>`, holding the worktree's `HEAD`/index) only sits on top of the real object store, so the launcher also mounts the **common git dir** (`<repo>/.git`, holding `objects`/`refs`/`config`) and the git-dir itself, both read-write at the same paths, so git works (checkout/status/commit) exactly as on the host. For a *submodule* the git-dir (`<repo>/.git/modules/<name>`) is itself the common dir, so just that one path is mounted. In a normal main-worktree checkout `.git` is already inside the workspace, so nothing is mounted.
-- **`symlinks`** — A bind mount keeps any symlink it contains as an *unresolved* symlink inside the container, so a link whose target lies outside the mounted root dangles. The launcher mounts each such out-of-root target read-only at its own path so the link resolves as on the host. Targets that are already visible in the sandbox are skipped: a root mounted whole (tool config dir, workspace, extra mount, auto-mounted cache), and under bwrap its system roots (`/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`, `/opt`, `/nix`) plus the real `$HOME` with `--read-home`. Skipping a system-root target also avoids a hard failure: bwrap refuses to bind over a destination that is a symlink there, e.g. a Python venv's `.venv/bin/python3 -> /usr/bin/python3`. Two sub-scans share this behavior and are gated independently:
+- **`symlinks`** — A bind mount keeps any symlink it contains as an *unresolved* symlink inside the container, so a link whose target lies outside the mounted root dangles. The launcher mounts each such out-of-root target at its own path so the link resolves as on the host. Targets are mounted **read-only by default**; set the target mode to `rw` with `mounts.auto.symlinks.mode: rw` (or per extra mount with `symlinks_mode: rw`) to make all discovered targets writable. Under Seatbelt, an `rw` target becomes a write grant (and a `ro` target adds no rule because reads are open). Targets that are already visible in the sandbox are skipped: a root mounted whole (tool config dir, workspace, extra mount, auto-mounted cache), and under bwrap its system roots (`/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`, `/opt`, `/nix`) plus the real `$HOME` with `--read-home`. Skipping a system-root target also avoids a hard failure: bwrap refuses to bind over a destination that is a symlink there, e.g. a Python venv's `.venv/bin/python3 -> /usr/bin/python3`. Two sub-scans share this behavior and are gated independently:
 
   - **`config`** *(default `true`)* — the original behavior. Scans the selected tool's mounted config dir(s) (`~/.claude`, `~/.codex`, `~/.config/opencode`, `~/.local/share/opencode` — only those whose passthrough is enabled) for symlinks whose canonical target is not already visible in the sandbox, so e.g. a skill shared from `~/code/myskill` (not under `~/.claude`) resolves instead of dangling.
   - **`workspace`** *(default depth `3`)* — scans the workspace itself (the dir bound at `$WORKSPACE_DIR`) **and every `mounts.extra` host directory** for symlinks whose canonical target lies **outside every mounted root** (a sibling repo, `/mnt/...`, a caches dir, …). A link pointing *inside* the workspace, a tool config root, another extra mount, or a bwrap system root is skipped because that root is already visible, so it resolves. The scan descends only `find -maxdepth <depth>` levels for cost; `depth 0` is off, matching `find -maxdepth 0` exactly (nothing is scanned). Individual extra mounts override this depth with their own `symlinks:` value (including `0`/`false` to skip that root); the workspace scan itself always uses this global depth.
 
-  The `symlinks:` node is polymorphic; every form normalizes to the same two knobs:
+  The **`mode`** sub-knob (`ro` or `rw`, default `ro`) sets the mode for all auto-detected symlink targets from both scans. A `mounts.extra` map can override it per root with `symlinks_mode:` (or the spec suffix `,symlinks_mode=ro|rw`); an omitted value inherits the global mode, and a later duplicate for the same host path wins. Invalid modes warn and keep the safe `ro` default (per-mount invalid values are ignored and inherit). Enabling `rw` lets the sandbox write to every auto-detected target, so prefer mounting a shared `:rw` parent or using per-extra overrides when only some links should be writable. Seatbelt's secret deny list still wins over an `rw` target grant.
+
+  The `symlinks:` node is polymorphic; every form normalizes to the same knobs:
 
   | Form | Result |
   |---|---|
-  | `symlinks: true` | config on + workspace at default depth (`3`) |
+  | `symlinks: true` | config on + workspace at default depth (`3`) + target mode `ro` |
   | `symlinks: false` | both off |
   | `symlinks: N` | config on + workspace depth `N` (`0` = workspace off, config stays on) |
-  | `symlinks: {config: <bool>, workspace: <true\|false\|N>}` | per-knob; `workspace: true` = default depth, `false` = `0` = off |
+  | `symlinks: {config: <bool>, workspace: <true\|false\|N>, mode: <ro\|rw>}` | per-knob; `workspace: true` = default depth, `false` = `0` = off; `mode` defaults to `ro` |
 
-Environment overrides follow normal precedence and stay flat: `SANDBOX_AUTO_GIT_WORKTREE` (bool) for git worktrees; `SANDBOX_AUTO_SYMLINKS` (bool or int — the `true|false|N` shorthand, which keeps the old boolean's meaning) plus `SANDBOX_AUTO_SYMLINKS_CONFIG` (bool) and `SANDBOX_AUTO_SYMLINKS_DEPTH` (int) for the two knobs individually, the specific ones winning over the shorthand. The master `mounts.enabled` / `SANDBOX_EXTRA_MOUNTS_ENABLED` switch disables **all** extra and auto mounts.
+Environment overrides follow normal precedence and stay flat: `SANDBOX_AUTO_GIT_WORKTREE` (bool) for git worktrees; `SANDBOX_AUTO_SYMLINKS` (bool or int — the `true|false|N` shorthand, which keeps the old boolean's meaning) plus `SANDBOX_AUTO_SYMLINKS_CONFIG` (bool), `SANDBOX_AUTO_SYMLINKS_DEPTH` (int), and `SANDBOX_AUTO_SYMLINKS_MODE` (`ro|rw`; invalid warns and falls back to `ro`) for the individual knobs, the specific ones winning over the shorthand. The master `mounts.enabled` / `SANDBOX_EXTRA_MOUNTS_ENABLED` switch disables **all** extra and auto mounts.
 
 ## Browser (automation of a visible host browser)
 

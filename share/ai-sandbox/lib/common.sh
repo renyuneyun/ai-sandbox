@@ -70,12 +70,12 @@ resolve_list() {  # ENV_NAME YQ_PATH
 
 # Serialize the unit-separator-delimited lines emitted by resolve_extra_mounts
 # into spec lines. A scalar entry passes through unchanged; a map entry is
-# assembled as HOST[:SANDBOX_PATH[:MODE]][,symlinks=N]. The pseudo-flag is
-# parsed (and stripped) by _add_extra_mount_spec, so env/CLI specs share the
-# syntax.
+# assembled as HOST[:SANDBOX_PATH[:MODE]][,symlinks=N][,symlinks_mode=ro|rw].
+# The pseudo-flags are parsed (and stripped) by _add_extra_mount_spec, so
+# env/CLI specs share the syntax.
 _serialize_extra_mounts() {  # FS_LINES
-  local kind path sandbox_path mode symlinks spec
-  while IFS=$EXTRA_MOUNT_FS read -r kind path sandbox_path mode symlinks; do
+  local kind path sandbox_path mode symlinks symlinks_mode spec
+  while IFS=$EXTRA_MOUNT_FS read -r kind path sandbox_path mode symlinks symlinks_mode; do
     case "$kind" in
       s) printf '%s\n' "$path" ;;
       m)
@@ -89,6 +89,7 @@ _serialize_extra_mounts() {  # FS_LINES
           false|off) spec="$spec,symlinks=0" ;;
           *) spec="$spec,symlinks=$symlinks" ;;
         esac
+        [[ -n "$symlinks_mode" ]] && spec="$spec,symlinks_mode=$symlinks_mode"
         printf '%s\n' "$spec"
         ;;
     esac
@@ -97,8 +98,9 @@ _serialize_extra_mounts() {  # FS_LINES
 
 # Resolve mounts.extra, whose YAML node is a list of either scalar specs
 # (HOST[:SANDBOX_PATH[:MODE]]) or map entries {path, sandbox_path, mode,
-# symlinks}. Env var (newline-separated specs) > workspace config > user
-# config, matching resolve_list. Output is normalized to scalar spec lines.
+# symlinks, symlinks_mode}. Env var (newline-separated specs) > workspace
+# config > user config, matching resolve_list. Output is normalized to scalar
+# spec lines.
 resolve_extra_mounts() {
   if [[ -n "${SANDBOX_EXTRA_MOUNTS:-}" ]]; then printf '%s\n' "$SANDBOX_EXTRA_MOUNTS"; return; fi
   local raw filter
@@ -113,7 +115,8 @@ resolve_extra_mounts() {
             (if .symlinks == null then ""
              elif .symlinks == true then "true"
              elif .symlinks == false then "false"
-             else (.symlinks | tostring) end)]
+             else (.symlinks | tostring) end),
+            (.symlinks_mode // "")]
       end | join("'"$EXTRA_MOUNT_FS"'")'
   if [[ "$WORKSPACE_CONFIG_VALID" == "true" ]]; then
     raw=$(yq -r "$filter" "$WORKSPACE_CONFIG" 2>/dev/null) || raw=""

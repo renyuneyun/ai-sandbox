@@ -17,7 +17,7 @@ _oc-sandbox() {
             '--port=[Server port]:port:' \
             '--headless[API-only server (v1 only; no-op for v2)]' \
             '--server-password-file=[Read the server password from a file]:file:_files' \
-            '--mount=[Extra host path mount (HOST, optional container path and flags)]:spec:' \
+            '--mount=[Extra host path mount (HOST, optional container path, flags, symlinks=N, symlinks_mode=ro|rw)]:spec:' \
             '--allow-local-git[Block only git push]' \
             '*:workspace:_files -/'
         return
@@ -38,7 +38,7 @@ _oc-sandbox() {
             '--server-password-file=[Read the server password from a file]:file:_files' \
             '--ui-password-file=[Read the OpenChamber UI password from a file]:file:_files' \
             '--keep-server[Stop the UI but leave the server running (openchamber stop)]' \
-            '--mount=[Extra host path mount (HOST, optional container path and flags)]:spec:' \
+            '--mount=[Extra host path mount (HOST, optional container path, flags, symlinks=N, symlinks_mode=ro|rw)]:spec:' \
             '--allow-local-git[Block only git push]' \
             '*:workspace:_files -/'
         return

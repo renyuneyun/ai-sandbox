@@ -660,6 +660,10 @@ mounts:
       symlinks: true
     - path: "/tmp/z"
       symlinks: false
+    - path: "/tmp/w"
+      mode: rw
+      symlinks: 1
+      symlinks_mode: rw
 YAML
 
 unset SANDBOX_EXTRA_MOUNTS
@@ -668,7 +672,7 @@ USER_CONFIG="$TMPDIR/nonexistent.yaml"
 WORKSPACE_CONFIG_VALID=true
 USER_CONFIG_VALID=false
 result=$(resolve_extra_mounts)
-expected=$'~/.config/cc-switch\n/tmp/x:/opt/x:rw,symlinks=2\n/tmp/y:/tmp/y:ro\n/tmp/z:/tmp/z:ro,symlinks=0'
+expected=$'~/.config/cc-switch\n/tmp/x:/opt/x:rw,symlinks=2\n/tmp/y:/tmp/y:ro\n/tmp/z:/tmp/z:ro,symlinks=0\n/tmp/w:/tmp/w:rw,symlinks=1,symlinks_mode=rw'
 if [[ "$result" == "$expected" ]]; then
     ok "resolve_extra_mounts: mixed list serialized to specs"
 else
@@ -737,7 +741,7 @@ else
 fi
 
 # Test: resolve - mounts.auto.git_worktree defaults to true
-unset SANDBOX_AUTO_GIT_WORKTREE SANDBOX_AUTO_SYMLINKS SANDBOX_AUTO_SYMLINKS_CONFIG SANDBOX_AUTO_SYMLINKS_DEPTH
+unset SANDBOX_AUTO_GIT_WORKTREE SANDBOX_AUTO_SYMLINKS SANDBOX_AUTO_SYMLINKS_CONFIG SANDBOX_AUTO_SYMLINKS_DEPTH SANDBOX_AUTO_SYMLINKS_MODE
 WORKSPACE_CONFIG="$TMPDIR/nonexistent.yaml"
 USER_CONFIG="$TMPDIR/nonexistent.yaml"
 WORKSPACE_CONFIG_VALID=false
@@ -750,11 +754,12 @@ else
 fi
 
 # --- resolve_symlinks tests (polymorphic mounts.auto.symlinks) ---
-# resolve_symlinks normalizes the node (bool | int | {config, workspace} map)
-# into two globals: SYMLINKS_CONFIG_ENABLED + SYMLINKS_WORKSPACE_DEPTH (0 = off).
-symlinks_state() { echo "${SYMLINKS_CONFIG_ENABLED:-}:${SYMLINKS_WORKSPACE_DEPTH:-}"; }
-check_symlinks() {  # NAME EXPECTED_CONFIG EXPECTED_DEPTH
-    local expected="$2:$3"
+# resolve_symlinks normalizes the node (bool | int | {config, workspace, mode})
+# into three globals: SYMLINKS_CONFIG_ENABLED, SYMLINKS_WORKSPACE_DEPTH (0 =
+# off), and SYMLINKS_TARGET_MODE (ro|rw, default ro).
+symlinks_state() { echo "${SYMLINKS_CONFIG_ENABLED:-}:${SYMLINKS_WORKSPACE_DEPTH:-}:${SYMLINKS_TARGET_MODE:-}"; }
+check_symlinks() {  # NAME EXPECTED_CONFIG EXPECTED_DEPTH [EXPECTED_MODE]
+    local expected="$2:$3:${4:-ro}"
     if [[ "$(symlinks_state)" == "$expected" ]]; then
         ok "resolve_symlinks: $1"
     else
@@ -809,6 +814,30 @@ WORKSPACE_CONFIG="$TMPDIR/sl-ws0.yaml"
 resolve_symlinks
 check_symlinks "map workspace false" true 0
 
+# symlinks map {mode:rw} -> both scans default, discovered targets rw
+printf 'mounts:\n  auto:\n    symlinks:\n      mode: rw\n' > "$TMPDIR/sl-mode-rw.yaml"
+WORKSPACE_CONFIG="$TMPDIR/sl-mode-rw.yaml"
+WORKSPACE_CONFIG_VALID=true
+resolve_symlinks
+check_symlinks "map mode rw" true 3 rw
+
+# symlinks map {config:false, workspace:5, mode:rw} combines all sub-knobs
+printf 'mounts:\n  auto:\n    symlinks:\n      config: false\n      workspace: 5\n      mode: rw\n' > "$TMPDIR/sl-combined.yaml"
+WORKSPACE_CONFIG="$TMPDIR/sl-combined.yaml"
+resolve_symlinks
+check_symlinks "map combined sub-knobs" false 5 rw
+
+# invalid mode warns and falls back to ro
+printf 'mounts:\n  auto:\n    symlinks:\n      mode: banana\n' > "$TMPDIR/sl-mode-bad.yaml"
+WORKSPACE_CONFIG="$TMPDIR/sl-mode-bad.yaml"
+resolve_symlinks 2>"$TMPDIR/sl-mode-bad.err"
+err="$(cat "$TMPDIR/sl-mode-bad.err")"
+if [[ "$(symlinks_state)" == "true:3:ro" && "$err" == *"mounts.auto.symlinks.mode"* && "$err" == *"ro"* ]]; then
+    ok "resolve_symlinks: invalid mode warns and falls back to ro"
+else
+    bad "resolve_symlinks: invalid mode (state '$(symlinks_state)', err '$err')"
+fi
+
 # workspace config beats user config (whole-node precedence)
 printf 'mounts:\n  auto:\n    symlinks: 7\n' > "$TMPDIR/sl-ws-win.yaml"
 printf 'mounts:\n  auto:\n    symlinks: 2\n' > "$TMPDIR/sl-user.yaml"
@@ -838,6 +867,29 @@ SANDBOX_AUTO_SYMLINKS_CONFIG=false
 resolve_symlinks
 check_symlinks "specific env overrides shorthand" false 9
 unset SANDBOX_AUTO_SYMLINKS SANDBOX_AUTO_SYMLINKS_CONFIG SANDBOX_AUTO_SYMLINKS_DEPTH
+
+# env SANDBOX_AUTO_SYMLINKS_MODE overrides the config mode
+WORKSPACE_CONFIG="$TMPDIR/sl-mode-rw.yaml"
+WORKSPACE_CONFIG_VALID=true
+SANDBOX_AUTO_SYMLINKS_MODE=ro
+resolve_symlinks
+check_symlinks "env mode ro beats config rw" true 3 ro
+unset SANDBOX_AUTO_SYMLINKS_MODE
+
+# invalid env mode warns and falls back to ro
+WORKSPACE_CONFIG="$TMPDIR/nonexistent.yaml"
+USER_CONFIG="$TMPDIR/nonexistent.yaml"
+WORKSPACE_CONFIG_VALID=false
+USER_CONFIG_VALID=false
+SANDBOX_AUTO_SYMLINKS_MODE=banana
+resolve_symlinks 2>"$TMPDIR/sl-mode-env-bad.err"
+err="$(cat "$TMPDIR/sl-mode-env-bad.err")"
+if [[ "$(symlinks_state)" == "true:3:ro" && "$err" == *"mounts.auto.symlinks.mode"* ]]; then
+    ok "resolve_symlinks: invalid env mode warns and falls back to ro"
+else
+    bad "resolve_symlinks: invalid env mode (state '$(symlinks_state)', err '$err')"
+fi
+unset SANDBOX_AUTO_SYMLINKS_MODE
 
 # git_worktree workspace value wins (no env) — unchanged knob sanity
 WORKSPACE_CONFIG="$TMPDIR/mounts-workspace.yaml"

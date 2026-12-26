@@ -45,6 +45,23 @@ The catalog is deliberately limited to package/language downloads. If you want e
 
 Because the cache is host state, concurrent sandboxes share it, and a sandbox can add to or corrupt it. Use `mode: ro`, or `mounts.language_caches.enabled: false` / `mounts.xdg_cache.enabled: false` (or `SANDBOX_LANGUAGE_CACHES_ENABLED=false` / `SANDBOX_XDG_CACHE_ENABLED=false`) to keep the sandbox's caches separate. `mounts.enabled: false` disables cache passthrough along with every other mount. A custom cache location (for example one set with `NPM_CONFIG_CACHE`) is not auto-detected; add it with `mounts.extra` (or share the whole XDG root).
 
+## Can auto-detected symlink targets be writable?
+
+By default they are mounted read-only. To make every target discovered by the config-dir, workspace, or extra-mount symlink scans writable without listing each path, set the mode in your user or workspace config:
+
+```yaml
+mounts:
+  auto:
+    symlinks:
+      config: true
+      workspace: 3
+      mode: rw
+```
+
+or set `SANDBOX_AUTO_SYMLINKS_MODE=rw` in the environment. To allow writes only for targets discovered under one `mounts.extra` host directory, set `symlinks_mode: rw` on that map entry (or append `,symlinks_mode=rw` to its spec / `--mount` argument); a per-mount value overrides the global mode in either direction. Invalid modes warn and fall back to `ro`.
+
+`rw` lets the sandbox modify the linked files/folders, so prefer mounting a shared parent directory `:rw` if the links all point into one tree. On macOS/Seatbelt an `rw` target becomes a Seatbelt write grant; built-in secret denies and `seatbelt.deny` still take precedence. Explicit `--mount …:rw` entries are applied after auto-detected mounts and override an individual target.
+
 ## Does the agent know it is running in a sandbox? Does this edit my AGENTS.md?
 
 Yes to the first, no to the second. Every launch generates a short environment note plus a one-paragraph brief, and gives the agent the brief through the tool's own instruction channel. The full note is read on demand, not loaded into every session:
