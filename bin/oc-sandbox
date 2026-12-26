@@ -44,6 +44,10 @@ OPTIONS:
                                    Extra sandbox path (repeatable; :rw to write;
                                    also accepts symlinks=N and
                                    symlinks_mode=ro|rw pseudo-flags).
+  --auto-symlinks-mode <ro|rw>     Mode for auto-detected symlink targets
+                                   (default: ro; overrides
+                                   SANDBOX_AUTO_SYMLINKS_MODE and
+                                   mounts.auto.symlinks.mode).
   --hostname <ADDRESS|all|lo>      Server bind address (default: all / 0.0.0.0).
   --port <PORT>                    Server port (default: 4096).
   --headless                       API-only server (OpenCode v1 only; no-op v2).
@@ -90,6 +94,7 @@ parse_oc_args() {
   CLI_GIT_PRESET=""
   CLI_RUNTIME=""
   CLI_READ_HOME=""
+  CLI_AUTO_SYMLINKS_MODE=""
   CLI_HELP=false
   CLI_MOUNTS=()
   SERVE_ACTION=""
@@ -110,7 +115,7 @@ parse_oc_args() {
   local _asb_args=()
   while (($#)); do
     case "$1" in
-      --tool=*|--git-preset=*|--hostname=*|--port=*|--runtime=*|--ui-port=*|--ui-host=*|--openchamber-mode=*|--server-password-file=*|--ui-password-file=*|--mount=*)
+      --tool=*|--git-preset=*|--hostname=*|--port=*|--runtime=*|--ui-port=*|--ui-host=*|--openchamber-mode=*|--server-password-file=*|--ui-password-file=*|--mount=*|--auto-symlinks-mode=*)
         _asb_args+=("${1%%=*}" "${1#*=}")
         ;;
       *)
@@ -193,6 +198,15 @@ parse_oc_args() {
       --mount)
         (($# >= 2)) || { launcher_error "--mount requires HOST[:CONTAINER[:FLAGS]]"; return; }
         CLI_MOUNTS+=("$2")
+        shift 2
+        ;;
+      --auto-symlinks-mode)
+        (($# >= 2)) || { launcher_error "--auto-symlinks-mode requires ro or rw"; return; }
+        case "$2" in
+          ro|rw) ;;
+          *) launcher_error "invalid --auto-symlinks-mode '$2'; use ro or rw"; return ;;
+        esac
+        CLI_AUTO_SYMLINKS_MODE="$2"
         shift 2
         ;;
       --tool)

@@ -741,7 +741,7 @@ else
 fi
 
 # Test: resolve - mounts.auto.git_worktree defaults to true
-unset SANDBOX_AUTO_GIT_WORKTREE SANDBOX_AUTO_SYMLINKS SANDBOX_AUTO_SYMLINKS_CONFIG SANDBOX_AUTO_SYMLINKS_DEPTH SANDBOX_AUTO_SYMLINKS_MODE
+unset SANDBOX_AUTO_GIT_WORKTREE SANDBOX_AUTO_SYMLINKS SANDBOX_AUTO_SYMLINKS_CONFIG SANDBOX_AUTO_SYMLINKS_DEPTH SANDBOX_AUTO_SYMLINKS_MODE CLI_AUTO_SYMLINKS_MODE
 WORKSPACE_CONFIG="$TMPDIR/nonexistent.yaml"
 USER_CONFIG="$TMPDIR/nonexistent.yaml"
 WORKSPACE_CONFIG_VALID=false
@@ -890,6 +890,17 @@ else
     bad "resolve_symlinks: invalid env mode (state '$(symlinks_state)', err '$err')"
 fi
 unset SANDBOX_AUTO_SYMLINKS_MODE
+
+# CLI flag overrides both env and config for the target mode
+WORKSPACE_CONFIG="$TMPDIR/sl-mode-rw.yaml"
+WORKSPACE_CONFIG_VALID=true
+USER_CONFIG="$TMPDIR/nonexistent.yaml"
+USER_CONFIG_VALID=false
+SANDBOX_AUTO_SYMLINKS_MODE=ro
+CLI_AUTO_SYMLINKS_MODE=rw
+resolve_symlinks
+check_symlinks "CLI mode rw beats env ro and config rw" true 3 rw
+unset SANDBOX_AUTO_SYMLINKS_MODE CLI_AUTO_SYMLINKS_MODE
 
 # git_worktree workspace value wins (no env) — unchanged knob sanity
 WORKSPACE_CONFIG="$TMPDIR/mounts-workspace.yaml"

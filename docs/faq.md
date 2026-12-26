@@ -58,7 +58,7 @@ mounts:
       mode: rw
 ```
 
-or set `SANDBOX_AUTO_SYMLINKS_MODE=rw` in the environment. To allow writes only for targets discovered under one `mounts.extra` host directory, set `symlinks_mode: rw` on that map entry (or append `,symlinks_mode=rw` to its spec / `--mount` argument); a per-mount value overrides the global mode in either direction. Invalid modes warn and fall back to `ro`.
+For one invocation, pass `--auto-symlinks-mode rw` (supported by both `ai-sandbox` and `oc-sandbox`; it overrides `SANDBOX_AUTO_SYMLINKS_MODE=rw` and the config file). To allow writes only for targets discovered under one `mounts.extra` host directory, set `symlinks_mode: rw` on that map entry (or append `,symlinks_mode=rw` to its spec / `--mount` argument); a per-mount value overrides the global mode in either direction. Invalid modes warn and fall back to `ro` (an invalid `--auto-symlinks-mode` CLI value is rejected).
 
 `rw` lets the sandbox modify the linked files/folders, so prefer mounting a shared parent directory `:rw` if the links all point into one tree. On macOS/Seatbelt an `rw` target becomes a Seatbelt write grant; built-in secret denies and `seatbelt.deny` still take precedence. Explicit `--mount …:rw` entries are applied after auto-detected mounts and override an individual target.
 

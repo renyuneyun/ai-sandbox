@@ -140,11 +140,18 @@ parse_launcher_args --runtime=opencode-only
 assert_eq "parse: runtime equals form" "opencode-only" "${CLI_RUNTIME:-}"
 parse_launcher_args --read-home
 assert_eq "parse: read-home sets CLI_READ_HOME" "true" "${CLI_READ_HOME:-}"
+parse_launcher_args --auto-symlinks-mode rw
+assert_eq "parse: auto-symlinks-mode sets CLI_AUTO_SYMLINKS_MODE" "rw" "${CLI_AUTO_SYMLINKS_MODE:-}"
+parse_launcher_args --auto-symlinks-mode=ro
+assert_eq "parse: auto-symlinks-mode equals form" "ro" "${CLI_AUTO_SYMLINKS_MODE:-}"
 parse_launcher_args
 assert_eq "parse: no runtime leaves CLI_RUNTIME empty" "" "${CLI_RUNTIME:-}"
 assert_eq "parse: no read-home leaves CLI_READ_HOME empty" "" "${CLI_READ_HOME:-}"
+assert_eq "parse: no auto-symlinks-mode leaves CLI_AUTO_SYMLINKS_MODE empty" "" "${CLI_AUTO_SYMLINKS_MODE:-}"
 if parse_launcher_args --runtime >/dev/null 2>&1; then bad "parse: missing runtime value"; else ok "parse: missing runtime value"; fi
 if parse_launcher_args --read-home=true >/dev/null 2>&1; then bad "parse: read-home equals value rejected"; else ok "parse: read-home equals value rejected"; fi
+if parse_launcher_args --auto-symlinks-mode >/dev/null 2>&1; then bad "parse: missing auto-symlinks-mode value"; else ok "parse: missing auto-symlinks-mode value"; fi
+if parse_launcher_args --auto-symlinks-mode banana >/dev/null 2>&1; then bad "parse: invalid auto-symlinks-mode value"; else ok "parse: invalid auto-symlinks-mode value"; fi
 
 WORKSPACE_CONFIG_VALID=false
 USER_CONFIG_VALID=false
@@ -252,7 +259,7 @@ HELP_OUT="$(print_help)"
 [[ "$HELP_OUT" == *"--help"* && "$HELP_OUT" == *"--version"* ]] &&
   ok "help: print_help lists --help and --version" ||
   bad "help: print_help lists --help and --version"
-[[ "$HELP_OUT" == *"--runtime"* && "$HELP_OUT" == *"--read-home"* ]] &&
+[[ "$HELP_OUT" == *"--runtime"* && "$HELP_OUT" == *"--read-home"* && "$HELP_OUT" == *"--auto-symlinks-mode"* ]] &&
   ok "help: runtime options documented" ||
   bad "help: runtime options documented"
 
@@ -1599,6 +1606,14 @@ CAPTURED_JOINED="$(printf '<%s>' "${CAPTURED_DOCKER_ARGS[@]}")"
   ok "auto integration: rw symlink target reaches docker" ||
   bad "auto integration: rw symlink target reaches docker ($CAPTURED_JOINED)"
 
+# The CLI flag sets the same target mode without an env var or config file.
+SANDBOX_AUTO_SYMLINKS_DEPTH=1 \
+run_captured_launcher "$AUTO_SYM_INT/run-cli" --auto-symlinks-mode rw "$AUTO_SYM_INT/ws"
+CAPTURED_JOINED="$(printf '<%s>' "${CAPTURED_DOCKER_ARGS[@]}")"
+[[ "$CAPTURED_JOINED" == *"<-v><$AUTO_SYM_INT/target:$AUTO_SYM_INT/target:rw>"* ]] &&
+  ok "auto integration: --auto-symlinks-mode rw reaches docker" ||
+  bad "auto integration: --auto-symlinks-mode rw reaches docker ($CAPTURED_JOINED)"
+
 # Cache passthrough reaches docker compose run when enabled.
 CACHE_INT="$(mktemp -d)"
 PROFILE_TMP_DIRS+=("$CACHE_INT")
@@ -2688,12 +2703,19 @@ if [[ -s "$COMPLETION_FILE" ]]; then
         [[ "$COMPLETION_JOINED" == *"--tool"* && "$COMPLETION_JOINED" == *"--allow-local-git"* && "$COMPLETION_JOINED" == *"--git-preset"* && "$COMPLETION_JOINED" == *"--help"* ]] &&
           ok "completion: options included in flag completion" ||
           bad "completion: options included in flag completion ($COMPLETION_JOINED)"
-        [[ "$COMPLETION_JOINED" == *"--runtime"* && "$COMPLETION_JOINED" == *"--read-home"* ]] &&
+        [[ "$COMPLETION_JOINED" == *"--runtime"* && "$COMPLETION_JOINED" == *"--read-home"* && "$COMPLETION_JOINED" == *"--auto-symlinks-mode"* ]] &&
           ok "completion: runtime options included" ||
           bad "completion: runtime options included ($COMPLETION_JOINED)"
         [[ "$COMPLETION_JOINED" == *"--mount"* ]] &&
           ok "completion: --mount included in flag completion" ||
           bad "completion: --mount included in flag completion ($COMPLETION_JOINED)"
+
+        COMP_WORDS=("ai-sandbox" "--auto-symlinks-mode" ""); COMP_CWORD=2
+        _ai_sandbox
+        COMPLETION_JOINED="$(printf '%s' "${COMPREPLY[@]}")"
+        [[ "$COMPLETION_JOINED" == *ro* && "$COMPLETION_JOINED" == *rw* ]] &&
+          ok "completion: --auto-symlinks-mode completes ro/rw" ||
+          bad "completion: --auto-symlinks-mode completes ro/rw ($COMPLETION_JOINED)"
 
         COMP_WORDS=("ai-sandbox" ""); COMP_CWORD=1
         _ai_sandbox

@@ -54,6 +54,13 @@ parse_oc_args openchamber start --ui-port 3001 --ui-host lo /ws
 parse_oc_args serve start --headless /ws
 [[ "$SERVE_HEADLESS" == true ]] && ok "parse: serve --headless" || bad "parse: serve --headless"
 
+parse_oc_args serve start --auto-symlinks-mode rw /ws
+[[ "${CLI_AUTO_SYMLINKS_MODE:-}" == rw ]] && ok "parse: serve --auto-symlinks-mode" || bad "parse: serve --auto-symlinks-mode (got '${CLI_AUTO_SYMLINKS_MODE:-}')"
+parse_oc_args openchamber start --auto-symlinks-mode=ro /ws
+[[ "${CLI_AUTO_SYMLINKS_MODE:-}" == ro ]] && ok "parse: openchamber --auto-symlinks-mode equals form" || bad "parse: openchamber --auto-symlinks-mode equals form (got '${CLI_AUTO_SYMLINKS_MODE:-}')"
+if parse_oc_args serve start --auto-symlinks-mode >/dev/null 2>&1; then bad "parse: missing --auto-symlinks-mode value"; else ok "parse: missing --auto-symlinks-mode value"; fi
+if parse_oc_args serve start --auto-symlinks-mode banana >/dev/null 2>&1; then bad "parse: invalid --auto-symlinks-mode value"; else ok "parse: invalid --auto-symlinks-mode value"; fi
+
 if parse_oc_args openchamber start --keep-server >/dev/null 2>&1; then bad "--keep-server gated to stop"; else ok "--keep-server gated to stop"; fi
 if parse_oc_args serve start -- >/dev/null 2>&1; then bad "serve rejects --"; else ok "serve rejects --"; fi
 if parse_oc_args openchamber bogus >/dev/null 2>&1; then bad "bogus openchamber action errors"; else ok "bogus openchamber action errors"; fi
@@ -186,6 +193,14 @@ if [[ -s "$OC_COMP" ]]; then
     COMP_WORDS=("oc-sandbox" "openchamber" "start" "--ui-"); COMP_CWORD=3; _oc_sandbox
     j="$(printf '%s' "${COMPREPLY[@]}")"
     [[ "$j" == *--ui-port* && "$j" == *--ui-host* ]] && ok "completion: openchamber UI options" || bad "completion: openchamber UI ($j)"
+
+    COMP_WORDS=("oc-sandbox" "serve" "start" "--auto-symlinks-mode" ""); COMP_CWORD=4; _oc_sandbox
+    j="$(printf '%s' "${COMPREPLY[@]}")"
+    [[ "$j" == *ro* && "$j" == *rw* ]] && ok "completion: --auto-symlinks-mode completes ro/rw" || bad "completion: --auto-symlinks-mode ($j)"
+
+    COMP_WORDS=("oc-sandbox" "serve" "start" "--auto-sym"); COMP_CWORD=3; _oc_sandbox
+    j="$(printf '%s' "${COMPREPLY[@]}")"
+    [[ "$j" == *--auto-symlinks-mode* ]] && ok "completion: serve includes --auto-symlinks-mode" || bad "completion: serve --auto-symlinks-mode ($j)"
 
     COMP_WORDS=("oc-sandbox" ""); COMP_CWORD=1; _oc_sandbox
     j="$(printf '%s' "${COMPREPLY[@]}")"

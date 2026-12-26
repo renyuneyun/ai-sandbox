@@ -46,10 +46,14 @@ _ai_sandbox() {
             COMPREPLY=($(compgen -d -- "$cur"))
             return 0
             ;;
+        --auto-symlinks-mode)
+            COMPREPLY=($(compgen -W "ro rw" -- "$cur"))
+            return 0
+            ;;
     esac
 
     if [[ "$cur" == -* ]]; then
-        COMPREPLY=($(compgen -W "--help -h --version -V --tool --git-preset --allow-local-git --runtime --read-home --mount --" -- "$cur"))
+        COMPREPLY=($(compgen -W "--help -h --version -V --tool --git-preset --allow-local-git --runtime --read-home --mount --auto-symlinks-mode --" -- "$cur"))
         return 0
     fi
 

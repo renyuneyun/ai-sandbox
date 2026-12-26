@@ -613,6 +613,8 @@ _init_symlink_roots() {
 #   SANDBOX_AUTO_SYMLINKS_CONFIG   bool
 #   SANDBOX_AUTO_SYMLINKS_DEPTH    int
 #   SANDBOX_AUTO_SYMLINKS_MODE     ro|rw (invalid warns and falls back to ro)
+# The CLI --auto-symlinks-mode flag (CLI_AUTO_SYMLINKS_MODE) overrides the env
+# var and YAML mode.
 resolve_symlinks() {
     local file="" raw
     SYMLINKS_CONFIG_ENABLED=true
@@ -645,7 +647,10 @@ resolve_symlinks() {
     # Specific env overrides win over the shorthand / YAML.
     [[ -n "${SANDBOX_AUTO_SYMLINKS_CONFIG:-}" ]] && SYMLINKS_CONFIG_ENABLED="${SANDBOX_AUTO_SYMLINKS_CONFIG}"
     [[ -n "${SANDBOX_AUTO_SYMLINKS_DEPTH:-}" ]] && SYMLINKS_WORKSPACE_DEPTH="${SANDBOX_AUTO_SYMLINKS_DEPTH}"
-    if [[ -n "${SANDBOX_AUTO_SYMLINKS_MODE:-}" ]]; then
+    # CLI --auto-symlinks-mode > env > YAML map/whole-node precedence.
+    if [[ -n "${CLI_AUTO_SYMLINKS_MODE:-}" ]]; then
+        _normalize_cache_mode SYMLINKS_TARGET_MODE "${CLI_AUTO_SYMLINKS_MODE}" --auto-symlinks-mode
+    elif [[ -n "${SANDBOX_AUTO_SYMLINKS_MODE:-}" ]]; then
         _normalize_cache_mode SYMLINKS_TARGET_MODE "${SANDBOX_AUTO_SYMLINKS_MODE}" mounts.auto.symlinks.mode
     fi
     return 0

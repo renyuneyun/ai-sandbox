@@ -304,6 +304,8 @@ mounts:
   # Env overrides: SANDBOX_AUTO_SYMLINKS (bool|int shorthand; keeps the old
   #   boolean's meaning), SANDBOX_AUTO_SYMLINKS_CONFIG (bool),
   #   SANDBOX_AUTO_SYMLINKS_DEPTH (int), SANDBOX_AUTO_SYMLINKS_MODE (ro|rw).
+  #   CLI: --auto-symlinks-mode <ro|rw> overrides the env var and config for
+  #   the global target mode (per-mount symlinks_mode still wins for its root).
   #   Plus SANDBOX_AUTO_GIT_WORKTREE.
   # auto:
   #   git_worktree: true
