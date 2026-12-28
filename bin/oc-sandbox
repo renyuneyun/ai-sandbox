@@ -38,8 +38,8 @@ OPTIONS:
                                    ai-sandbox --help).
   --read-home                      bwrap only: make the whole real home readable
                                    (per-session writes under the workspace state
-                                   dir, discarded at exit and kept for
-                                   inspection).
+                                   dir, discarded at exit; kept for inspection
+                                   when it captured writes).
   --mount <HOST[:CONTAINER[:FLAGS]]>
                                    Extra sandbox path (repeatable; :rw to write;
                                    also accepts symlinks=N and
@@ -918,7 +918,7 @@ serve_start_host() {
   fi
   SERVE_STARTED=true
   [[ -n "${BWRAP_SESSION_DIR:-}" ]] &&
-    printf '%s: read-home writes are in %s (kept for inspection)\n' "$PROG" "$BWRAP_SESSION_DIR" >&2
+    printf '%s: read-home session layer at %s (kept for inspection if it captured writes)\n' "$PROG" "$BWRAP_SESSION_DIR" >&2
 
   # Record the server before probing so a never-ready server is still
   # recognizable and removable with 'serve stop'.
@@ -963,7 +963,8 @@ serve_running_url() {
 
 # Stop a detached host server: signal its recorded process group, escalate to
 # SIGKILL if it lingers, then remove the state directory. The read-home session
-# layer is kept for inspection (it lives under the workspace state dir).
+# layer is released: kept for inspection when it captured writes, removed when
+# empty (it lives under the workspace state dir).
 serve_stop_host() {
   local pgid; pgid="$(serve_state_get pgid 2>/dev/null || true)"
   SERVE_STOP_WAS_RUNNING=false
@@ -990,7 +991,7 @@ serve_stop_host() {
   rm -rf -- "$SERVE_STATE_DIR" || return 1
   SERVE_STATE_DIR=""
   if [[ -n "$home_session" ]]; then
-    printf '%s: read-home writes kept at %s\n' "$PROG" "$home_session" >&2
+    bwrap_release_session "$home_session"
   fi
   return 0
 }

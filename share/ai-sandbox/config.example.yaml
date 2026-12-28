@@ -46,7 +46,7 @@ bwrap:
   # When true the real home is the read-only lower of a per-session writable
   # overlay under the workspace state dir; concurrent sessions work, but each
   # session's writes are discarded at exit (its disk-backed layer is kept for
-  # inspection). The persistent per-workspace layer is used only when false.
+  # inspection when it captured writes; an empty layer is removed). The persistent per-workspace layer is used only when false.
   # CLI: --read-home. Env override: SANDBOX_BWRAP_READ_HOME.
   # read_home: false
 

@@ -298,6 +298,36 @@ bwrap_overlay_session_entries() {
   done
 }
 
+# True when a session layer captured no writes: its overlay upper (`home/`)
+# holds no entries at all. Any file, symlink, directory, or whiteout means the
+# layer recorded a change and must be kept for inspection.
+bwrap_overlay_session_empty() {  # DIR
+  local -a entries=()
+  local nullglob_was_set=false dotglob_was_set=false
+  [[ -d "$1/home" ]] || return 1
+  # Glob instead of `find -mindepth` (GNU-only): dotglob makes `*` include
+  # dotfiles and whiteouts but still excludes `.`/`..`, so an empty upper has
+  # no matches.
+  shopt -q nullglob && nullglob_was_set=true
+  shopt -q dotglob && dotglob_was_set=true
+  shopt -s nullglob dotglob
+  entries=("$1/home"/*)
+  $nullglob_was_set || shopt -u nullglob
+  $dotglob_was_set || shopt -u dotglob
+  ((${#entries[@]} == 0))
+}
+
+# A finished read-home session layer: an empty layer captured nothing worth
+# inspecting and is removed; otherwise it is kept with its path reported.
+bwrap_release_session() {  # DIR
+  local dir="$1"
+  if bwrap_overlay_session_empty "$dir"; then
+    rm -rf -- "$dir" || true
+    return 0
+  fi
+  printf '%s: read-home writes kept at %s\n' "$PROG" "$dir" >&2
+}
+
 # Start time of PID (field 22 of /proc/PID/stat), used to disambiguate PID reuse
 # in the `pid` files written by historical session layers.
 bwrap_overlay_proc_starttime() {  # PID
@@ -356,15 +386,17 @@ bwrap_overlay_size() {  # DIR
   du -sh "$1" 2>/dev/null | cut -f1
 }
 
+# Age of a directory in seconds (portable across GNU/BSD stat).
+bwrap_overlay_age_seconds() {  # DIR
+  local mtime
+  mtime="$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null)" || return 1
+  printf '%s' "$(( $(date +%s) - mtime ))"
+}
+
 # Human-readable age from the directory's mtime (portable across GNU/BSD stat).
 bwrap_overlay_age() {  # DIR
-  local mtime now diff
-  mtime="$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null)" || {
-    printf '?'
-    return 0
-  }
-  now="$(date +%s)"
-  diff=$((now - mtime))
+  local diff
+  diff="$(bwrap_overlay_age_seconds "$1" 2>/dev/null)" || { printf '?'; return 0; }
   ((diff < 0)) && diff=0
   if ((diff >= 86400)); then
     printf '%dd' "$((diff / 86400))"
@@ -524,6 +556,71 @@ bwrap_overlay_remove() {
   return "$rc"
 }
 
+# Parse an --older-than duration (`<N>[mhd]`: minutes, hours, days) into
+# BWRAP_OVERLAY_DURATION_SECONDS.
+bwrap_overlay_parse_duration() {  # DURATION
+  local n
+  [[ "$1" =~ ^([0-9]+)([mhd])$ ]] || return 1
+  n=$((10#${BASH_REMATCH[1]}))
+  case "${BASH_REMATCH[2]}" in
+    m) n=$((n * 60)) ;;
+    h) n=$((n * 3600)) ;;
+    d) n=$((n * 86400)) ;;
+  esac
+  BWRAP_OVERLAY_DURATION_SECONDS="$n"
+}
+
+# Remove stale read-home session layers. With no options only layers that
+# captured no writes are removed (nothing to inspect is lost); --older-than DUR
+# widens the selection to layers of any content past that age, and adding
+# --empty restricts it to empty ones. Live/referenced layers and persistent or
+# legacy workspace home layers are never removed.
+bwrap_overlay_prune() {
+  local want_empty=false older="" dir status age removed=0
+  while (($#)); do
+    case "$1" in
+      -h|--help) print_overlays_help; return 0 ;;
+      --empty) want_empty=true ;;
+      --older-than)
+        (($# >= 2)) || { launcher_error "--older-than requires a duration"; return 2; }
+        bwrap_overlay_parse_duration "$2" ||
+          { launcher_error "invalid duration for --older-than: $2"; return 2; }
+        older="$BWRAP_OVERLAY_DURATION_SECONDS"
+        shift
+        ;;
+      --older-than=*)
+        bwrap_overlay_parse_duration "${1#*=}" ||
+          { launcher_error "invalid duration for --older-than: ${1#*=}"; return 2; }
+        older="$BWRAP_OVERLAY_DURATION_SECONDS"
+        ;;
+      -*) launcher_error "unknown overlays prune option: $1"; return 2 ;;
+      *) launcher_error "overlays prune takes no arguments: $1"; return 2 ;;
+    esac
+    shift
+  done
+  # Without an age filter, the safe default is to remove empty layers only.
+  [[ -n "$older" ]] || want_empty=true
+
+  while IFS= read -r dir; do
+    [[ -n "$dir" ]] || continue
+    [[ "$(bwrap_overlay_session_status "$dir")" == stale ]] || continue
+    if $want_empty && ! bwrap_overlay_session_empty "$dir"; then
+      continue
+    fi
+    if [[ -n "$older" ]]; then
+      age="$(bwrap_overlay_age_seconds "$dir" 2>/dev/null || true)"
+      [[ -n "$age" ]] || continue
+      ((age >= older)) || continue
+    fi
+    rm -rf -- "$dir" || { launcher_error "cannot remove $dir"; return 2; }
+    printf 'removed %s\n' "$dir"
+    removed=$((removed + 1))
+  done < <(bwrap_overlay_session_entries)
+
+  ((removed > 0)) || printf '%s: no stale overlays to prune\n' "$PROG"
+  return 0
+}
+
 # Entry point for `ai-sandbox overlays ...`.
 bwrap_overlay_main() {
   local action="${1:-list}"
@@ -537,18 +634,23 @@ bwrap_overlay_main() {
       shift
       bwrap_overlay_remove "$@"
       ;;
+    prune)
+      shift
+      bwrap_overlay_prune "$@"
+      ;;
     -h|--help)
       print_overlays_help
       ;;
     *)
-      launcher_error "unknown overlays action '$action'; use list or rm"
+      launcher_error "unknown overlays action '$action'; use list, rm, or prune"
       return 2
       ;;
   esac
 }
 
 # Remove a partially-created session layer after a setup failure. A successfully
-# started session is kept for inspection (see run_bwrap_agent / serve start).
+# started session is released by bwrap_run/serve stop instead: kept when it
+# captured writes, removed when empty.
 bwrap_cleanup_session() {  # [DIR]
   local dir="${1:-${BWRAP_SESSION_DIR:-}}"
   [[ -n "$dir" ]] || return 0
@@ -557,14 +659,14 @@ bwrap_cleanup_session() {  # [DIR]
   return 0
 }
 
-# Run bwrap in the foreground and report where its read-home writes went. The
-# per-session layer is kept under the workspace state dir after exit so the user
-# can inspect it; remove that directory when it is no longer needed.
+# Run bwrap in the foreground and release its read-home session layer: a layer
+# that captured writes is kept under the workspace state dir for inspection and
+# its path reported; an empty one captured nothing and is removed.
 bwrap_run() {  # ARGS...
   local rc=0
   bwrap "$@" || rc=$?
   if [[ -n "${BWRAP_SESSION_DIR:-}" ]]; then
-    printf '%s: read-home writes kept at %s\n' "$PROG" "$BWRAP_SESSION_DIR" >&2
+    bwrap_release_session "$BWRAP_SESSION_DIR"
   fi
   return "$rc"
 }

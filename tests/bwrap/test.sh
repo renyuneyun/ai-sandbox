@@ -155,6 +155,38 @@ else
     bad "bwrap read-home: session layer not kept/reported ($out)"
 fi
 
+# A read-home session that writes nothing leaves no layer behind: the empty
+# upper captures no information worth inspecting, so the exit path removes it
+# instead of printing a kept-path line.
+ZW_HOME="$TMP/zw-home"; ZW_WS="$TMP/zw-ws"; ZWTOOL="$TMP/zwtoolbin"
+mkdir -p "$ZW_HOME" "$ZW_WS" "$ZWTOOL"
+cat > "$ZWTOOL/claude" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = "--version" ]; then
+    echo "1.0.0"
+    exit 0
+fi
+printf 'no writes\n'
+EOF
+chmod +x "$ZWTOOL/claude"
+out="$(env HOME="$ZW_HOME" XDG_STATE_HOME="$ZW_HOME/.local/state" \
+    SANDBOX_UID="$(id -u)" SANDBOX_GID="$(id -g)" SANDBOX_USERNAME="$(id -un)" \
+    SANDBOX_CLEANUP=false SANDBOX_PROGRESS=false SANDBOX_PROXY_ENV_PASSTHROUGH=false \
+    SANDBOX_BWRAP_PASSTHROUGH="$ZWTOOL" SANDBOX_BWRAP_READ_HOME=true \
+    AI_SANDBOX_DIR="$SCRIPT_DIR/../../share/ai-sandbox" PATH="$ZWTOOL:$TMP/bin:$PATH" \
+    bash "$LAUNCHER" --runtime bwrap --tool claude "$ZW_WS" -- 2>&1)"
+ZW_STATE="$ZW_HOME/.local/state/ai-sandbox/runtime/bwrap"
+if [[ -z "$(compgen -G "$ZW_STATE/*/sessions/session.*" 2>/dev/null)" ]]; then
+    ok "bwrap read-home: a zero-write session leaves no layer"
+else
+    bad "bwrap read-home: zero-write session layer was kept ($(compgen -G "$ZW_STATE/*/sessions/session.*" 2>/dev/null))"
+fi
+if ! echo "$out" | grep -q "read-home writes kept at"; then
+    ok "bwrap read-home: a zero-write session is not reported as kept"
+else
+    bad "bwrap read-home: zero-write session reported a kept layer ($out)"
+fi
+
 STUB_SLEEP=5 ro_run > "$TMP/ro-first.out" 2>&1 &
 RO_FIRST=$!
 sleep 1
@@ -354,6 +386,7 @@ if command -v node >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
 #!/usr/bin/env bash
 if [[ "${1:-}" == "--version" ]]; then echo "opencode v2.0.26"; exit 0; fi
 if [[ "${1:-}" == "serve" ]]; then
+  mkdir -p "$HOME/.cache/opencode" && printf 'serve write\n' > "$HOME/.cache/opencode/serve-write.txt"
   host=127.0.0.1; port=0
   while (($#)); do case "$1" in --hostname) host="$2"; shift 2 ;; --port) port="$2"; shift 2 ;; *) shift ;; esac; done
   exec node -e '
@@ -394,7 +427,7 @@ EOF
     SERVE_HOME_SESSION="$(sed -n 's/^home_session=//p' "$SERVE_STATE_FILE" 2>/dev/null)"
     if [[ -n "$SERVE_HOME_SESSION" && -d "$SERVE_HOME_SESSION" &&
           "$SERVE_HOME_SESSION" == "$TMP/home/.local/state/ai-sandbox/runtime/bwrap/"*/sessions/session.* ]] &&
-        grep -q "read-home writes are in .*/session\." "$TMP/serve.err"; then
+        grep -q "read-home session layer at .*/session\." "$TMP/serve.err"; then
         ok "bwrap serve start: the detached server records and reports its session layer"
     else
         bad "bwrap serve start: session layer not recorded/reported ($(cat "$SERVE_STATE_FILE" 2>/dev/null); $(cat "$TMP/serve.err"))"
