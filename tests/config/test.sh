@@ -1224,6 +1224,86 @@ SANDBOX_AUTO_SYMLINKS=true CLI_AUTO_SYMLINKS=false resolve_symlinks
 [[ "$(symlinks_state)" == "false:0:ro" ]] && ok "resolve_symlinks: CLI --no-auto-symlinks disables both scans" || bad "resolve_symlinks: CLI disable (got '$(symlinks_state)')"
 unset CLI_AUTO_SYMLINKS SANDBOX_AUTO_SYMLINKS
 
+# --- batched config loading regression ---
+# Configuration is loaded once per valid file (one yq call), not once per knob.
+REAL_YQ="$(command -v yq)"
+mkdir -p "$TMPDIR/yq-bin"
+cat > "$TMPDIR/yq-bin/yq" <<EOF
+#!/bin/sh
+printf 'call\n' >> "\$YQ_CALL_LOG"
+exec "$REAL_YQ" "\$@"
+EOF
+chmod +x "$TMPDIR/yq-bin/yq"
+cat > "$TMPDIR/batch-workspace.yaml" <<'YAML'
+tool: codex
+sandbox:
+  uid: 1010
+progress:
+  enabled: false
+git:
+  policy:
+    allow:
+      - "^reset"
+mounts:
+  extra:
+    - "~/.config/cc-switch"
+  auto:
+    symlinks:
+      config: false
+      workspace: 2
+      mode: rw
+YAML
+cat > "$TMPDIR/batch-user.yaml" <<'YAML'
+sandbox:
+  cleanup: false
+browser:
+  mcp_url: http://user-default/mcp
+YAML
+YQ_CALL_LOG="$TMPDIR/yq-calls.log"
+export YQ_CALL_LOG
+: > "$YQ_CALL_LOG"
+OLD_PATH="$PATH"
+PATH="$TMPDIR/yq-bin:$PATH"
+WORKSPACE_CONFIG="$TMPDIR/batch-workspace.yaml"
+USER_CONFIG="$TMPDIR/batch-user.yaml"
+WORKSPACE_CONFIG_VALID=true
+USER_CONFIG_VALID=true
+unset SANDBOX_TOOL SANDBOX_UID SANDBOX_CLEANUP SANDBOX_BROWSER_MCP_URL
+unset SANDBOX_EXTRA_MOUNTS SANDBOX_AUTO_SYMLINKS SANDBOX_AUTO_SYMLINKS_CONFIG SANDBOX_AUTO_SYMLINKS_DEPTH SANDBOX_AUTO_SYMLINKS_MODE CLI_AUTO_SYMLINKS_MODE
+_config_preload
+[[ "$(resolve SANDBOX_TOOL .tool claude)" == "codex" ]] &&
+  ok "config batch: workspace scalar" || bad "config batch: workspace scalar"
+[[ "$(resolve SANDBOX_UID .sandbox.uid 0)" == "1010" ]] &&
+  ok "config batch: workspace numeric value" || bad "config batch: workspace numeric value"
+[[ "$(resolve SANDBOX_CLEANUP .sandbox.cleanup true)" == "false" ]] &&
+  ok "config batch: user fallback scalar" || bad "config batch: user fallback scalar"
+[[ "$(resolve SANDBOX_BROWSER_MCP_URL .browser.mcp_url default)" == "http://user-default/mcp" ]] &&
+  ok "config batch: user scalar" || bad "config batch: user scalar"
+[[ "$(resolve_list SANDBOX_GIT_POLICY_ALLOW .git.policy.allow)" == "^reset" ]] &&
+  ok "config batch: list value" || bad "config batch: list value"
+[[ "$(resolve_extra_mounts)" == "~/.config/cc-switch" ]] &&
+  ok "config batch: mounts.extra" || bad "config batch: mounts.extra"
+resolve_symlinks
+[[ "$(symlinks_state)" == "false:2:rw" ]] &&
+  ok "config batch: symlinks map" || bad "config batch: symlinks map (got '$(symlinks_state)')"
+assert_calls=$(grep -c '^call$' "$YQ_CALL_LOG")
+[[ "$assert_calls" -eq 2 ]] &&
+  ok "config batch: one yq call per valid config file" ||
+  bad "config batch: expected 2 yq calls, got $assert_calls"
+
+# A schema-invalid section makes the batch query fail; resolve still works by
+# falling back to per-key yq queries instead of losing the whole file.
+printf 'sandbox:\n  uid: 1234\ngit: 5\n' > "$TMPDIR/batch-invalid.yaml"
+WORKSPACE_CONFIG="$TMPDIR/batch-invalid.yaml"
+USER_CONFIG="$TMPDIR/nonexistent.yaml"
+USER_CONFIG_VALID=false
+result=$(resolve SANDBOX_UID .sandbox.uid 0)
+[[ "$result" == "1234" ]] &&
+  ok "config batch: per-key fallback on schema-invalid section" ||
+  bad "config batch: fallback on schema-invalid section (got '$result')"
+PATH="$OLD_PATH"
+unset YQ_CALL_LOG
+
 echo ""
 echo "Results: $pass passed, $fail failed"
 [[ "$fail" -eq 0 ]] || exit 1

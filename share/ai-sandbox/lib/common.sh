@@ -16,6 +16,184 @@ VERSION="0.12.0"
 # filter yields literal text instead of a separator.
 EXTRA_MOUNT_FS=$'\x1f'
 
+# Record separator used by the one-shot config dump (each key and value is
+# terminated by this byte, so values may contain newlines and EXTRA_MOUNT_FS).
+CONFIG_RS=$'\x1e'
+
+# Config paths resolved through resolve()/resolve_list(). They are dumped in a
+# single yq invocation per config file; add new scalar/list knobs here so they
+# stay on the batched path (unknown keys still fall back to a direct yq call).
+_CONFIG_SCALAR_PATHS=(
+  .tool
+  .runtime
+  .progress.enabled
+  .browser.enabled
+  .browser.mcp_url
+  .sandbox.uid
+  .sandbox.gid
+  .sandbox.username
+  .sandbox.home
+  .sandbox.cleanup
+  .bwrap.read_home
+  .proxy.env_passthrough
+  .mounts.enabled
+  .mounts.auto.git_worktree
+  .mounts.language_caches.enabled
+  .mounts.language_caches.mode
+  .mounts.android.enabled
+  .mounts.android.mode
+  .mounts.xdg_cache.enabled
+  .mounts.xdg_cache.mode
+  .git.identity.name
+  .git.identity.email
+  .git.host_config_passthrough
+  .git.allow_local_operations
+  .git.policy.preset
+  .claude.version
+  .claude.config_passthrough
+  .claude.config_dir
+  .claude.config_file
+  .codex.version
+  .codex.config_passthrough
+  .codex.config_dir
+  .opencode.version
+  .opencode.config_passthrough
+  .opencode.data_passthrough
+  .opencode.cache_passthrough
+  .opencode.state_passthrough
+  .opencode.config_dir
+  .opencode.data_dir
+  .opencode.cache_dir
+  .opencode.state_dir
+  .openchamber.ui_host
+  .openchamber.ui_port
+  .openchamber.data_dir
+  .openchamber.bin
+  .openchamber.mode
+  .openchamber.app
+)
+_CONFIG_LIST_PATHS=(
+  .git.policy.allow
+  .git.policy.block
+  .bwrap.passthrough
+  .bwrap.deny
+  .seatbelt.deny
+)
+
+# Build the single yq filter that dumps every known config value as
+# key<RS>value<RS>. Values are emitted as yq -r text (null when absent); list
+# values are newline-joined, matching resolve_list's output. mounts.extra uses
+# EXTRA_MOUNT_FS inside its records, matching _serialize_extra_mounts.
+_config_dump_filter() {
+  local rs="$CONFIG_RS" us="$EXTRA_MOUNT_FS" sep="" path key
+  for path in "${_CONFIG_SCALAR_PATHS[@]}"; do
+    key="${path#.}"; key="${key%[]}"; key="${key//./_}"
+    printf '%s("%s%s" + (%s | tostring) + "%s")' "$sep" "$key" "$rs" "$path" "$rs"
+    sep=$',\n'
+  done
+  for path in "${_CONFIG_LIST_PATHS[@]}"; do
+    key="${path#.}"; key="${key%[]}"; key="${key//./_}"
+    printf '%s("%s%s" + ((%s // []) | if type == "array" or type == "!!seq" or type == "seq" then join("\\n") else "" end) + "%s")' \
+      "$sep" "$key" "$rs" "$path" "$rs"
+    sep=$',\n'
+  done
+  printf '%s' "$sep"
+  cat <<EOF
+("mounts_auto_symlinks${rs}" + (.mounts.auto.symlinks | tostring) + "${rs}"),
+("mounts_auto_symlinks_config${rs}" + (if ((.mounts.auto.symlinks | type) == "object" or (.mounts.auto.symlinks | type) == "!!map" or (.mounts.auto.symlinks | type) == "map") then (if (.mounts.auto.symlinks.config) == null then "" else (.mounts.auto.symlinks.config | tostring) end) else "" end) + "${rs}"),
+("mounts_auto_symlinks_workspace${rs}" + (if ((.mounts.auto.symlinks | type) == "object" or (.mounts.auto.symlinks | type) == "!!map" or (.mounts.auto.symlinks | type) == "map") then (if (.mounts.auto.symlinks.workspace) == null then "" else (.mounts.auto.symlinks.workspace | tostring) end) else "" end) + "${rs}"),
+("mounts_auto_symlinks_mode${rs}" + (if ((.mounts.auto.symlinks | type) == "object" or (.mounts.auto.symlinks | type) == "!!map" or (.mounts.auto.symlinks | type) == "map") then (if (.mounts.auto.symlinks.mode) == null then "" else (.mounts.auto.symlinks.mode | tostring) end) else "" end) + "${rs}"),
+("mounts_extra_serialized${rs}" + ([((.mounts.extra // [])[]) | if (type == "string" or type == "!!str") then ["s", .] else ["m", (.path // ""), (.sandbox_path // ""), (.mode // ""), (if .symlinks == null then "" elif .symlinks == true then "true" elif .symlinks == false then "false" else (.symlinks | tostring) end), (.symlinks_mode // "")] end | join("${us}")] | join("\n")) + "${rs}")
+EOF
+}
+
+_config_batch_keys() {
+  local path key out=""
+  for path in "${_CONFIG_SCALAR_PATHS[@]}" "${_CONFIG_LIST_PATHS[@]}"; do
+    key="${path#.}"; key="${key%[]}"; key="${key//./_}"
+    out="$out $key"
+  done
+  printf '%s' "$out mounts_auto_symlinks mounts_auto_symlinks_config mounts_auto_symlinks_workspace mounts_auto_symlinks_mode mounts_extra_serialized"
+}
+
+# Load every known value from one config file with a single yq call into
+# CFG_<PREFIX>_<key> shell variables. A failed yq (e.g. schema-invalid section)
+# marks the file failed so resolve falls back to per-key yq calls, preserving
+# the old error-tolerant behavior.
+_config_load_file() {  # FILE PREFIX
+  local file="$1" prefix="$2" filter out key val
+  filter="$(_config_dump_filter)"
+  _CONFIG_KNOWN_KEYS="$(_config_batch_keys)"
+  if out="$(yq -r "$filter" "$file" 2>/dev/null)"; then
+    printf -v "_CFG_${prefix}_STATUS" '%s' ok
+    while IFS= read -r -d "$CONFIG_RS" key; do
+      key="${key#$'\n'}"
+      IFS= read -r -d "$CONFIG_RS" val || val=""
+      case "$key" in
+        ''|*[!a-zA-Z0-9_]*) continue ;;
+      esac
+      printf -v "CFG_${prefix}_${key}" '%s' "$val"
+    done <<< "$out"
+  else
+    printf -v "_CFG_${prefix}_STATUS" '%s' failed
+  fi
+  printf -v "_CFG_${prefix}_PATH" '%s' "$file"
+}
+
+_config_ensure_loaded() {  # SCOPE FILE VALID
+  local scope="$1" file="$2" valid="$3"
+  [[ "$valid" == "true" && -n "$file" ]] || return 0
+  if [[ "$scope" == WS ]]; then
+    [[ "${_CFG_WS_PATH:-}" == "$file" ]] && return 0
+  else
+    [[ "${_CFG_US_PATH:-}" == "$file" ]] && return 0
+  fi
+  _config_load_file "$file" "$scope"
+}
+
+_config_preload() {
+  _config_ensure_loaded WS "${WORKSPACE_CONFIG:-}" "${WORKSPACE_CONFIG_VALID:-false}"
+  _config_ensure_loaded US "${USER_CONFIG:-}" "${USER_CONFIG_VALID:-false}"
+  return 0
+}
+
+# Look up one cached value into _CFG_LOOKUP_VALUE. Returns 1 when the cache is
+# unavailable or the key is not part of the batched schema, so callers fall
+# back to a direct yq query.
+_config_lookup() {  # SCOPE KEY
+  local scope="$1" key="$2" status var
+  _CFG_LOOKUP_VALUE=""
+  case "$key" in
+    ''|*[!a-zA-Z0-9_]*) return 1 ;;
+  esac
+  case " ${_CONFIG_KNOWN_KEYS:-} " in
+    *" $key "*) ;;
+    *) return 1 ;;
+  esac
+  if [[ "$scope" == WS ]]; then status="${_CFG_WS_STATUS:-}"; else status="${_CFG_US_STATUS:-}"; fi
+  [[ "$status" == ok ]] || return 1
+  var="CFG_${scope}_${key}"
+  eval "_CFG_LOOKUP_VALUE=\${$var-}"
+  return 0
+}
+
+# Read KEY from FILE using the batch cache when possible, falling back to one
+# direct yq query with YQ_EXPR. Result lands in _CFG_LOOKUP_VALUE.
+_config_read_file() {  # FILE KEY YQ_EXPR
+  local file="$1" key="$2" expr="$3" v
+  _CFG_LOOKUP_VALUE=""
+  if [[ -n "${WORKSPACE_CONFIG:-}" && "$file" == "$WORKSPACE_CONFIG" && "${WORKSPACE_CONFIG_VALID:-false}" == "true" ]]; then
+    _config_ensure_loaded WS "$file" true
+    _config_lookup WS "$key" && return 0
+  elif [[ -n "${USER_CONFIG:-}" && "$file" == "$USER_CONFIG" && "${USER_CONFIG_VALID:-false}" == "true" ]]; then
+    _config_ensure_loaded US "$file" true
+    _config_lookup US "$key" && return 0
+  fi
+  v=$(yq -r "$expr" "$file" 2>/dev/null) || v=""
+  _CFG_LOOKUP_VALUE="$v"
+  return 0
+}
+
 
 # --- Config resolution helpers (defined outside main guard for testability) ---
 
@@ -38,14 +216,19 @@ check_config() {  # FILE
 # Resolve one knob. Env var > validated workspace config > validated user config > default.
 # Consults the *_VALID flags set by the up-front check_config calls in main.
 resolve() {  # ENV_NAME YQ_PATH DEFAULT
-  local env_name="$1" yq_path="$2" default="$3"
+  local env_name="$1" yq_path="$2" default="$3" key v
   if [[ -n "${!env_name:-}" ]]; then echo "${!env_name}"; return; fi
+  key="${yq_path#.}"
+  key="${key%[]}"
+  key="${key//./_}"
   if [[ "$WORKSPACE_CONFIG_VALID" == "true" ]]; then
-    local v; v=$(yq -r "$yq_path" "$WORKSPACE_CONFIG" 2>/dev/null) || v=""
+    _config_read_file "$WORKSPACE_CONFIG" "$key" "$yq_path"
+    v="$_CFG_LOOKUP_VALUE"
     [[ "$v" != "null" && -n "$v" ]] && { echo "$v"; return; }
   fi
   if [[ "$USER_CONFIG_VALID" == "true" ]]; then
-    local v; v=$(yq -r "$yq_path" "$USER_CONFIG" 2>/dev/null) || v=""
+    _config_read_file "$USER_CONFIG" "$key" "$yq_path"
+    v="$_CFG_LOOKUP_VALUE"
     [[ "$v" != "null" && -n "$v" ]] && { echo "$v"; return; }
   fi
   echo "$default"
@@ -55,14 +238,19 @@ resolve() {  # ENV_NAME YQ_PATH DEFAULT
 # Env var (newline-separated) > workspace config > user config.
 # Returns empty string if nothing set. Consults the *_VALID flags.
 resolve_list() {  # ENV_NAME YQ_PATH
-  local env_name="$1" yq_path="$2"
+  local env_name="$1" yq_path="$2" key v
   if [[ -n "${!env_name:-}" ]]; then echo "${!env_name}"; return; fi
+  key="${yq_path#.}"
+  key="${key%[]}"
+  key="${key//./_}"
   if [[ "$WORKSPACE_CONFIG_VALID" == "true" ]]; then
-    local v; v=$(yq -r "$yq_path[]" "$WORKSPACE_CONFIG" 2>/dev/null) || v=""
+    _config_read_file "$WORKSPACE_CONFIG" "$key" "$yq_path[]"
+    v="$_CFG_LOOKUP_VALUE"
     [[ -n "$v" ]] && { echo "$v"; return; }
   fi
   if [[ "$USER_CONFIG_VALID" == "true" ]]; then
-    local v; v=$(yq -r "$yq_path[]" "$USER_CONFIG" 2>/dev/null) || v=""
+    _config_read_file "$USER_CONFIG" "$key" "$yq_path[]"
+    v="$_CFG_LOOKUP_VALUE"
     [[ -n "$v" ]] && { echo "$v"; return; }
   fi
   echo ""
@@ -135,11 +323,13 @@ resolve_extra_mounts() {
             (.symlinks_mode // "")]
       end | join("'"$EXTRA_MOUNT_FS"'")'
   if [[ "$WORKSPACE_CONFIG_VALID" == "true" ]]; then
-    raw=$(yq -r "$filter" "$WORKSPACE_CONFIG" 2>/dev/null) || raw=""
+    _config_read_file "$WORKSPACE_CONFIG" mounts_extra_serialized "$filter"
+    raw="$_CFG_LOOKUP_VALUE"
     [[ -n "$raw" ]] && { _serialize_extra_mounts "$raw"; return; }
   fi
   if [[ "$USER_CONFIG_VALID" == "true" ]]; then
-    raw=$(yq -r "$filter" "$USER_CONFIG" 2>/dev/null) || raw=""
+    _config_read_file "$USER_CONFIG" mounts_extra_serialized "$filter"
+    raw="$_CFG_LOOKUP_VALUE"
     [[ -n "$raw" ]] && { _serialize_extra_mounts "$raw"; return; }
   fi
   echo ""
@@ -602,6 +792,9 @@ resolve_workspace() {
   WORKSPACE_CONFIG="$WORKSPACE_DIR/.ai-sandbox.yaml"
   WORKSPACE_CONFIG_VALID=false; check_config "$WORKSPACE_CONFIG" && WORKSPACE_CONFIG_VALID=true
   USER_CONFIG_VALID=false;       check_config "$USER_CONFIG"     && USER_CONFIG_VALID=true
+  # Load both config files once in this shell; resolve() usually runs inside
+  # command substitutions and would otherwise lose a lazily populated cache.
+  _config_preload
   return 0
 }
 

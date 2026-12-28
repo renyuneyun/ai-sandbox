@@ -635,11 +635,13 @@ resolve_symlinks() {
 
     # YAML: whole-node precedence — workspace config beats user config.
     if [[ "${WORKSPACE_CONFIG_VALID:-}" == "true" ]]; then
-        raw=$(yq -r '.mounts.auto.symlinks' "${WORKSPACE_CONFIG:-}" 2>/dev/null) || raw=""
+        _config_read_file "${WORKSPACE_CONFIG:-}" mounts_auto_symlinks '.mounts.auto.symlinks'
+        raw="$_CFG_LOOKUP_VALUE"
         [[ -n "$raw" && "$raw" != "null" ]] && file="${WORKSPACE_CONFIG}"
     fi
     if [[ -z "$file" && "${USER_CONFIG_VALID:-}" == "true" ]]; then
-        raw=$(yq -r '.mounts.auto.symlinks' "${USER_CONFIG:-}" 2>/dev/null) || raw=""
+        _config_read_file "${USER_CONFIG:-}" mounts_auto_symlinks '.mounts.auto.symlinks'
+        raw="$_CFG_LOOKUP_VALUE"
         [[ -n "$raw" && "$raw" != "null" ]] && file="${USER_CONFIG}"
     fi
     [[ -n "$file" ]] && _normalize_symlinks_node "$file"
@@ -676,16 +678,20 @@ resolve_symlinks() {
 # Normalize a resolved symlinks node (from FILE) into the globals.
 _normalize_symlinks_node() {  # FILE
     local file="$1" raw cfg ws mode
-    raw=$(yq -r '.mounts.auto.symlinks' "$file" 2>/dev/null) || raw=""
+    _config_read_file "$file" mounts_auto_symlinks '.mounts.auto.symlinks'
+    raw="$_CFG_LOOKUP_VALUE"
     case "$raw" in
         ""|"null") ;;
         true)  SYMLINKS_CONFIG_ENABLED=true;  SYMLINKS_WORKSPACE_DEPTH=3 ;;
         false) SYMLINKS_CONFIG_ENABLED=false; SYMLINKS_WORKSPACE_DEPTH=0 ;;
         *[!0-9]*)
             # map form: read per-knob sub-keys; null/empty keep the defaults
-            cfg=$(yq -r '.mounts.auto.symlinks.config' "$file" 2>/dev/null || true)
-            ws=$(yq -r '.mounts.auto.symlinks.workspace' "$file" 2>/dev/null || true)
-            mode=$(yq -r '.mounts.auto.symlinks.mode' "$file" 2>/dev/null || true)
+            _config_read_file "$file" mounts_auto_symlinks_config '.mounts.auto.symlinks.config'
+            cfg="$_CFG_LOOKUP_VALUE"
+            _config_read_file "$file" mounts_auto_symlinks_workspace '.mounts.auto.symlinks.workspace'
+            ws="$_CFG_LOOKUP_VALUE"
+            _config_read_file "$file" mounts_auto_symlinks_mode '.mounts.auto.symlinks.mode'
+            mode="$_CFG_LOOKUP_VALUE"
             [[ -n "$cfg" && "$cfg" != "null" ]] && SYMLINKS_CONFIG_ENABLED="$cfg"
             [[ -n "$ws" && "$ws" != "null" ]] && _normalize_symlinks_workspace "$ws"
             if [[ -n "$mode" && "$mode" != "null" ]]; then
