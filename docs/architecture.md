@@ -15,6 +15,8 @@
 
 Claude receives `--dangerously-skip-permissions`; Codex receives `--dangerously-bypass-approvals-and-sandbox`. The container limits the blast radius while the selected coding agent operates autonomously.
 
+The resolved tool version is kept stable for the session by disabling the tools' own updaters: Claude Code gets `DISABLE_AUTOUPDATER=1`, OpenCode gets `OPENCODE_DISABLE_AUTOUPDATE=true`, and Codex 0.156+ gets `-c check_for_update_on_startup=false`. Codex 0.156+ also receives `--no-daemon`; 0.157+ is where the shared background daemon (with its own self-updater) starts automatically. The flag is omitted for shared-server-only modes (`agents`, `queue`, or `--remote`) and for older Codex releases that would reject it.
+
 Multiple sessions can run in parallel. Per-user project naming (`ai-sandbox-${SANDBOX_UID}`) isolates different host UIDs; Claude and Codex sessions for one UID share the same `ai-agent-home` named volume. An OpenCode server is named by UID and workspace path. Generated policy and MCP mount files for a detached server remain in the user's state directory until `oc-sandbox serve stop` removes them.
 
 ## Commands and shared engine
@@ -145,6 +147,8 @@ The sandbox marker is always set. The selected profile's API key and enabled gen
 | Variable | Source | Purpose |
 |---|---|---|
 | `IS_SANDBOX=1` | Hard-coded | Claude Code uses it to permit `--dangerously-skip-permissions` as root; other tools do not consume it |
+| `DISABLE_AUTOUPDATER=1` | Launcher (Claude only) | Stops Claude Code's background auto-update so the resolved version stays fixed for the session |
+| `OPENCODE_DISABLE_AUTOUPDATE=true` | Launcher (OpenCode only) | Stops OpenCode's auto-update check so the resolved version stays fixed for the session |
 | `ANTHROPIC_API_KEY` | Host environment (Claude, if set) | Authenticates Claude without host config |
 | `OPENAI_API_KEY` | Host environment (Codex, if set) | Authenticates Codex without host config |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | Host environment (if non-empty and passthrough enabled) | Configures uppercase-aware proxy clients |

@@ -37,6 +37,10 @@ This isolates `locks/`, `prompt-history.jsonl`, `model.json`, and service metada
 
 On some kernels/filesystems overlayfs rejects a lower directory that contains nested mount points (`EINVAL`). A `$HOME` with bind-mounted subdirectories (for example the home of an already-sandboxed session, with its tool/config cache binds) can hit this; run `--read-home` from a normal host shell, or use Docker, if the launch fails with `Invalid argument`.
 
+## Do the sandboxed tools update themselves?
+
+No. Claude Code receives `DISABLE_AUTOUPDATER=1`, OpenCode receives `OPENCODE_DISABLE_AUTOUPDATE=true`, and Codex 0.156+ receives `--no-daemon -c check_for_update_on_startup=false`. This keeps the version resolved at launch (host mirror or explicit pin) fixed for the session, and keeps Codex's shared background server and its self-updater from outliving the sandbox. Codex releases older than 0.156 do not have `--no-daemon`, so those launches keep their original arguments instead of failing to start.
+
 ## Does the sandbox share package caches with the host?
 
 Yes, by default. Besides the selected tool's own cache (OpenCode's `~/.cache/opencode`), `mounts.language_caches` mounts a curated catalog of well-known host package caches (npm's `~/.npm`, pip/uv/Poetry caches (uv stays XDG-style at `${XDG_CACHE_HOME:-~/.cache}/uv` even on macOS), Cargo's registry/git caches, Go's module/build caches, Gradle, Maven, Composer, Bundler, Playwright browsers, and more), so installs in the sandbox reuse the host's downloads. The default `mounts.language_caches.mode: rw` lets sandbox installs update the host cache; `ro` reuses existing entries without writes. Only directories that already exist on the host are mounted.
