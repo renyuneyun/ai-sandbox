@@ -72,12 +72,12 @@ fi
 # A preset is the strict baseline (the block checks below) plus a set of named
 # relaxations. "strict" relaxes nothing. "daily" (default) relaxes bounded
 # working-tree discards and commit --amend; "relaxed" additionally relaxes
-# reflog-recoverable local history edits. Unknown preset names fall back to
-# strict (no relaxations) as a fail-safe. See docs/configuration.md.
+# local branches/stash/files and history-rewriting rebase. Unknown preset names
+# fall back to strict (no relaxations) as a fail-safe. See docs/configuration.md.
 preset_flags() {
     case "${1:-daily}" in
         daily)   printf 'discard amend' ;;
-        relaxed) printf 'discard amend branch_delete_force tag_force stash_drop clean rm' ;;
+        relaxed) printf 'discard amend branch_delete_force tag_force stash_drop clean rm rebase' ;;
         *)       : ;;  # strict or unknown -> no relaxations
     esac
 }
@@ -123,8 +123,15 @@ fi
 # --- Policy checks ---
 
 case "$subcommand" in
-    push|reset|rebase|filter-branch|filter-repo|config|commit-tree|update-ref|replace|fast-import|prune|symbolic-ref)
+    push|reset|filter-branch|filter-repo|config|commit-tree|update-ref|replace|fast-import|prune|symbolic-ref)
         block "git $subcommand is blocked by ai-sandbox."
+        ;;
+    rebase)
+        # Rewrites local history (old commits stay in the reflog); relaxed only
+        # by "relaxed".
+        if ! has_flag rebase; then
+            block "git rebase is blocked by ai-sandbox."
+        fi
         ;;
     clean)
         # Deletes untracked files (unrecoverable); relaxed only by "relaxed".

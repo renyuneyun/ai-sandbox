@@ -519,7 +519,7 @@ assert_blocked_preset daily "daily: push" push
 assert_blocked_preset daily "daily: config" config
 assert_blocked_preset daily "daily: commit-tree" commit-tree
 
-# relaxed: daily + branch force-delete, tag force, stash drop/clear, clean, rm.
+# relaxed: daily + branch force-delete, tag force, stash drop/clear, clean, rm, rebase.
 assert_allowed_preset relaxed "relaxed: branch -D feature" branch -D feature
 assert_allowed_preset relaxed "relaxed: branch --delete --force feature" branch --delete --force feature
 assert_allowed_preset relaxed "relaxed: branch -df feature" branch -df feature
@@ -529,10 +529,12 @@ assert_allowed_preset relaxed "relaxed: stash drop" stash drop
 assert_allowed_preset relaxed "relaxed: stash clear" stash clear
 assert_allowed_preset relaxed "relaxed: clean -fd" clean -fd
 assert_allowed_preset relaxed "relaxed: rm file.txt" rm file.txt
+assert_allowed_preset relaxed "relaxed: rebase main" rebase main
+assert_allowed_preset relaxed "relaxed: rebase --continue" rebase --continue
+assert_allowed_preset relaxed "relaxed: rebase --abort" rebase --abort
 
 assert_blocked_preset relaxed "relaxed: branch -f main (force-move)" branch -f main
 assert_blocked_preset relaxed "relaxed: reset --hard" reset --hard
-assert_blocked_preset relaxed "relaxed: rebase main" rebase main
 assert_blocked_preset relaxed "relaxed: push" push
 assert_blocked_preset relaxed "relaxed: config" config
 assert_blocked_preset relaxed "relaxed: update-ref" update-ref refs/heads/x HEAD
@@ -541,10 +543,12 @@ assert_blocked_preset relaxed "relaxed: update-ref" update-ref refs/heads/x HEAD
 assert_blocked_preset strict "strict: checkout -- file.txt" checkout -- file.txt
 assert_blocked_preset strict "strict: commit --amend" commit --amend
 assert_blocked_preset strict "strict: restore --worktree file.txt" restore --worktree file.txt
+assert_blocked_preset strict "strict: rebase main" rebase main
 
 # Unknown preset -> strict (fail-safe).
 assert_blocked_preset banana "unknown preset blocks checkout --" checkout -- file.txt
 assert_blocked_preset banana "unknown preset blocks commit --amend" commit --amend
+assert_blocked_preset banana "unknown preset blocks rebase main" rebase main
 
 # User policy still patches the preset baseline: user block wins over daily allow.
 PRESET_PRECEDENCE="$(mktemp)"

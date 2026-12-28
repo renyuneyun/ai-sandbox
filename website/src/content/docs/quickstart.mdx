@@ -54,7 +54,7 @@ The sandbox runs as your host user with your tool config shared, so logins and s
 
 ## Git policy
 
-`git` inside the sandbox is a wrapper. `push`, `reset --hard`, `rebase`, `branch -f`, and history-rewriting plumbing such as `filter-branch` and `update-ref` are refused; `commit`, `add`, `status`, `log`, `fetch`, `merge`, and `branch -d` work. The default `daily` preset allows bounded working-tree discards and `commit --amend`; `--git-preset strict|relaxed` or `git.policy.preset` changes that. See <a href={`${base}configuration/#git-policy`}>Configuration</a> for the full policy.
+`git` inside the sandbox is a wrapper. `push`, `reset --hard`, `branch -f`, and history-rewriting plumbing such as `filter-branch` and `update-ref` are refused; `commit`, `add`, `status`, `log`, `fetch`, `merge`, and `branch -d` work. The default `daily` preset allows bounded working-tree discards and `commit --amend`; `relaxed` additionally allows branch/tag force-delete, `stash drop`, `clean`, `rm`, and `rebase`. `--git-preset strict|relaxed` or `git.policy.preset` changes that. See <a href={`${base}configuration/#git-policy`}>Configuration</a> for the full policy.
 
 ## Other runtimes
 

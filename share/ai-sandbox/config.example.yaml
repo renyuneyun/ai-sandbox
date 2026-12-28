@@ -401,7 +401,7 @@ git:
   # relaxations (git.policy.preset, default "daily").
   #
   #   Strict baseline (always applied unless relaxed):
-  #     push, reset, rebase, filter-branch, filter-repo, config, commit-tree,
+  #     push, reset, filter-branch, filter-repo, config, commit-tree,
   #     update-ref, replace, fast-import, prune, symbolic-ref
   #     reflog expire|delete     notes remove|prune
   #     worktree prune           worktree remove -f|--force
@@ -416,7 +416,7 @@ git:
   #   relaxed relaxations (daily plus):
   #     branch -D|--delete --force            tag -f|--force
   #     stash drop|clear                      clean
-  #     rm (without --cached)
+  #     rm (without --cached)                 rebase
   #
   #   Everything else is allowed.
   policy:

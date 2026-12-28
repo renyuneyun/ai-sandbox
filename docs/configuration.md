@@ -640,9 +640,9 @@ The preset selects a named set of relaxations applied on top of the built-in str
 |---|---|
 | `strict` | none (the full block list below) |
 | `daily` (default) | bounded working-tree discards — `checkout -f`/`--force`/`-- <pathspec>`, `switch --discard-changes`, `restore --worktree`/`-W` — plus `commit --amend`/`--reset-author` |
-| `relaxed` | `daily` plus `branch -D`/`--delete --force`, `tag -f`/`--force`, `stash drop`/`clear`, `clean`, and `rm` (without `--cached`) |
+| `relaxed` | `daily` plus `branch -D`/`--delete --force`, `tag -f`/`--force`, `stash drop`/`clear`, `clean`, `rm` (without `--cached`), and `rebase` |
 
-History/ref rewriting and remote operations stay blocked in every preset: `push`, `reset`, `rebase`, `checkout -B`, `switch -C`/`--force-create`, `branch -f` (force-move), and the plumbing commands. An unknown preset name falls back to `strict` (no relaxations) as a fail-safe.
+Remote operations and ref rewriting stay blocked in every preset: `push`, `reset`, `checkout -B`, `switch -C`/`--force-create`, `branch -f` (force-move), and the plumbing commands. History-rewriting `rebase` is blocked in `strict` and `daily`, and allowed only by `relaxed`. An unknown preset name falls back to `strict` (no relaxations) as a fail-safe.
 
 The preset is selectable per repo (`git.policy.preset`), per invocation (`SANDBOX_GIT_PRESET` env var), or via CLI (`--git-preset`).
 
@@ -701,7 +701,7 @@ The policy is a strict baseline plus a preset's named relaxations (`strict`, `da
 
 **Strict baseline — always applied, in every preset:**
 
-- **Fully blocked subcommands:** `push`, `reset`, `rebase`, `filter-branch`, `filter-repo`, `config`, `commit-tree`, `update-ref`, `replace`, `fast-import`, `prune`, `symbolic-ref`.
+- **Fully blocked subcommands:** `push`, `reset`, `filter-branch`, `filter-repo`, `config`, `commit-tree`, `update-ref`, `replace`, `fast-import`, `prune`, `symbolic-ref`.
 - **Conditionally blocked subcommands:** `reflog expire|delete`, `notes remove|prune`, `worktree prune`, `worktree remove -f|--force` (safe `remove` allowed — git itself refuses to remove a worktree with untracked or modified files unless forced), `remote set-url --push` (an explicit pushurl is exempt from the config-level push rewrite).
 
 `worktree prune` stays fully blocked even though it only deletes admin metadata (under `.git/worktrees`): the sandbox does not mount other host worktrees' directories, so from inside the sandbox prune would consider them stale and delete their admin entries, breaking them on the host.
@@ -715,9 +715,9 @@ The policy is a strict baseline plus a preset's named relaxations (`strict`, `da
 | `branch` | `-f`, `--force` (force-move/reset a branch ref) |
 | `gc` | `--prune` |
 
-**Preset-gated flags** (blocked in `strict`, lifted by the named relaxation):
+**Preset-gated flags and subcommands** (blocked in `strict`, lifted by the named relaxation):
 
-| Flag | Relaxing preset(s) |
+| Operation | Relaxing preset(s) |
 |---|---|
 | `commit --amend`, `commit --reset-author` | `daily`, `relaxed` |
 | `checkout -f`, `checkout --force`, `checkout -- <pathspec>` | `daily`, `relaxed` |
@@ -728,6 +728,7 @@ The policy is a strict baseline plus a preset's named relaxations (`strict`, `da
 | `stash drop`, `stash clear` | `relaxed` |
 | `clean` | `relaxed` |
 | `rm` (without `--cached`) | `relaxed` |
+| `rebase` (all forms, including `--continue`/`--abort`) | `relaxed` |
 
 `git config` is blocked entirely (including reads) because allowing `git config --local` writes would let Claude define an alias like `alias.x = !/usr/bin/git push` that bypasses the wrapper. Use `cat ~/.gitconfig` or `cat .git/config` to read config.
 

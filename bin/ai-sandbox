@@ -37,7 +37,7 @@ OPTIONS:
                                    allows bounded working-tree discards and
                                    commit --amend; strict blocks them; relaxed
                                    additionally allows branch/tag force-delete,
-                                   stash drop, clean, rm.
+                                   stash drop, clean, rm, rebase.
   --runtime <auto|docker|bwrap|seatbelt>
                                    Sandbox backend (default: auto). auto uses
                                    seatbelt on macOS and bwrap, then docker, on

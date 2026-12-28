@@ -60,12 +60,14 @@ Seatbelt 允许读取整个 home（敏感路径列表除外），写入仍以工
 
 ## Git 策略
 
-容器内的 `git` 由包装脚本接管。`push`、`reset --hard`、`rebase`、`branch -f` 以及
+容器内的 `git` 由包装脚本接管。`push`、`reset --hard`、`branch -f` 以及
 `filter-branch`、`update-ref` 等改写历史的命令会被拒绝；`commit`、`add`、`status`、
 `log`、`fetch`、`merge`、`branch -d` 等日常操作可用。
 
-默认预设是 `daily`。可用 `--git-preset strict|relaxed` 或配置项
-`git.policy.preset` 调整，用 `git.policy.allow` / `git.policy.block` 增删具体规则。
+默认预设是 `daily`，允许丢弃工作区改动与 `commit --amend`；`relaxed` 还允许
+强制删除分支/标签、`stash drop`、`clean`、`rm` 以及 `rebase`。可用
+`--git-preset strict|relaxed` 或配置项 `git.policy.preset` 调整，用
+`git.policy.allow` / `git.policy.block` 增删具体规则。
 
 ## 其他运行时
 

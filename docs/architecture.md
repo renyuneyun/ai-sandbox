@@ -187,13 +187,13 @@ The wrapper does **not** strip user-supplied `-c` flags or `GIT_CONFIG_*` env va
 The policy is a strict baseline plus a preset's named relaxations.
 
 **Strict baseline (always applied, in every preset):**
-- **Fully blocked subcommands:** `push`, `reset`, `rebase`, `filter-branch`, `filter-repo`, `config`, `commit-tree`, `update-ref`, `replace`, `fast-import`, `prune`, `symbolic-ref`
+- **Fully blocked subcommands:** `push`, `reset`, `filter-branch`, `filter-repo`, `config`, `commit-tree`, `update-ref`, `replace`, `fast-import`, `prune`, `symbolic-ref`
 - **Conditionally blocked:** `reflog expire|delete`, `notes remove|prune`, `worktree prune`, `worktree remove -f|--force` (safe `remove` allowed: git itself refuses to remove a worktree with untracked or modified files unless forced)
 - **Always-blocked flags:** `checkout -B`, `switch -C|--force-create`, `branch -f|--force` (force-move/reset), `gc --prune`
 
 **Preset-gated relaxations:**
 - `daily`: `commit --amend|--reset-author`, `checkout -f|--force|-- <pathspec>`, `switch --discard-changes|--discard`, `restore --worktree|-W`
-- `relaxed` (daily plus): `branch -D|--delete --force`, `tag -f|--force`, `stash drop|clear`, `clean`, `rm` (without `--cached`)
+- `relaxed` (daily plus): `branch -D|--delete --force`, `tag -f|--force`, `stash drop|clear`, `clean`, `rm` (without `--cached`), `rebase` (all forms, including `--continue`/`--abort`)
 
 `worktree prune` stays blocked even though it only deletes admin metadata: the sandbox does not mount other host worktrees' directories, so from inside the sandbox prune would consider them stale and delete their admin entries under `.git/worktrees`, breaking them on the host.
 
