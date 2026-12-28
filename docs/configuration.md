@@ -90,7 +90,7 @@ mounts:
   language_caches:              # curated language/package-manager caches
     enabled: true               # bool,    default: true
     mode: rw                    # ro|rw,   default: rw - rw lets installs update the host cache
-  android:                      # Android SDK/NDK + tooling dirs
+  android:                      # Android SDK/NDK + tooling dirs and the emulator console token
     enabled: true               # bool,    default: true - only existing dirs are mounted
     mode: rw                    # ro|rw,   default: rw - rw lets sdkmanager/Gradle install components
   xdg_cache:                    # whole XDG cache root (~/.cache), separate switch
@@ -313,6 +313,16 @@ opencode:
   version: "2"        # or a full version like "2.0.18"
 ```
 
+### Tool auto-update
+
+The launcher disables each tool's own updater so the resolved version (host mirror, version pin, or npm default) is what runs for the whole session:
+
+- **Claude Code** gets `DISABLE_AUTOUPDATER=1`. The background update check is skipped; the version pinned or mirrored at launch stays in effect.
+- **OpenCode** gets `OPENCODE_DISABLE_AUTOUPDATE=true` (honored by both v1 and v2), which also skips its update check.
+- **Codex** 0.156+ gets `--no-daemon` and `-c check_for_update_on_startup=false`; 0.157+ is where the shared background daemon starts automatically. `--no-daemon` keeps that server from outliving the sandbox and prevents its separate self-updater from replacing the pinned CLI; `check_for_update_on_startup=false` skips the startup update prompt. It is omitted when you invoke the shared-server-only modes (`codex agents`, `codex queue`, or `--remote`), which reject it. Codex releases older than 0.156 do not have `--no-daemon`, so the launcher leaves their arguments unchanged rather than failing to start.
+
+These are sandbox policies, not configurable knobs.
+
 ### OpenCode v2 concurrency
 
 The launcher passes `--standalone` to v2, so each TUI starts a private server instead of connecting to the managed background service on a fixed loopback port. v1 keeps the managed service, so concurrent v1 TUIs join the same server. `oc-sandbox serve start|stop|attach` supports both v1 and v2: v2 runs `@opencode/cli serve` (web UI and API always on; `--headless` is accepted as a no-op), takes its password from `OPENCODE_PASSWORD` or `OPENCODE_SERVER_PASSWORD` (or `--server-password-file <FILE>`), is health-checked at `/api/info`, attaches a TUI with `opencode --server <url>`, and links browsers/apps via `opencode pair`.
@@ -510,8 +520,11 @@ The SDK and NDK are mounted at their **host paths** (not under `${SANDBOX_HOME}`
 - `~/.android` — AVD metadata, `debug.keystore`, adb keys, and SDK-manager state.
 - `~/.gradle` — the whole Gradle user home: wrapper distributions, artifact caches, native libraries, daemon and worker state, auto-provisioned toolchain JDKs, notifications, and temp files. The Android mount is applied before the language catalog, so when `mounts.language_caches` is enabled its nested `~/.gradle/caches` mount keeps its own mode. If the catalog is disabled, the caches still come along with the Gradle home.
 - `~/.konan` — Kotlin/Native compiler and dependency cache.
+- `~/.emulator_console_auth_token` — the emulator console auth token, as a single file.
 
-Seatbelt has no mounts; it grants writes at the real host paths instead. When Android tooling is detected (an SDK/NDK or one of the tooling dirs) and `mode: rw`, it grants the whole `~/.gradle` user home plus `~/Library/Caches/TemporaryItems` for the emulator's staging files. A plain macOS host and `mode: ro` get none of those broader grants.
+The console token is the one dotfile that is not a directory. The emulator reads it from `$HOME/.emulator_console_auth_token` (`System::getHomeDirectory()` in the emulator's `console_auth.cpp`), and `adb emu …` builds its `auth <token>` command from the same location (`adb_get_homedir_path()` in adb's `client/console.cpp`). Both resolve the `HOME` environment variable. Inside Docker and the default bwrap home layer `$HOME` is a different directory, so without the passthrough a sandboxed `adb emu kill` / `adb emu geo fix` sends **no** auth command and the host emulator rejects the connection with `KO: missing authentication token`. The launcher therefore mounts the token file at `${SANDBOX_HOME}/.emulator_console_auth_token` (its sandbox-home path on Docker, the real host home under bwrap) so both sides share one token. Only the file is shared, never the whole host home. The file is mounted when it exists; a host that has never started the emulator has no token to share and gets no mount (the emulator creates it on its first console connection, 96 random bits base64-encoded, mode `0600`, and `mode: rw` lets it do so from inside the sandbox). A path that exists but is not a regular file is reported and left unmounted: Docker would turn a missing bind source into a root-owned directory stub at that path, and an emulator that cannot read its token disables the console entirely. If that happens, remove the stub and let the emulator recreate the file.
+
+Seatbelt has no mounts; it grants writes at the real host paths instead. When Android tooling is detected (an SDK/NDK or one of the tooling dirs) and `mode: rw`, it grants the whole `~/.gradle` user home, `~/Library/Caches/TemporaryItems` for the emulator's staging files, and the `~/.emulator_console_auth_token` file itself. A plain macOS host and `mode: ro` get none of those broader grants; the token needs no grant under `mode: ro` because reads are open and nothing may write it.
 
 A custom `ANDROID_USER_HOME`/`GRADLE_USER_HOME` is not auto-detected; add it with `mounts.extra`. Running the Android emulator or accessing USB devices inside Docker/bwrap is out of scope: neither backend provides `/dev/kvm` or USB passthrough. The host-native Seatbelt backend grants the emulator's staging dir so it can run there; otherwise build and deploy to a device from the host (or use `adb` over TCP where reachable). Docker's `node:22-bookworm` image does not include a JDK or Gradle; install a JDK into the persistent sandbox volume (and use the project's Gradle wrapper) or use the host-native `bwrap`/`seatbelt` backend, which reuses the host's JDK.
 

@@ -37,6 +37,10 @@ This isolates `locks/`, `prompt-history.jsonl`, `model.json`, and service metada
 
 On some kernels/filesystems overlayfs rejects a lower directory that contains nested mount points (`EINVAL`). A `$HOME` with bind-mounted subdirectories (for example the home of an already-sandboxed session, with its tool/config cache binds) can hit this; run `--read-home` from a normal host shell, or use Docker, if the launch fails with `Invalid argument`.
 
+## Do the sandboxed tools update themselves?
+
+No. Claude Code receives `DISABLE_AUTOUPDATER=1`, OpenCode receives `OPENCODE_DISABLE_AUTOUPDATE=true`, and Codex 0.156+ receives `--no-daemon -c check_for_update_on_startup=false`. This keeps the version resolved at launch (host mirror or explicit pin) fixed for the session, and keeps Codex's shared background server and its self-updater from outliving the sandbox. Codex releases older than 0.156 do not have `--no-daemon`, so those launches keep their original arguments instead of failing to start.
+
 ## Does the sandbox share package caches with the host?
 
 Yes, by default. Besides the selected tool's own cache (OpenCode's `~/.cache/opencode`), `mounts.language_caches` mounts a curated catalog of well-known host package caches (npm's `~/.npm`, pip/uv/Poetry caches (uv stays XDG-style at `${XDG_CACHE_HOME:-~/.cache}/uv` even on macOS), Cargo's registry/git caches, Go's module/build caches, Gradle, Maven, Composer, Bundler, Playwright browsers, and more), so installs in the sandbox reuse the host's downloads. The default `mounts.language_caches.mode: rw` lets sandbox installs update the host cache; `ro` reuses existing entries without writes. Only directories that already exist on the host are mounted.
@@ -76,5 +80,7 @@ Caveats: if you already define `developer_instructions` in `~/.codex/config.toml
 ## Does the sandbox see my Android SDK and AVDs?
 
 Yes, by default. `mounts.android` locates the SDK from `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the Android Studio defaults (`~/Android/Sdk`, or `~/Library/Android/sdk` on macOS), or the common system locations (`/opt/android-sdk`, `/usr/lib/android-sdk`), mounts the SDK and a separately installed NDK at their host paths, and exports `ANDROID_HOME`/`ANDROID_SDK_ROOT` and `ANDROID_NDK_HOME`/`ANDROID_NDK_ROOT` inside the sandbox. It also shares `~/.android` (AVDs, debug keystore, adb keys), `~/.gradle/wrapper/dists`, and `~/.konan`. Only existing directories are mounted.
+
+It also shares the emulator console auth token, `~/.emulator_console_auth_token` (a file, mounted when it exists). The running emulator reads the token from your home, and `adb emu …` reads the same name from the sandbox's `$HOME`; without the passthrough a sandboxed `adb emu kill`, `adb emu geo fix`, or `adb emu avd name` sends no `auth` command and the emulator answers `KO: missing authentication token`. Sharing the one file makes console commands work from inside the sandbox. Only that file is shared — never the rest of your home — and it appears automatically the first time the emulator starts.
 
 The default `mode: rw` lets Gradle/`sdkmanager` update the shared SDK and tooling; set `mounts.android.mode: ro` (or `SANDBOX_ANDROID_MODE=ro`) to reuse the host installation without writes, or `mounts.android.enabled: false` (or `SANDBOX_ANDROID_ENABLED=false`) to keep it out of the sandbox. The emulator and USB devices are not available inside Docker/bwrap (no `/dev/kvm` or USB passthrough); run them on the host, or use the host-native Seatbelt runtime on macOS.

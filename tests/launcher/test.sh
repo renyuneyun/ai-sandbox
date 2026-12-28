@@ -472,7 +472,22 @@ reset_profile_context() {
     unset XDG_STATE_HOME
     unset ANTHROPIC_API_KEY OPENAI_API_KEY
     unset CLI_TOOL_VERSION CLI_RESOLVED_TOOL
+    unset TOOL_USER_ARGS
 }
+
+# Feature gates probe the resolved tool version before passing new flags.
+if declare -F version_ge >/dev/null; then
+    if version_ge "0.157.0" "0.157.0"; then ok "version_ge: equal versions pass"; else bad "version_ge: equal versions pass"; fi
+    if version_ge "1.2.3" "0.157.0"; then ok "version_ge: newer major passes"; else bad "version_ge: newer major passes"; fi
+    if version_ge "0.158.0" "0.157.0"; then ok "version_ge: newer minor passes"; else bad "version_ge: newer minor passes"; fi
+    if version_ge "0.156.9" "0.157.0"; then bad "version_ge: older version rejected"; else ok "version_ge: older version rejected"; fi
+    if version_ge "0.100.0" "0.157.0"; then bad "version_ge: much older version rejected"; else ok "version_ge: much older version rejected"; fi
+    if version_ge "v0.160.0" "0.157.0"; then ok "version_ge: leading v accepted"; else bad "version_ge: leading v accepted"; fi
+    if version_ge "latest" "0.157.0"; then ok "version_ge: dist-tag treated as current"; else bad "version_ge: dist-tag treated as current"; fi
+    if version_ge "" "0.157.0"; then ok "version_ge: empty version treated as current"; else bad "version_ge: empty version treated as current"; fi
+else
+    bad "version_ge function exists"
+fi
 
 reset_profile_context
 CLAUDE_VERSION=2.1.152
@@ -482,8 +497,9 @@ configure_tool claude
 assert_eq "profile Claude: package" "@anthropic-ai/claude-code@2.1.152" "$TOOL_PACKAGE"
 assert_eq "profile Claude: autonomy flag" "--dangerously-skip-permissions" "${TOOL_DEFAULT_ARGS[0]}"
 assert_eq "profile Claude: two mounts" "4" "${#TOOL_VOLUME_ARGS[@]}"
-assert_eq "profile Claude: only one API key pair" "2" "${#TOOL_ENV_ARGS[@]}"
-assert_eq "profile Claude: API key name" "ANTHROPIC_API_KEY=anthropic-secret" "${TOOL_ENV_ARGS[1]}"
+assert_eq "profile Claude: two env argument pairs" "4" "${#TOOL_ENV_ARGS[@]}"
+assert_eq "profile Claude: auto-update disabled" "DISABLE_AUTOUPDATER=1" "${TOOL_ENV_ARGS[1]}"
+assert_eq "profile Claude: API key name" "ANTHROPIC_API_KEY=anthropic-secret" "${TOOL_ENV_ARGS[3]}"
 
 reset_profile_context
 CODEX_VERSION=1.2.3
@@ -492,10 +508,41 @@ OPENAI_API_KEY=openai-secret
 configure_tool codex
 assert_eq "profile Codex: package" "@openai/codex@1.2.3" "$TOOL_PACKAGE"
 assert_eq "profile Codex: autonomy flag" "--dangerously-bypass-approvals-and-sandbox" "${TOOL_DEFAULT_ARGS[0]}"
+assert_eq "profile Codex: daemon disabled" "--no-daemon" "${TOOL_DEFAULT_ARGS[1]}"
+assert_eq "profile Codex: startup update check disabled" "check_for_update_on_startup=false" "${TOOL_DEFAULT_ARGS[3]}"
 assert_eq "profile Codex: one mount" "2" "${#TOOL_VOLUME_ARGS[@]}"
 assert_eq "profile Codex: mount destination" "$HOME/.codex:$SANDBOX_HOME/.codex" "${TOOL_VOLUME_ARGS[1]}"
 assert_eq "profile Codex: only one API key pair" "2" "${#TOOL_ENV_ARGS[@]}"
 assert_eq "profile Codex: API key name" "OPENAI_API_KEY=openai-secret" "${TOOL_ENV_ARGS[1]}"
+
+reset_profile_context
+CODEX_VERSION=0.155.9
+configure_tool codex
+assert_eq "profile Codex: pre-daemon-flag version keeps autonomy flag only" "1" "${#TOOL_DEFAULT_ARGS[@]}"
+
+reset_profile_context
+CODEX_VERSION=0.156.0
+configure_tool codex
+assert_eq "profile Codex: first daemon-flag version gets it" "--no-daemon" "${TOOL_DEFAULT_ARGS[1]}"
+
+reset_profile_context
+CODEX_VERSION=latest
+configure_tool codex
+assert_eq "profile Codex: latest keeps daemon flag" "--no-daemon" "${TOOL_DEFAULT_ARGS[1]}"
+assert_eq "profile Codex: latest package" "@openai/codex@latest" "$TOOL_PACKAGE"
+
+reset_profile_context
+CODEX_VERSION=0.160.0
+TOOL_USER_ARGS=(agents)
+configure_tool codex
+assert_eq "profile Codex: agents mode omits daemon flag" "3" "${#TOOL_DEFAULT_ARGS[@]}"
+assert_eq "profile Codex: agents mode keeps update check off" "check_for_update_on_startup=false" "${TOOL_DEFAULT_ARGS[2]}"
+
+reset_profile_context
+CODEX_VERSION=0.160.0
+TOOL_USER_ARGS=(--remote ws://localhost:3999)
+configure_tool codex
+assert_eq "profile Codex: remote mode omits daemon flag" "3" "${#TOOL_DEFAULT_ARGS[@]}"
 
 reset_profile_context
 CODEX_CONFIG_PASSTHROUGH=false
@@ -554,7 +601,8 @@ assert_eq "profile OpenCode: config mount destination" "$HOME/.config/opencode:$
 assert_eq "profile OpenCode: data mount destination" "$HOME/.local/share/opencode:$SANDBOX_HOME/.local/share/opencode" "${TOOL_VOLUME_ARGS[3]}"
 assert_eq "profile OpenCode: cache mount destination" "$HOME/.cache/opencode:$SANDBOX_HOME/.cache/opencode" "${TOOL_VOLUME_ARGS[5]}"
 assert_eq "profile OpenCode: state mount destination" "$HOME/.local/state/opencode:$SANDBOX_HOME/.local/state/opencode" "${TOOL_VOLUME_ARGS[7]}"
-assert_eq "profile OpenCode: two API key pairs" "4" "${#TOOL_ENV_ARGS[@]}"
+assert_eq "profile OpenCode: two API keys plus auto-update" "6" "${#TOOL_ENV_ARGS[@]}"
+assert_eq "profile OpenCode: auto-update disabled" "OPENCODE_DISABLE_AUTOUPDATE=true" "${TOOL_ENV_ARGS[1]}"
 [[ "$(printf '<%s>' "${TOOL_ENV_ARGS[@]}")" == *"<ANTHROPIC_API_KEY=anthropic-secret>"* &&
    "$(printf '<%s>' "${TOOL_ENV_ARGS[@]}")" == *"<OPENAI_API_KEY=openai-secret>"* ]] &&
   ok "profile OpenCode: both API key names forwarded" ||
@@ -569,7 +617,7 @@ assert_eq "profile OpenCode: v2 package" "@opencode/cli@2.0.18" "$TOOL_PACKAGE"
 assert_eq "profile OpenCode: v2 autonomy flag" "--auto" "${TOOL_DEFAULT_ARGS[0]}"
 assert_eq "profile OpenCode: v2 standalone flag" "--standalone" "${TOOL_DEFAULT_ARGS[1]}"
 assert_eq "profile OpenCode: v2 four mounts" "8" "${#TOOL_VOLUME_ARGS[@]}"
-assert_eq "profile OpenCode: v2 two API key pairs" "4" "${#TOOL_ENV_ARGS[@]}"
+assert_eq "profile OpenCode: v2 three env pairs" "6" "${#TOOL_ENV_ARGS[@]}"
 
 reset_profile_context
 OPENCODE_VERSION=latest
@@ -793,7 +841,7 @@ CAPTURED_JOINED="$(printf '<%s>' "${CAPTURED_DOCKER_ARGS[@]}")"
 [[ "$CAPTURED_JOINED" == *"<@openai/codex"* ]] &&
   ok "integration: Codex package reaches Docker" ||
   bad "integration: Codex package reaches Docker ($CAPTURED_JOINED)"
-[[ "$CAPTURED_JOINED" == *"<--dangerously-bypass-approvals-and-sandbox><-c><developer_instructions="*"<--model><gpt test><resume>"* ]] &&
+[[ "$CAPTURED_JOINED" == *"<--dangerously-bypass-approvals-and-sandbox><--no-daemon><-c><check_for_update_on_startup=false><-c><developer_instructions="*"<--model><gpt test><resume>"* ]] &&
   ok "integration: defaults and sandbox instructions precede exact passthrough args" ||
   bad "integration: passthrough ordering ($CAPTURED_JOINED)"
 [[ "$CAPTURED_JOINED" == *"<-v><"*":/etc/ai-sandbox/environment.md:ro>"* ]] &&
@@ -813,6 +861,9 @@ CAPTURED_JOINED="$(printf '<%s>' "${CAPTURED_DOCKER_ARGS[@]}")"
 [[ "$CAPTURED_JOINED" == *"<--auto><--standalone><--model><test model><resume>"* ]] &&
   ok "integration: OpenCode defaults precede exact passthrough args" ||
   bad "integration: OpenCode passthrough ordering ($CAPTURED_JOINED)"
+[[ "$CAPTURED_JOINED" == *"<-e><OPENCODE_DISABLE_AUTOUPDATE=true>"* ]] &&
+  ok "integration: OpenCode auto-update disabled reaches Docker" ||
+  bad "integration: OpenCode auto-update disabled missing ($CAPTURED_JOINED)"
 [[ "$CAPTURED_JOINED" == *'OPENCODE_CONFIG_CONTENT={"instructions":["/etc/ai-sandbox/environment-brief.md"]}'* &&
    "$CAPTURED_JOINED" == *":/etc/ai-sandbox/environment-brief.md:ro"* ]] &&
   ok "integration: OpenCode receives the brief (not the full note) as instructions" ||
@@ -826,6 +877,9 @@ CAPTURED_JOINED="$(printf '<%s>' "${CAPTURED_DOCKER_ARGS[@]}")"
 [[ "$CAPTURED_JOINED" == *"<@anthropic-ai/claude-code"*"<--dangerously-skip-permissions>"* ]] &&
   ok "integration: default invocation remains Claude" ||
   bad "integration: default invocation remains Claude ($CAPTURED_JOINED)"
+[[ "$CAPTURED_JOINED" == *"<-e><DISABLE_AUTOUPDATER=1>"* ]] &&
+  ok "integration: Claude auto-update disabled reaches Docker" ||
+  bad "integration: Claude auto-update disabled missing ($CAPTURED_JOINED)"
 [[ "$CAPTURED_JOINED" == *"<--append-system-prompt>"*"Read /etc/ai-sandbox/environment.md"* ]] &&
   ok "integration: Claude gets the sandbox brief as an appended system prompt" ||
   bad "integration: Claude sandbox prompt missing ($CAPTURED_JOINED)"
@@ -1653,6 +1707,119 @@ ANDROID_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
 [[ "$ANDROID_JOINED" == *"<-v><$ANDROID_DIR/home/.gradle:/home/tester/.gradle:ro>"* ]] &&
   ok "android: mode ro applies to the Gradle home too" ||
   bad "android: mode ro Gradle home ($ANDROID_JOINED)"
+
+# The emulator console auth token is a *file* the emulator reads from the host
+# home while a sandboxed `adb emu ...` reads it from the sandbox home. It is
+# mounted at the conventional sandbox-home path when it exists, and is not
+# invented on the host when it does not (a host that never ran the emulator has
+# nothing to share).
+HOME="$ANDROID_DIR/home"
+rm -f "$HOME/.emulator_console_auth_token"
+reset_auto_mounts
+SANDBOX_ANDROID_ENABLED=true
+SANDBOX_ANDROID_MODE=rw
+configure_auto_mounts
+ANDROID_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$ANDROID_JOINED" != *".emulator_console_auth_token"* ]] &&
+  ok "android: missing console token is not mounted or created" ||
+  bad "android: missing console token handled ($ANDROID_JOINED)"
+[[ ! -e "$HOME/.emulator_console_auth_token" ]] &&
+  ok "android: missing console token is not created on the host" ||
+  bad "android: missing console token created on the host"
+
+printf 'host-token-value' > "$HOME/.emulator_console_auth_token"
+chmod 600 "$HOME/.emulator_console_auth_token"
+reset_auto_mounts
+SANDBOX_ANDROID_ENABLED=true
+SANDBOX_ANDROID_MODE=rw
+configure_auto_mounts
+ANDROID_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$ANDROID_JOINED" == *"<-v><$ANDROID_DIR/home/.emulator_console_auth_token:/home/tester/.emulator_console_auth_token:rw>"* ]] &&
+  ok "android: console token mounted rw at the sandbox home" ||
+  bad "android: console token mount ($ANDROID_JOINED)"
+[[ "$ANDROID_JOINED" != *"$ANDROID_DIR/home:$ANDROID_DIR/home"* ]] &&
+  ok "android: console token does not widen to the whole host home" ||
+  bad "android: console token widened the host home ($ANDROID_JOINED)"
+assert_eq "android: token makes five mounts" "10" "${#EXTRA_MOUNT_VOLUME_ARGS[@]}"
+
+# One spec serves all three backends: Docker mounts it at the sandbox home, and
+# bwrap rewrites that path to the real host home (so the sandboxed `adb` and the
+# host emulator read the same file); Seatbelt derives its write grant from the
+# host side.
+reset_auto_mounts
+RUNTIME=bwrap
+BWRAP_HOME="$HOME"
+SANDBOX_ANDROID_ENABLED=true
+SANDBOX_ANDROID_MODE=rw
+configure_auto_mounts
+bwrap_translate_mounts "${EXTRA_MOUNT_VOLUME_ARGS[@]}"
+BWRAP_JOINED="$(printf '<%s>' "${BWRAP_MOUNT_ARGS[@]}")"
+[[ "$BWRAP_JOINED" == *"<--bind><$HOME/.emulator_console_auth_token><$HOME/.emulator_console_auth_token>"* ]] &&
+  ok "android: bwrap binds the token at the real home path" ||
+  bad "android: bwrap console token path ($BWRAP_JOINED)"
+unset BWRAP_HOME
+RUNTIME=docker
+
+# Read-only mode shares the token read-only as well, matching every other
+# Android leaf in that mode.
+reset_auto_mounts
+SANDBOX_ANDROID_ENABLED=true
+SANDBOX_ANDROID_MODE=ro
+configure_auto_mounts
+ANDROID_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$ANDROID_JOINED" == *"<-v><$ANDROID_DIR/home/.emulator_console_auth_token:/home/tester/.emulator_console_auth_token:ro>"* ]] &&
+  ok "android: console token follows mode ro" ||
+  bad "android: console token mode ro ($ANDROID_JOINED)"
+SANDBOX_ANDROID_MODE=rw
+rm -f "$HOME/.emulator_console_auth_token"
+
+# Under bwrap --read-home HOME is the real home, so the token is already visible
+# and a second bind would be redundant (and would target a symlink destination).
+printf 'host-token-value' > "$HOME/.emulator_console_auth_token"
+reset_auto_mounts
+RUNTIME=bwrap
+READ_HOME=true
+SANDBOX_ANDROID_ENABLED=true
+SANDBOX_ANDROID_MODE=rw
+configure_auto_mounts
+BWRAP_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$BWRAP_JOINED" != *".emulator_console_auth_token"* ]] &&
+  ok "android: read-home bwrap does not duplicate the visible token bind" ||
+  bad "android: read-home token duplicate ($BWRAP_JOINED)"
+READ_HOME=false
+RUNTIME=docker
+
+# A symlinked token (a dotfiles manager keeping it outside the home) still gets
+# one bind: bwrap resolves the source to its physical file.
+mv "$HOME/.emulator_console_auth_token" "$ANDROID_DIR/dotfiles-token"
+ln -s "$ANDROID_DIR/dotfiles-token" "$HOME/.emulator_console_auth_token"
+reset_auto_mounts
+SANDBOX_ANDROID_ENABLED=true
+SANDBOX_ANDROID_MODE=rw
+configure_auto_mounts
+ANDROID_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$ANDROID_JOINED" == *"<-v><$HOME/.emulator_console_auth_token:/home/tester/.emulator_console_auth_token:rw>"* ]] &&
+  ok "android: a symlinked console token still gets one bind" ||
+  bad "android: symlinked console token ($ANDROID_JOINED)"
+rm -f "$HOME/.emulator_console_auth_token"
+
+# A bind of a missing source makes Docker create a root-owned *directory* stub on
+# the host (which would then silently break the emulator console for good), so a
+# token path that is not a regular file is reported and never mounted.
+rm -f "$HOME/.emulator_console_auth_token"
+mkdir -p "$HOME/.emulator_console_auth_token"
+reset_auto_mounts
+SANDBOX_ANDROID_ENABLED=true
+SANDBOX_ANDROID_MODE=rw
+configure_auto_mounts 2>"$ANDROID_DIR/stub.err"
+ANDROID_JOINED="$(printf '<%s>' "${EXTRA_MOUNT_VOLUME_ARGS[@]}")"
+[[ "$ANDROID_JOINED" != *".emulator_console_auth_token"* ]] &&
+  ok "android: a directory in place of the token is not mounted" ||
+  bad "android: token directory stub mounted ($ANDROID_JOINED)"
+grep -q "not a regular file" "$ANDROID_DIR/stub.err" &&
+  ok "android: a directory in place of the token warns" ||
+  bad "android: token directory stub warning missing"
+rm -rf "$HOME/.emulator_console_auth_token"
 
 # Enabled=off and the mounts master switch both disable it.
 reset_auto_mounts

@@ -352,6 +352,21 @@ _android_ndk_dir() {
   return 1
 }
 
+# Absolute path of the emulator console auth token on the host. The emulator
+# creates and reads it at `System::getHomeDirectory()/.emulator_console_auth_token`
+# (console_auth.cpp), and `adb emu ...` builds its `auth` command from
+# `adb_get_homedir_path()/.emulator_console_auth_token` (adb client/console.cpp).
+# Both resolve the HOME environment variable, so on every host the file lives at
+# $HOME/.emulator_console_auth_token. Inside the sandbox HOME is a different
+# (Docker, default bwrap) or overlay-copied (bwrap --read-home) directory, so
+# without a passthrough `adb emu` sends no auth command and the host emulator
+# rejects the connection. The path is returned whether or not the file exists:
+# Seatbelt grants it so a sandboxed emulator can create it on first use.
+_android_console_token_path() {
+  [[ -n "${HOME:-}" ]] || return 1
+  printf '%s/.emulator_console_auth_token' "$HOME"
+}
+
 # Resolve the Android passthrough knobs. On by default: a host with no Android
 # dirs simply gets nothing, while an Android development host gets its SDK and
 # build caches without extra configuration.
@@ -366,11 +381,34 @@ resolve_android() {
   return 0
 }
 
+# Add the emulator console token bind at its conventional sandbox-home path.
+# Under bwrap HOME is the real home with --read-home, so the token is already
+# visible there and the bind would be both redundant and unsafe (bwrap refuses to
+# mount over a destination that is a symlink inside the namespace, e.g. a dotfile
+# manager's ~/.emulator_console_auth_token -> ~/.config/...). The same guard the
+# symlink detectors use covers that case; a symlinked source is otherwise fine
+# because both Docker and bwrap resolve the source to its physical file.
+_add_android_token_mount() {  # PATH MODE
+  _already_visible_in_sandbox "$1" && return 0
+  _auto_add_mount "$1" "${SANDBOX_HOME}/.emulator_console_auth_token" "$2"
+}
+
 # Mount the detected SDK/NDK at their host paths and the Android tooling dirs at
 # their conventional sandbox-home locations, and export the paths the tools
 # look for so a build works without local.properties.
+#
+# The emulator console auth token is shared too when it exists: the emulator
+# reads it from the host home, while `adb emu ...` reads it from the sandbox
+# HOME (a different directory under Docker and the default bwrap home layer), so
+# a sandboxed `adb emu kill` / `geo fix` only authenticates when both sides see
+# one file. It is a single file at its conventional sandbox-home path, never the
+# whole host home. The file appears when the emulator first starts, so a host
+# that runs the emulator has one; a host that never ran it has nothing to share
+# and gets no mount. A leftover token does *not* by itself mark Android tooling
+# as present: Seatbelt's broad Gradle/emulator grants stay tied to the tooling
+# dirs, not to one small file.
 detect_android_mounts() {
-  local sdk ndk rel
+  local sdk ndk rel token
   sdk="$(_android_sdk_dir)" || sdk=""
   if [[ -n "$sdk" ]]; then
     _auto_add_mount "$sdk" "$sdk" "$ANDROID_MODE"
@@ -383,12 +421,25 @@ detect_android_mounts() {
     AUTO_ENV_ARGS+=(-e "ANDROID_NDK_HOME=$ndk" -e "ANDROID_NDK_ROOT=$ndk")
     ANDROID_PRESENT=true
   fi
-  [[ -n "${HOME:-}" ]] || return 0
-  for rel in .android .gradle .konan; do
-    [[ -d "$HOME/$rel" ]] || continue
-    _auto_add_mount "$HOME/$rel" "${SANDBOX_HOME}/$rel" "$ANDROID_MODE"
-    ANDROID_PRESENT=true
-  done
+  if [[ -n "${HOME:-}" ]]; then
+    for rel in .android .gradle .konan; do
+      [[ -d "$HOME/$rel" ]] || continue
+      _auto_add_mount "$HOME/$rel" "${SANDBOX_HOME}/$rel" "$ANDROID_MODE"
+      ANDROID_PRESENT=true
+    done
+  fi
+  token="$(_android_console_token_path)" || token=""
+  if [[ -n "$token" ]]; then
+    if [[ -f "$token" ]]; then
+      _add_android_token_mount "$token" "$ANDROID_MODE"
+    elif [[ -e "$token" ]]; then
+      # A bind of a missing source makes Docker create a root-owned *directory*
+      # stub at the host path, and the emulator then cannot read or create its
+      # token file (the console stops authenticating entirely). Tell the user how
+      # to recover instead of silently mounting or propagating the stub.
+      warn_msg "$token exists but is not a regular file; the emulator console will not work until it is a file (remove it and restart the emulator to regenerate the token)"
+    fi
+  fi
   return 0
 }
 

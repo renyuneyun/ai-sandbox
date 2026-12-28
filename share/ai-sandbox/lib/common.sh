@@ -343,6 +343,35 @@ resolve_version() {  # ENV_NAME YQ_PATH DEFAULT
   resolve "$env_name" "$yq_path" "$default"
 }
 
+# Return 0 when VERSION is at least MINIMUM (numeric dotted comparison). Accepts
+# an optional leading "v" and ignores a pre-release/build suffix. A value that
+# does not start with a digit (empty, or a dist-tag such as "latest") is treated
+# as a current/newest release, so feature probes default to "supported".
+version_ge() {  # VERSION MINIMUM
+  local have="${1#v}" need="${2#v}" i h n
+  case "$have" in
+    [0-9]*) ;;
+    *) return 0 ;;
+  esac
+  local IFS=.
+  local -a have_parts need_parts
+  have_parts=($have)
+  need_parts=($need)
+  for i in 0 1 2; do
+    h="${have_parts[$i]:-0}"
+    n="${need_parts[$i]:-0}"
+    h="${h%%[!0-9]*}"
+    n="${n%%[!0-9]*}"
+    h="${h:-0}"
+    n="${n:-0}"
+    h=$((10#$h))
+    n=$((10#$n))
+    if ((h > n)); then return 0; fi
+    if ((h < n)); then return 1; fi
+  done
+  return 0
+}
+
 launcher_error() {
   if [[ -n "$PROGRESS_ACTIVE" ]]; then
     progress_stop
@@ -606,6 +635,9 @@ configure_tool() {
       version="$(resolve_version CLAUDE_VERSION .claude.version "$(detect_host_version claude)")"
       TOOL_PACKAGE="@anthropic-ai/claude-code${version:+@${version}}"
       TOOL_DEFAULT_ARGS=(--dangerously-skip-permissions)
+      # The sandbox pins/mirrors the host CLI version, so an in-container
+      # auto-update would silently change the agent mid-session.
+      TOOL_ENV_ARGS+=(-e DISABLE_AUTOUPDATER=1)
 
       if [[ -n "${CLI_CLAUDE_CONFIG_PASSTHROUGH:-}" ]]; then
         CLAUDE_CONFIG_PASSTHROUGH="$CLI_CLAUDE_CONFIG_PASSTHROUGH"
@@ -628,6 +660,26 @@ configure_tool() {
       version="$(resolve_version CODEX_VERSION .codex.version "$(detect_host_version codex)")"
       TOOL_PACKAGE="@openai/codex${version:+@${version}}"
       TOOL_DEFAULT_ARGS=(--dangerously-bypass-approvals-and-sandbox)
+      # Codex >= 0.156 supports --no-daemon, and >= 0.157 auto-starts a shared
+      # background daemon (with its own self-updater) that would outlive the
+      # session and bypass the pinned version. Keep the session private and the
+      # startup update check off. Older CLIs reject the flag, so only pass it
+      # when the resolved version supports it (an unpinned/latest package
+      # does). `codex agents`, `queue`, and explicit `--remote` modes require
+      # the shared server and reject --no-daemon, so honor those explicit
+      # invocations.
+      if version_ge "$version" 0.156.0; then
+        local codex_shared=false codex_arg
+        for codex_arg in ${TOOL_USER_ARGS[@]+"${TOOL_USER_ARGS[@]}"}; do
+          case "$codex_arg" in
+            agents|queue|--remote|--remote=*) codex_shared=true ;;
+          esac
+        done
+        if [[ "$codex_shared" != "true" ]]; then
+          TOOL_DEFAULT_ARGS+=(--no-daemon)
+        fi
+        TOOL_DEFAULT_ARGS+=(-c check_for_update_on_startup=false)
+      fi
 
       if [[ -n "${CLI_CODEX_CONFIG_PASSTHROUGH:-}" ]]; then
         CODEX_CONFIG_PASSTHROUGH="$CLI_CODEX_CONFIG_PASSTHROUGH"
@@ -659,6 +711,9 @@ configure_tool() {
           TOOL_DEFAULT_ARGS=(--auto --standalone)
           ;;
       esac
+      # The sandbox mirrors/pins the host version; an in-container auto-update
+      # would silently change the agent mid-session. v1 and v2 both honor this.
+      TOOL_ENV_ARGS+=(-e OPENCODE_DISABLE_AUTOUPDATE=true)
 
       if [[ -n "${CLI_OPENCODE_CONFIG_PASSTHROUGH:-}" ]]; then
         OPENCODE_CONFIG_PASSTHROUGH="$CLI_OPENCODE_CONFIG_PASSTHROUGH"
