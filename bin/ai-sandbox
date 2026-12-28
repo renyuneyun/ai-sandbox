@@ -28,65 +28,72 @@ USAGE:
   ai-sandbox [OPTIONS] [WORKSPACE] [-- TOOL_ARGS...]
 
 OPTIONS:
-  --tool <claude|codex|opencode>  Which tool to run (default: claude). Append
-                                  @version to pin it, e.g. --tool opencode@2.5.0.
-  --allow-local-git                Block only git push; allow other local git
-                                  operations (the git local-override mode).
-  --git-preset <strict|daily|relaxed>
-                                   Git policy preset (default: daily). daily
-                                   allows bounded working-tree discards and
-                                   commit --amend; strict blocks them; relaxed
-                                   additionally allows branch/tag force-delete,
-                                   stash drop, clean, rm, rebase.
-  --git-allow <ERE>                Append an allow rule to the git policy
-                                   (repeatable; same syntax as git.policy.allow).
-  --git-block <ERE>                Append a block rule to the git policy
-                                   (repeatable; same syntax as git.policy.block).
-  --git-identity-name <NAME>       Override git author/committer name for this run.
-  --git-identity-email <EMAIL>     Override git author/committer email for this run.
-  --no-git-host-config             Do not mount host ~/.gitconfig or ~/.config/git.
-  --runtime <auto|docker|bwrap|seatbelt>
-                                   Sandbox backend (default: auto). auto uses
-                                   seatbelt on macOS and bwrap, then docker, on
-                                   Linux. bwrap and seatbelt run the host's own
-                                   toolchain; Docker re-acquires it in an image.
-  --read-home                      bwrap only: make the whole real home
-                                   readable. Writes go to a per-session overlay
-                                   under the workspace state dir (discarded at
-                                   exit; kept for inspection when it captured
-                                   writes). Default: off.
-  --mount <HOST[:SANDBOX_PATH[:MODE]]>
-                                   Extra host path to make available in the
-                                   sandbox (repeatable). MODE defaults to ro;
-                                   use :rw to allow writes. A ",symlinks=N"
-                                   suffix sets that mount's symlink scan depth
-                                   (0 = off); ",symlinks_mode=ro|rw" sets the
-                                   mode for targets discovered by the scans.
-                                   Same grammar as mounts.extra in the config.
-  --auto-symlinks-mode <ro|rw>     Mode for auto-detected symlink targets
-                                   (default: ro; overrides SANDBOX_AUTO_SYMLINKS_MODE
-                                   and mounts.auto.symlinks.mode).
-  --browser                        Enable host browser automation (Playwright MCP).
-  --no-browser                     Disable browser automation even if configured.
-  --browser-url <URL>              Browser MCP endpoint (default:
-                                   http://localhost:8931/mcp).
-  --deny <PATH>                    Add a path to the secret deny list (repeatable;
-                                   applies to bwrap/seatbelt).
-  --no-mounts                      Disable all extra and auto mounts.
-  --no-language-caches             Do not share host language/package caches.
-  --no-android                     Disable Android SDK/tooling mounts.
-  --xdg-cache                      Share the whole XDG cache root (~/.cache).
-  --no-xdg-cache                   Do not share the XDG cache root.
-  --no-git-worktree                Disable linked-worktree/submodule git-dir mounts.
-  --no-auto-symlinks               Disable automatic symlink-target mounts.
-  --no-claude-config               Do not mount host Claude config/data.
-  --no-codex-config                Do not mount host Codex config.
-  --no-opencode-config             Do not mount host OpenCode config.
-  --no-opencode-data               Do not mount host OpenCode data.
-  --no-opencode-cache              Do not mount host OpenCode cache.
-  --no-opencode-state              Do not mount host OpenCode state.
-  -h, --help                       Show this help and exit.
-  -V, --version                    Show the version and exit.
+  General:
+    --tool <claude|codex|opencode>  Which tool to run (default: claude). Append
+                                    @version to pin it, e.g. --tool opencode@2.5.0.
+    --runtime <auto|docker|bwrap|seatbelt>
+                                    Sandbox backend (default: auto). auto uses
+                                    seatbelt on macOS and bwrap, then docker, on
+                                    Linux. bwrap and seatbelt run the host's own
+                                    toolchain; Docker re-acquires it in an image.
+    --read-home                     bwrap only: make the whole real home
+                                    readable. Writes go to a per-session overlay
+                                    under the workspace state dir (discarded at
+                                    exit; kept for inspection when it captured
+                                    writes). Default: off.
+    --mount <HOST[:SANDBOX_PATH[:MODE]]>
+                                    Extra host path to make available in the
+                                    sandbox (repeatable). MODE defaults to ro;
+                                    use :rw to allow writes. A ",symlinks=N"
+                                    suffix sets that mount's symlink scan depth
+                                    (0 = off); ",symlinks_mode=ro|rw" sets the
+                                    mode for targets discovered by the scans.
+                                    Same grammar as mounts.extra in the config.
+    --auto-symlinks-mode <ro|rw>    Mode for auto-detected symlink targets
+                                    (default: ro; overrides SANDBOX_AUTO_SYMLINKS_MODE
+                                    and mounts.auto.symlinks.mode).
+    -h, --help                      Show this help and exit.
+    -V, --version                   Show the version and exit.
+
+  Git policy and identity:
+    --allow-local-git               Block only git push; allow other local git
+                                    operations (the git local-override mode).
+    --git-preset <strict|daily|relaxed>
+                                    Git policy preset (default: daily). daily
+                                    allows bounded working-tree discards and
+                                    commit --amend; strict blocks them; relaxed
+                                    additionally allows branch/tag force-delete,
+                                    stash drop, clean, rm, rebase.
+    --git-allow <ERE>               Append an allow rule to the git policy
+                                    (repeatable; same syntax as git.policy.allow).
+    --git-block <ERE>               Append a block rule to the git policy
+                                    (repeatable; same syntax as git.policy.block).
+    --git-identity-name <NAME>      Override git author/committer name for this run.
+    --git-identity-email <EMAIL>    Override git author/committer email for this run.
+    --no-git-host-config            Do not mount host ~/.gitconfig or ~/.config/git.
+
+  Browser and privacy:
+    --browser                       Enable host browser automation (Playwright MCP).
+    --no-browser                    Disable browser automation even if configured.
+    --browser-url <URL>             Browser MCP endpoint (default:
+                                    http://localhost:8931/mcp).
+    --deny <PATH>                   Add a path to the secret deny list (repeatable;
+                                    applies to bwrap/seatbelt).
+
+  Mounts, caches, and passthrough:
+    --no-mounts                     Disable all extra and auto mounts.
+    --no-language-caches            Do not share host language/package caches.
+    --no-android                    Disable Android SDK/tooling mounts.
+    --xdg-cache                     Share the whole XDG cache root (~/.cache).
+    --no-xdg-cache                  Do not share the XDG cache root.
+    --no-git-worktree               Disable linked-worktree/submodule git-dir mounts.
+    --no-auto-symlinks              Disable automatic symlink-target mounts.
+    --no-claude-config              Do not mount host Claude config/data.
+    --no-codex-config               Do not mount host Codex config.
+    --no-opencode-config            Do not mount host OpenCode config.
+    --no-opencode-data              Do not mount host OpenCode data.
+    --no-opencode-cache             Do not mount host OpenCode cache.
+    --no-opencode-state             Do not mount host OpenCode state.
 
 ARGUMENTS:
   WORKSPACE   Directory to sandbox (defaults to the current directory).

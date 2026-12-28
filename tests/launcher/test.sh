@@ -345,6 +345,10 @@ HELP_OUT="$(print_help)"
    "$HELP_OUT" == *"--no-opencode-state"* ]] &&
   ok "help: one-off override options documented" ||
   bad "help: one-off override options documented"
+[[ "$HELP_OUT" == *"  General:"* && "$HELP_OUT" == *"  Git policy and identity:"* &&
+   "$HELP_OUT" == *"  Browser and privacy:"* && "$HELP_OUT" == *"  Mounts, caches, and passthrough:"* ]] &&
+  ok "help: options are categorised" ||
+  bad "help: options are categorised"
 
 # --help must print usage on stdout, exit 0, and never reach docker.
 HELP_DIR="$(mktemp -d)"

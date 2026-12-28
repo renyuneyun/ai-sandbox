@@ -32,6 +32,10 @@ help_out="$(bash "$LAUNCHER" --help 2>&1)"
 [[ "$help_out" == *"--git-allow"* && "$help_out" == *"--no-mounts"* && "$help_out" == *"--openchamber-bin"* &&
    "$help_out" == *"--openchamber-data-dir"* ]] &&
   ok "help: oc-sandbox lists one-off override options" || bad "help: oc-sandbox one-off override options"
+[[ "$help_out" == *"  General:"* && "$help_out" == *"  Git policy and identity:"* &&
+   "$help_out" == *"  Browser and privacy:"* && "$help_out" == *"  Mounts, caches, and passthrough:"* &&
+   "$help_out" == *"  OpenCode server:"* && "$help_out" == *"  OpenChamber UI:"* ]] &&
+  ok "help: oc-sandbox options are categorised" || bad "help: oc-sandbox options are categorised"
 comp="$(cat "$ROOT/share/ai-sandbox/completions/oc-sandbox.bash")"
 [[ "$comp" == *"seatbelt"* && "$comp" == *"auto"* ]] &&
   ok "completion: oc-sandbox bash lists every runtime" || bad "completion: oc-sandbox runtime list"

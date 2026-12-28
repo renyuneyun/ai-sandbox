@@ -27,70 +27,81 @@ USAGE:
   oc-sandbox list                  List this user's servers (alias: ls)
 
 OPTIONS:
-  --tool <opencode[@version]>      OpenCode only (optional; other tools are
-                                   refused with a pointer to ai-sandbox).
-  --allow-local-git                Block only git push (the git local-override
-                                   mode).
-  --git-preset <strict|daily|relaxed>
-                                   Git policy preset (default: daily).
-  --git-allow <ERE>                Append a git policy allow rule (repeatable).
-  --git-block <ERE>                Append a git policy block rule (repeatable).
-  --git-identity-name <NAME>       Override git author/committer name.
-  --git-identity-email <EMAIL>     Override git author/committer email.
-  --no-git-host-config             Do not mount host git config.
-  --runtime <auto|docker|bwrap|seatbelt>
-                                   Sandbox backend (default: auto; see
-                                   ai-sandbox --help).
-  --read-home                      bwrap only: make the whole real home readable
-                                   (per-session writes under the workspace state
-                                   dir, discarded at exit; kept for inspection
-                                   when it captured writes).
-  --mount <HOST[:CONTAINER[:FLAGS]]>
-                                   Extra sandbox path (repeatable; :rw to write;
-                                   also accepts symlinks=N and
-                                   symlinks_mode=ro|rw pseudo-flags).
-  --auto-symlinks-mode <ro|rw>     Mode for auto-detected symlink targets
-                                   (default: ro; overrides
-                                   SANDBOX_AUTO_SYMLINKS_MODE and
-                                   mounts.auto.symlinks.mode).
-  --browser, --no-browser          Enable/disable host browser automation.
-  --browser-url <URL>              Browser MCP endpoint.
-  --deny <PATH>                    Add a secret deny path (repeatable;
-                                   applies to bwrap/seatbelt).
-  --no-mounts                      Disable all extra and auto mounts.
-  --no-language-caches             Do not share host language/package caches.
-  --no-android                     Disable Android SDK/tooling mounts.
-  --xdg-cache, --no-xdg-cache      Enable/disable the whole XDG cache root (~/.cache).
-  --no-git-worktree                Disable linked-worktree/submodule git-dir mounts.
-  --no-auto-symlinks               Disable automatic symlink-target mounts.
-  --no-claude-config               Do not mount host Claude config/data.
-  --no-codex-config                Do not mount host Codex config.
-  --no-opencode-config             Do not mount host OpenCode config.
-  --no-opencode-data               Do not mount host OpenCode data.
-  --no-opencode-cache              Do not mount host OpenCode cache.
-  --no-opencode-state              Do not mount host OpenCode state.
-  --hostname <ADDRESS|all|lo>      Server bind address (default: all / 0.0.0.0).
-  --port <PORT>                    Server port (default: 4096).
-  --headless                       API-only server (OpenCode v1 only; no-op v2).
-  --ui-port <PORT>                 openchamber only: UI port (default 3000/free).
-  --ui-host <ADDRESS|all|lo>       openchamber only: UI bind (default all).
-  --openchamber-mode <auto|cli|app>
-                                   openchamber only: which UI to run. auto
-                                   (default) prefers the openchamber CLI and
-                                   falls back to the macOS OpenChamber.app
-                                   desktop app, with a warning.
-  --openchamber-bin <PATH>         openchamber only: OpenChamber CLI binary.
-  --openchamber-app <PATH>         openchamber only: OpenChamber.app executable.
-  --openchamber-data-dir <DIR>     openchamber only: OpenChamber data directory.
-  --server-password-file <FILE>    read the OpenCode server password from FILE
-                                   instead of the environment (see PASSWORDS).
-  --ui-password-file <FILE>        openchamber only: read the OpenChamber UI
-                                   password from FILE instead of the
-                                   environment (see PASSWORDS).
-  --keep-server                    openchamber stop only: stop the UI, keep the
-                                   server running.
-  -h, --help                       Show this help and exit.
-  -V, --version                    Show the version and exit.
+  General:
+    --tool <opencode[@version]>     OpenCode only (optional; other tools are
+                                    refused with a pointer to ai-sandbox).
+    --runtime <auto|docker|bwrap|seatbelt>
+                                    Sandbox backend (default: auto; see
+                                    ai-sandbox --help).
+    --read-home                     bwrap only: make the whole real home readable
+                                    (per-session writes under the workspace state
+                                    dir, discarded at exit; kept for inspection
+                                    when it captured writes).
+    --mount <HOST[:CONTAINER[:FLAGS]]>
+                                    Extra sandbox path (repeatable; :rw to write;
+                                    also accepts symlinks=N and
+                                    symlinks_mode=ro|rw pseudo-flags).
+    --auto-symlinks-mode <ro|rw>    Mode for auto-detected symlink targets
+                                    (default: ro; overrides
+                                    SANDBOX_AUTO_SYMLINKS_MODE and
+                                    mounts.auto.symlinks.mode).
+    -h, --help                      Show this help and exit.
+    -V, --version                   Show the version and exit.
+
+  Git policy and identity:
+    --allow-local-git               Block only git push (the git local-override
+                                    mode).
+    --git-preset <strict|daily|relaxed>
+                                    Git policy preset (default: daily).
+    --git-allow <ERE>               Append a git policy allow rule (repeatable).
+    --git-block <ERE>               Append a git policy block rule (repeatable).
+    --git-identity-name <NAME>      Override git author/committer name.
+    --git-identity-email <EMAIL>    Override git author/committer email.
+    --no-git-host-config            Do not mount host git config.
+
+  Browser and privacy:
+    --browser, --no-browser         Enable/disable host browser automation.
+    --browser-url <URL>             Browser MCP endpoint.
+    --deny <PATH>                   Add a secret deny path (repeatable;
+                                    applies to bwrap/seatbelt).
+
+  Mounts, caches, and passthrough:
+    --no-mounts                     Disable all extra and auto mounts.
+    --no-language-caches            Do not share host language/package caches.
+    --no-android                    Disable Android SDK/tooling mounts.
+    --xdg-cache, --no-xdg-cache     Enable/disable the whole XDG cache root (~/.cache).
+    --no-git-worktree               Disable linked-worktree/submodule git-dir mounts.
+    --no-auto-symlinks              Disable automatic symlink-target mounts.
+    --no-claude-config              Do not mount host Claude config/data.
+    --no-codex-config               Do not mount host Codex config.
+    --no-opencode-config            Do not mount host OpenCode config.
+    --no-opencode-data              Do not mount host OpenCode data.
+    --no-opencode-cache             Do not mount host OpenCode cache.
+    --no-opencode-state             Do not mount host OpenCode state.
+
+  OpenCode server:
+    --hostname <ADDRESS|all|lo>     Server bind address (default: all / 0.0.0.0).
+    --port <PORT>                   Server port (default: 4096).
+    --headless                      API-only server (OpenCode v1 only; no-op v2).
+    --server-password-file <FILE>   read the OpenCode server password from FILE
+                                    instead of the environment (see PASSWORDS).
+
+  OpenChamber UI:
+    --ui-port <PORT>                openchamber only: UI port (default 3000/free).
+    --ui-host <ADDRESS|all|lo>      openchamber only: UI bind (default all).
+    --openchamber-mode <auto|cli|app>
+                                    openchamber only: which UI to run. auto
+                                    (default) prefers the openchamber CLI and
+                                    falls back to the macOS OpenChamber.app
+                                    desktop app, with a warning.
+    --openchamber-bin <PATH>        openchamber only: OpenChamber CLI binary.
+    --openchamber-app <PATH>        openchamber only: OpenChamber.app executable.
+    --openchamber-data-dir <DIR>    openchamber only: OpenChamber data directory.
+    --ui-password-file <FILE>       openchamber only: read the OpenChamber UI
+                                    password from FILE instead of the
+                                    environment (see PASSWORDS).
+    --keep-server                   openchamber stop only: stop the UI, keep the
+                                    server running.
 
 PASSWORDS:
   Server: OPENCODE_PASSWORD (preferred by OpenCode v2), or
