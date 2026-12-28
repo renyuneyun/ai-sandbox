@@ -66,8 +66,9 @@ Seatbelt 允许读取整个 home（敏感路径列表除外），写入仍以工
 
 默认预设是 `daily`，允许丢弃工作区改动与 `commit --amend`；`relaxed` 还允许
 强制删除分支/标签、`stash drop`、`clean`、`rm` 以及 `rebase`。可用
-`--git-preset strict|relaxed` 或配置项 `git.policy.preset` 调整，用
-`git.policy.allow` / `git.policy.block` 增删具体规则。
+`--git-preset strict|relaxed` 或配置项 `git.policy.preset` 调整，也可用可重复的
+`--git-allow` / `--git-block` 正则为单次运行增删具体规则；配置项
+`git.policy.allow` / `git.policy.block` 同样可用。更多一次性命令行覆盖见配置页。
 
 ## 其他运行时
 

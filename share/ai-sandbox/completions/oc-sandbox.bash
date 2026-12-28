@@ -34,6 +34,14 @@ _oc_sandbox() {
             COMPREPLY=($(compgen -W "ro rw" -- "$cur"))
             return 0
             ;;
+        --deny|--openchamber-bin|--openchamber-app)
+            COMPREPLY=($(compgen -f -- "$cur"))
+            return 0
+            ;;
+        --openchamber-data-dir)
+            COMPREPLY=($(compgen -d -- "$cur"))
+            return 0
+            ;;
         --server-password-file|--ui-password-file)
             COMPREPLY=($(compgen -f -- "$cur"))
             return 0
@@ -53,7 +61,7 @@ _oc_sandbox() {
 
     if [[ "${COMP_WORDS[1]:-}" == serve ]]; then
         if [[ "$cur" == -* ]]; then
-            COMPREPLY=($(compgen -W "-h --help --tool --git-preset --hostname --port --headless --server-password-file --allow-local-git --runtime --read-home --mount --auto-symlinks-mode" -- "$cur"))
+            COMPREPLY=($(compgen -W "-h --help --tool --git-preset --git-allow --git-block --git-identity-name --git-identity-email --no-git-host-config --hostname --port --headless --server-password-file --allow-local-git --runtime --read-home --mount --auto-symlinks-mode --browser --no-browser --browser-url --deny --no-mounts --no-language-caches --no-android --xdg-cache --no-xdg-cache --no-git-worktree --no-auto-symlinks --no-claude-config --no-codex-config --no-opencode-config --no-opencode-data --no-opencode-cache --no-opencode-state" -- "$cur"))
         else
             COMPREPLY=($(compgen -d -- "$cur"))
         fi
@@ -62,7 +70,7 @@ _oc_sandbox() {
 
     if [[ "${COMP_WORDS[1]:-}" == openchamber ]]; then
         if [[ "$cur" == -* ]]; then
-            COMPREPLY=($(compgen -W "-h --help --tool --git-preset --hostname --port --ui-port --ui-host --openchamber-mode --server-password-file --ui-password-file --keep-server --allow-local-git --runtime --read-home --mount --auto-symlinks-mode" -- "$cur"))
+            COMPREPLY=($(compgen -W "-h --help --tool --git-preset --git-allow --git-block --git-identity-name --git-identity-email --no-git-host-config --hostname --port --ui-port --ui-host --openchamber-mode --openchamber-bin --openchamber-app --openchamber-data-dir --server-password-file --ui-password-file --keep-server --allow-local-git --runtime --read-home --mount --auto-symlinks-mode --browser --no-browser --browser-url --deny --no-mounts --no-language-caches --no-android --xdg-cache --no-xdg-cache --no-git-worktree --no-auto-symlinks --no-claude-config --no-codex-config --no-opencode-config --no-opencode-data --no-opencode-cache --no-opencode-state" -- "$cur"))
         else
             COMPREPLY=($(compgen -d -- "$cur"))
         fi

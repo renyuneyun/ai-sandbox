@@ -112,7 +112,7 @@ Improving network isolation is a planned future goal. The current focus is on fi
 
 ### On-host browser service (optional)
 
-A selected agent does not get a browser inside the container. Instead, browser automation is served *from the host*: a Playwright MCP server (the `playwright-mcp` package, shipped as the systemd user unit `ai-sandbox-playwright.service`) listens on `127.0.0.1` on the host. Because the container uses host networking, the agent reaches it at `http://127.0.0.1:<port>/mcp`. The browser runs on the host as the host user, is headed by default (the user sees and can interact with it), and is only launched when the agent first drives a `browser_*` tool. The launcher wires this up when `browser.enabled` is true: it passes `PLAYWRIGHT_MCP_URL`, and for Claude registers the remote MCP server via a generated read-only `--mcp-config` mounted at `/etc/ai-sandbox/mcp-config.json`. No state from the sandbox reaches the browser. The unit's launcher (`/usr/share/ai-sandbox/playwright-mcp`; `install.sh` places it under `<prefix>/share/ai-sandbox`, `/usr/local` by default) picks a browser and detects the display (Wayland vs X11): it prefers an existing *system* browser (chromium/chrome, then firefox) so the user's normal profile/logins are used — no Playwright browser build is downloaded in that case — and falls back to Playwright's own bundled chromium (auto-installed on first need) when no usable system browser is present. The unit is bound to the graphical session (`After=`/`PartOf=`/`WantedBy=graphical-session.target`): it starts once the desktop session and its display sockets exist and stops with it, so the launcher normally sees a live display when it starts; if it starts before one exists it exits and the unit retries.
+A selected agent does not get a browser inside the container. Instead, browser automation is served *from the host*: a Playwright MCP server (the `playwright-mcp` package, shipped as the systemd user unit `ai-sandbox-playwright.service`) listens on `127.0.0.1` on the host. Because the container uses host networking, the agent reaches it at `http://127.0.0.1:<port>/mcp`. The browser runs on the host as the host user, is headed by default (the user sees and can interact with it), and is only launched when the agent first drives a `browser_*` tool. The launcher wires this up when `browser.enabled` is true (or CLI `--browser`): it passes `PLAYWRIGHT_MCP_URL`, and for Claude registers the remote MCP server via a generated read-only `--mcp-config` mounted at `/etc/ai-sandbox/mcp-config.json`. No state from the sandbox reaches the browser. The unit's launcher (`/usr/share/ai-sandbox/playwright-mcp`; `install.sh` places it under `<prefix>/share/ai-sandbox`, `/usr/local` by default) picks a browser and detects the display (Wayland vs X11): it prefers an existing *system* browser (chromium/chrome, then firefox) so the user's normal profile/logins are used — no Playwright browser build is downloaded in that case — and falls back to Playwright's own bundled chromium (auto-installed on first need) when no usable system browser is present. The unit is bound to the graphical session (`After=`/`PartOf=`/`WantedBy=graphical-session.target`): it starts once the desktop session and its display sockets exist and stops with it, so the launcher normally sees a live display when it starts; if it starts before one exists it exits and the unit retries.
 
 ### OpenChamber UI (optional)
 
@@ -168,7 +168,7 @@ When `SANDBOX_UID=0` the entrypoint skips user and group creation and does not c
 
 ## Git config inheritance
 
-The host user's `~/.gitconfig` and `~/.config/git/` are bind-mounted into the container at the corresponding paths under `$SANDBOX_HOME`, read-only. Mounts are conditional: if the host path does not exist, the mount is skipped (git uses defaults). Read-only prevents the selected coding agent from modifying the host's git config.
+The host user's `~/.gitconfig` and `~/.config/git/` are bind-mounted into the container at the corresponding paths under `$SANDBOX_HOME`, read-only. Mounts are conditional: if the host path does not exist, the mount is skipped (git uses defaults). Set `git.host_config_passthrough: false` or pass `--no-git-host-config` to skip them for one invocation. Read-only prevents the selected coding agent from modifying the host's git config.
 
 Git config precedence is system < global, so a user's `~/.gitconfig` could override `core.sshCommand` set via `git config --system`. This is acceptable because `git push` is blocked at the wrapper level (see below), and the threat model is accidental damage, not adversarial bypass.
 
@@ -184,7 +184,7 @@ The wrapper does **not** strip user-supplied `-c` flags or `GIT_CONFIG_*` env va
 
 ### Blocked operations
 
-The policy is a strict baseline plus a preset's named relaxations.
+The policy is a strict baseline plus a preset's named relaxations. Repeatable CLI flags `--git-allow` / `--git-block` append one-off rules to the generated policy file alongside the env/config lists.
 
 **Strict baseline (always applied, in every preset):**
 - **Fully blocked subcommands:** `push`, `reset`, `filter-branch`, `filter-repo`, `config`, `commit-tree`, `update-ref`, `replace`, `fast-import`, `prune`, `symbolic-ref`

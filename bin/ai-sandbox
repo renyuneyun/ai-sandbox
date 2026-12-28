@@ -38,6 +38,13 @@ OPTIONS:
                                    commit --amend; strict blocks them; relaxed
                                    additionally allows branch/tag force-delete,
                                    stash drop, clean, rm, rebase.
+  --git-allow <ERE>                Append an allow rule to the git policy
+                                   (repeatable; same syntax as git.policy.allow).
+  --git-block <ERE>                Append a block rule to the git policy
+                                   (repeatable; same syntax as git.policy.block).
+  --git-identity-name <NAME>       Override git author/committer name for this run.
+  --git-identity-email <EMAIL>     Override git author/committer email for this run.
+  --no-git-host-config             Do not mount host ~/.gitconfig or ~/.config/git.
   --runtime <auto|docker|bwrap|seatbelt>
                                    Sandbox backend (default: auto). auto uses
                                    seatbelt on macOS and bwrap, then docker, on
@@ -59,6 +66,25 @@ OPTIONS:
   --auto-symlinks-mode <ro|rw>     Mode for auto-detected symlink targets
                                    (default: ro; overrides SANDBOX_AUTO_SYMLINKS_MODE
                                    and mounts.auto.symlinks.mode).
+  --browser                        Enable host browser automation (Playwright MCP).
+  --no-browser                     Disable browser automation even if configured.
+  --browser-url <URL>              Browser MCP endpoint (default:
+                                   http://localhost:8931/mcp).
+  --deny <PATH>                    Add a path to the secret deny list (repeatable;
+                                   applies to bwrap/seatbelt).
+  --no-mounts                      Disable all extra and auto mounts.
+  --no-language-caches             Do not share host language/package caches.
+  --no-android                     Disable Android SDK/tooling mounts.
+  --xdg-cache                      Share the whole XDG cache root (~/.cache).
+  --no-xdg-cache                   Do not share the XDG cache root.
+  --no-git-worktree                Disable linked-worktree/submodule git-dir mounts.
+  --no-auto-symlinks               Disable automatic symlink-target mounts.
+  --no-claude-config               Do not mount host Claude config/data.
+  --no-codex-config                Do not mount host Codex config.
+  --no-opencode-config             Do not mount host OpenCode config.
+  --no-opencode-data               Do not mount host OpenCode data.
+  --no-opencode-cache              Do not mount host OpenCode cache.
+  --no-opencode-state              Do not mount host OpenCode state.
   -h, --help                       Show this help and exit.
   -V, --version                    Show the version and exit.
 
@@ -156,6 +182,26 @@ parse_launcher_args() {
   CLI_TOOL_VERSION=""
   CLI_ALLOW_LOCAL_GIT=""
   CLI_GIT_PRESET=""
+  CLI_GIT_ALLOW=()
+  CLI_GIT_BLOCK=()
+  CLI_GIT_IDENTITY_NAME=""
+  CLI_GIT_IDENTITY_EMAIL=""
+  CLI_GIT_HOST_CONFIG_PASSTHROUGH=""
+  CLI_BROWSER=""
+  CLI_BROWSER_MCP_URL=""
+  CLI_DENY=()
+  CLI_MOUNTS_ENABLED=""
+  CLI_LANGUAGE_CACHES_ENABLED=""
+  CLI_ANDROID_ENABLED=""
+  CLI_XDG_CACHE_ENABLED=""
+  CLI_AUTO_GIT_WORKTREE=""
+  CLI_AUTO_SYMLINKS=""
+  CLI_CLAUDE_CONFIG_PASSTHROUGH=""
+  CLI_CODEX_CONFIG_PASSTHROUGH=""
+  CLI_OPENCODE_CONFIG_PASSTHROUGH=""
+  CLI_OPENCODE_DATA_PASSTHROUGH=""
+  CLI_OPENCODE_CACHE_PASSTHROUGH=""
+  CLI_OPENCODE_STATE_PASSTHROUGH=""
   CLI_RUNTIME=""
   CLI_READ_HOME=""
   CLI_AUTO_SYMLINKS_MODE=""
@@ -171,7 +217,9 @@ parse_launcher_args() {
   local _asb_args=()
   while (($#)); do
     case "$1" in
-      --tool=*|--git-preset=*|--runtime=*|--mount=*|--auto-symlinks-mode=*)
+      --tool=*|--git-preset=*|--runtime=*|--mount=*|--auto-symlinks-mode=*|\
+      --git-allow=*|--git-block=*|--git-identity-name=*|--git-identity-email=*|\
+      --browser-url=*|--deny=*)
         _asb_args+=("${1%%=*}" "${1#*=}")
         ;;
       *)
@@ -203,6 +251,100 @@ parse_launcher_args() {
         (($# >= 2)) || { launcher_error "--git-preset requires a preset name (strict, daily, or relaxed)"; return; }
         CLI_GIT_PRESET="$2"
         shift 2
+        ;;
+      --git-allow)
+        (($# >= 2)) && [[ -n "$2" ]] || { launcher_error "--git-allow requires a non-empty regex pattern"; return; }
+        CLI_GIT_ALLOW+=("$2")
+        shift 2
+        ;;
+      --git-block)
+        (($# >= 2)) && [[ -n "$2" ]] || { launcher_error "--git-block requires a non-empty regex pattern"; return; }
+        CLI_GIT_BLOCK+=("$2")
+        shift 2
+        ;;
+      --git-identity-name)
+        (($# >= 2)) && [[ -n "$2" ]] || { launcher_error "--git-identity-name requires a non-empty NAME"; return; }
+        CLI_GIT_IDENTITY_NAME="$2"
+        shift 2
+        ;;
+      --git-identity-email)
+        (($# >= 2)) && [[ -n "$2" ]] || { launcher_error "--git-identity-email requires a non-empty EMAIL"; return; }
+        CLI_GIT_IDENTITY_EMAIL="$2"
+        shift 2
+        ;;
+      --no-git-host-config)
+        CLI_GIT_HOST_CONFIG_PASSTHROUGH=false
+        shift
+        ;;
+      --browser)
+        CLI_BROWSER=true
+        shift
+        ;;
+      --no-browser)
+        CLI_BROWSER=false
+        shift
+        ;;
+      --browser-url)
+        (($# >= 2)) && [[ -n "$2" ]] || { launcher_error "--browser-url requires a URL"; return; }
+        CLI_BROWSER_MCP_URL="$2"
+        shift 2
+        ;;
+      --deny)
+        (($# >= 2)) && [[ -n "$2" ]] || { launcher_error "--deny requires a non-empty PATH"; return; }
+        CLI_DENY+=("$2")
+        shift 2
+        ;;
+      --no-mounts)
+        CLI_MOUNTS_ENABLED=false
+        shift
+        ;;
+      --no-language-caches)
+        CLI_LANGUAGE_CACHES_ENABLED=false
+        shift
+        ;;
+      --no-android)
+        CLI_ANDROID_ENABLED=false
+        shift
+        ;;
+      --xdg-cache)
+        CLI_XDG_CACHE_ENABLED=true
+        shift
+        ;;
+      --no-xdg-cache)
+        CLI_XDG_CACHE_ENABLED=false
+        shift
+        ;;
+      --no-git-worktree)
+        CLI_AUTO_GIT_WORKTREE=false
+        shift
+        ;;
+      --no-auto-symlinks)
+        CLI_AUTO_SYMLINKS=false
+        shift
+        ;;
+      --no-claude-config)
+        CLI_CLAUDE_CONFIG_PASSTHROUGH=false
+        shift
+        ;;
+      --no-codex-config)
+        CLI_CODEX_CONFIG_PASSTHROUGH=false
+        shift
+        ;;
+      --no-opencode-config)
+        CLI_OPENCODE_CONFIG_PASSTHROUGH=false
+        shift
+        ;;
+      --no-opencode-data)
+        CLI_OPENCODE_DATA_PASSTHROUGH=false
+        shift
+        ;;
+      --no-opencode-cache)
+        CLI_OPENCODE_CACHE_PASSTHROUGH=false
+        shift
+        ;;
+      --no-opencode-state)
+        CLI_OPENCODE_STATE_PASSTHROUGH=false
+        shift
         ;;
       --runtime)
         (($# >= 2)) || { launcher_error "--runtime requires auto, docker, bwrap or seatbelt"; return; }
@@ -320,14 +462,14 @@ if runtime_is_host "$RUNTIME"; then
   if [[ "$RUNTIME" == bwrap ]]; then
     bwrap_available || exit 2
     SANDBOX_BWRAP_PASSTHROUGH="$(resolve_list SANDBOX_BWRAP_PASSTHROUGH .bwrap.passthrough)"
-    SANDBOX_BWRAP_DENY="$(resolve_list SANDBOX_BWRAP_DENY .bwrap.deny)"
+    SANDBOX_BWRAP_DENY="$(resolve_deny_list SANDBOX_BWRAP_DENY .bwrap.deny)"
     progress_stop
     info_block "Launching $(tool_display_name "$SELECTED_TOOL")" \
       "Sandbox:   bwrap (host binary, private home layer)" \
       "Workspace: $WORKSPACE_DIR" >&2
   else
     seatbelt_available || exit 2
-    SANDBOX_SEATBELT_DENY="$(resolve_list SANDBOX_SEATBELT_DENY .seatbelt.deny)"
+    SANDBOX_SEATBELT_DENY="$(resolve_deny_list SANDBOX_SEATBELT_DENY .seatbelt.deny)"
     progress_stop
     info_block "Launching $(tool_display_name "$SELECTED_TOOL")" \
       "Sandbox:   seatbelt (host binary, workspace write lockdown)" \

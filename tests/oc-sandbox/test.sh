@@ -29,6 +29,9 @@ out="$(bash "$LAUNCHER" --version 2>&1)"
 help_out="$(bash "$LAUNCHER" --help 2>&1)"
 [[ "$help_out" == *"auto|docker|bwrap|seatbelt"* ]] &&
   ok "help: oc-sandbox lists every runtime" || bad "help: oc-sandbox runtime list"
+[[ "$help_out" == *"--git-allow"* && "$help_out" == *"--no-mounts"* && "$help_out" == *"--openchamber-bin"* &&
+   "$help_out" == *"--openchamber-data-dir"* ]] &&
+  ok "help: oc-sandbox lists one-off override options" || bad "help: oc-sandbox one-off override options"
 comp="$(cat "$ROOT/share/ai-sandbox/completions/oc-sandbox.bash")"
 [[ "$comp" == *"seatbelt"* && "$comp" == *"auto"* ]] &&
   ok "completion: oc-sandbox bash lists every runtime" || bad "completion: oc-sandbox runtime list"
@@ -60,6 +63,51 @@ parse_oc_args openchamber start --auto-symlinks-mode=ro /ws
 [[ "${CLI_AUTO_SYMLINKS_MODE:-}" == ro ]] && ok "parse: openchamber --auto-symlinks-mode equals form" || bad "parse: openchamber --auto-symlinks-mode equals form (got '${CLI_AUTO_SYMLINKS_MODE:-}')"
 if parse_oc_args serve start --auto-symlinks-mode >/dev/null 2>&1; then bad "parse: missing --auto-symlinks-mode value"; else ok "parse: missing --auto-symlinks-mode value"; fi
 if parse_oc_args serve start --auto-symlinks-mode banana >/dev/null 2>&1; then bad "parse: invalid --auto-symlinks-mode value"; else ok "parse: invalid --auto-symlinks-mode value"; fi
+parse_oc_args serve start --deny /secret/one --deny=/secret/two /ws
+[[ "${#CLI_DENY[@]}" -eq 2 && "${CLI_DENY[0]}" == /secret/one && "${CLI_DENY[1]}" == /secret/two ]] \
+  && ok "parse: oc --deny collects paths" || bad "parse: oc --deny (${CLI_DENY[*]:-})"
+
+parse_oc_args serve start --git-allow '^reset' --git-block '^push' --git-identity-name Bot --git-identity-email bot@example.com \
+  --no-git-host-config --browser --no-browser --browser-url http://localhost:9999/mcp --deny /secret \
+  --no-mounts --no-language-caches --no-android --xdg-cache --no-git-worktree --no-auto-symlinks \
+  --no-claude-config --no-codex-config --no-opencode-config --no-opencode-data --no-opencode-cache --no-opencode-state /ws
+[[ "${#CLI_GIT_ALLOW[@]}" -eq 1 && "${CLI_GIT_ALLOW[0]}" == '^reset' && "${CLI_GIT_BLOCK[0]}" == '^push' &&
+   "${CLI_GIT_IDENTITY_NAME:-}" == Bot && "${CLI_GIT_IDENTITY_EMAIL:-}" == bot@example.com &&
+   "${CLI_GIT_HOST_CONFIG_PASSTHROUGH:-}" == false && "${CLI_BROWSER:-}" == false &&
+   "${CLI_BROWSER_MCP_URL:-}" == http://localhost:9999/mcp && "${#CLI_DENY[@]}" -eq 1 &&
+   "${CLI_MOUNTS_ENABLED:-}" == false && "${CLI_LANGUAGE_CACHES_ENABLED:-}" == false &&
+   "${CLI_ANDROID_ENABLED:-}" == false && "${CLI_XDG_CACHE_ENABLED:-}" == true &&
+   "${CLI_AUTO_GIT_WORKTREE:-}" == false && "${CLI_AUTO_SYMLINKS:-}" == false &&
+   "${CLI_OPENCODE_STATE_PASSTHROUGH:-}" == false ]] \
+  && ok "parse: oc accepts shared one-off overrides" || bad "parse: oc shared one-off overrides"
+
+parse_oc_args openchamber start --openchamber-bin /opt/oc-bin --openchamber-app /opt/oc-app --openchamber-data-dir /opt/oc-data /ws
+[[ "$CLI_OPENCHAMBER_BIN" == /opt/oc-bin && "$CLI_OPENCHAMBER_APP" == /opt/oc-app && "$CLI_OPENCHAMBER_DATA_DIR" == /opt/oc-data && "$OPENCHAMBER_ACTION" == start ]] \
+  && ok "parse: openchamber bin/app/data-dir" || bad "parse: openchamber bin/app/data-dir"
+parse_oc_args openchamber stop --openchamber-bin=/opt/oc-bin --openchamber-app=/opt/oc-app --openchamber-data-dir=/opt/oc-data /ws
+[[ "$CLI_OPENCHAMBER_BIN" == /opt/oc-bin && "$CLI_OPENCHAMBER_APP" == /opt/oc-app && "$CLI_OPENCHAMBER_DATA_DIR" == /opt/oc-data && "$OPENCHAMBER_ACTION" == stop ]] \
+  && ok "parse: openchamber bin/app/data-dir equals form and stop" || bad "parse: openchamber bin/app/data-dir equals form"
+if parse_oc_args serve start --openchamber-bin /opt/oc-bin /ws >/dev/null 2>&1; then bad "--openchamber-bin gated to openchamber"; else ok "--openchamber-bin gated to openchamber"; fi
+if parse_oc_args openchamber start --openchamber-data-dir >/dev/null 2>&1; then bad "parse: missing --openchamber-data-dir value"; else ok "parse: missing --openchamber-data-dir value"; fi
+if parse_oc_args openchamber start --openchamber-bin '' /ws >/dev/null 2>&1; then bad "parse: empty --openchamber-bin rejected"; else ok "parse: empty --openchamber-bin rejected"; fi
+
+# CLI overrides env/config in openchamber_load_config.
+(
+  WORKSPACE_CONFIG_VALID=false
+  USER_CONFIG_VALID=false
+  HOME="/tmp/oc-home-test"
+  OPENCHAMBER_UI_HOST=""
+  OPENCHAMBER_UI_PORT=""
+  OPENCHAMBER_MODE=""
+  SANDBOX_OPENCHAMBER_BIN="env-bin"
+  SANDBOX_OPENCHAMBER_APP="env-app"
+  SANDBOX_OPENCHAMBER_DATA_DIR="env-data"
+  CLI_OPENCHAMBER_BIN="/cli-bin"
+  CLI_OPENCHAMBER_APP="/cli-app"
+  CLI_OPENCHAMBER_DATA_DIR="/cli-data"
+  openchamber_load_config || exit 1
+  [[ "$OC_BIN" == "/cli-bin" && "$OC_APP_BIN" == "/cli-app" && "$OC_DATA_DIR" == "/cli-data" ]]
+) && ok "openchamber_load_config: CLI bin/app/data-dir beat env" || bad "openchamber_load_config: CLI overrides"
 
 if parse_oc_args openchamber start --keep-server >/dev/null 2>&1; then bad "--keep-server gated to stop"; else ok "--keep-server gated to stop"; fi
 if parse_oc_args serve start -- >/dev/null 2>&1; then bad "serve rejects --"; else ok "serve rejects --"; fi
@@ -193,6 +241,16 @@ if [[ -s "$OC_COMP" ]]; then
     COMP_WORDS=("oc-sandbox" "openchamber" "start" "--ui-"); COMP_CWORD=3; _oc_sandbox
     j="$(printf '%s' "${COMPREPLY[@]}")"
     [[ "$j" == *--ui-port* && "$j" == *--ui-host* ]] && ok "completion: openchamber UI options" || bad "completion: openchamber UI ($j)"
+
+    COMP_WORDS=("oc-sandbox" "openchamber" "start" "--openchamber-"); COMP_CWORD=3; _oc_sandbox
+    j="$(printf '%s' "${COMPREPLY[@]}")"
+    [[ "$j" == *--openchamber-bin* && "$j" == *--openchamber-app* && "$j" == *--openchamber-data-dir* ]] \
+      && ok "completion: openchamber path overrides" || bad "completion: openchamber path overrides ($j)"
+
+    COMP_WORDS=("oc-sandbox" "serve" "start" "--git-"); COMP_CWORD=3; _oc_sandbox
+    j="$(printf '%s' "${COMPREPLY[@]}")"
+    [[ "$j" == *--git-allow* && "$j" == *--git-block* ]] \
+      && ok "completion: serve includes shared override flags" || bad "completion: serve shared flags ($j)"
 
     COMP_WORDS=("oc-sandbox" "serve" "start" "--auto-symlinks-mode" ""); COMP_CWORD=4; _oc_sandbox
     j="$(printf '%s' "${COMPREPLY[@]}")"

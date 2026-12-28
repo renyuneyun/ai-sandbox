@@ -56,10 +56,14 @@ _ai_sandbox() {
             COMPREPLY=($(compgen -W "ro rw" -- "$cur"))
             return 0
             ;;
+        --deny)
+            COMPREPLY=($(compgen -f -- "$cur"))
+            return 0
+            ;;
     esac
 
     if [[ "$cur" == -* ]]; then
-        COMPREPLY=($(compgen -W "--help -h --version -V --tool --git-preset --allow-local-git --runtime --read-home --mount --auto-symlinks-mode --" -- "$cur"))
+        COMPREPLY=($(compgen -W "--help -h --version -V --tool --git-preset --git-allow --git-block --git-identity-name --git-identity-email --no-git-host-config --allow-local-git --runtime --read-home --mount --auto-symlinks-mode --browser --no-browser --browser-url --deny --no-mounts --no-language-caches --no-android --xdg-cache --no-xdg-cache --no-git-worktree --no-auto-symlinks --no-claude-config --no-codex-config --no-opencode-config --no-opencode-data --no-opencode-cache --no-opencode-state --" -- "$cur"))
         return 0
     fi
 

@@ -68,6 +68,22 @@ resolve_list() {  # ENV_NAME YQ_PATH
   echo ""
 }
 
+# Resolve an extra secret deny list for a host-native backend: env/config list
+# plus any repeatable CLI --deny paths. Used for both bwrap.deny and
+# seatbelt.deny so one --deny applies whichever backend is selected.
+resolve_deny_list() {  # ENV_NAME YQ_PATH
+  local result entry
+  result="$(resolve_list "$1" "$2")"
+  if [[ -n "${CLI_DENY[*]:-}" ]]; then
+    for entry in "${CLI_DENY[@]}"; do
+      [[ -n "$entry" ]] || continue
+      [[ -n "$result" ]] && result="$result"$'\n'
+      result="$result$entry"
+    done
+  fi
+  printf '%s' "$result"
+}
+
 # Serialize the unit-separator-delimited lines emitted by resolve_extra_mounts
 # into spec lines. A scalar entry passes through unchanged; a map entry is
 # assembled as HOST[:SANDBOX_PATH[:MODE]][,symlinks=N][,symlinks_mode=ro|rw].
@@ -401,7 +417,11 @@ configure_tool() {
       TOOL_PACKAGE="@anthropic-ai/claude-code${version:+@${version}}"
       TOOL_DEFAULT_ARGS=(--dangerously-skip-permissions)
 
-      CLAUDE_CONFIG_PASSTHROUGH="$(resolve CLAUDE_CONFIG_PASSTHROUGH .claude.config_passthrough true)"
+      if [[ -n "${CLI_CLAUDE_CONFIG_PASSTHROUGH:-}" ]]; then
+        CLAUDE_CONFIG_PASSTHROUGH="$CLI_CLAUDE_CONFIG_PASSTHROUGH"
+      else
+        CLAUDE_CONFIG_PASSTHROUGH="$(resolve CLAUDE_CONFIG_PASSTHROUGH .claude.config_passthrough true)"
+      fi
       CLAUDE_CONFIG_DIR="$(resolve CLAUDE_CONFIG_DIR .claude.config_dir "$HOME/.claude")"
       CLAUDE_CONFIG_FILE="$(resolve CLAUDE_CONFIG_FILE .claude.config_file "$HOME/.claude.json")"
       if [[ "$CLAUDE_CONFIG_PASSTHROUGH" == "true" ]]; then
@@ -419,7 +439,11 @@ configure_tool() {
       TOOL_PACKAGE="@openai/codex${version:+@${version}}"
       TOOL_DEFAULT_ARGS=(--dangerously-bypass-approvals-and-sandbox)
 
-      CODEX_CONFIG_PASSTHROUGH="$(resolve CODEX_CONFIG_PASSTHROUGH .codex.config_passthrough true)"
+      if [[ -n "${CLI_CODEX_CONFIG_PASSTHROUGH:-}" ]]; then
+        CODEX_CONFIG_PASSTHROUGH="$CLI_CODEX_CONFIG_PASSTHROUGH"
+      else
+        CODEX_CONFIG_PASSTHROUGH="$(resolve CODEX_CONFIG_PASSTHROUGH .codex.config_passthrough true)"
+      fi
       CODEX_CONFIG_DIR="$(resolve CODEX_CONFIG_DIR .codex.config_dir "$HOME/.codex")"
       if [[ "$CODEX_CONFIG_PASSTHROUGH" == "true" && -d "$CODEX_CONFIG_DIR" ]]; then
         TOOL_VOLUME_ARGS+=(-v "$CODEX_CONFIG_DIR:${SANDBOX_HOME}/.codex")
@@ -446,10 +470,26 @@ configure_tool() {
           ;;
       esac
 
-      OPENCODE_CONFIG_PASSTHROUGH="$(resolve OPENCODE_CONFIG_PASSTHROUGH .opencode.config_passthrough true)"
-      OPENCODE_DATA_PASSTHROUGH="$(resolve OPENCODE_DATA_PASSTHROUGH .opencode.data_passthrough true)"
-      OPENCODE_CACHE_PASSTHROUGH="$(resolve OPENCODE_CACHE_PASSTHROUGH .opencode.cache_passthrough true)"
-      OPENCODE_STATE_PASSTHROUGH="$(resolve OPENCODE_STATE_PASSTHROUGH .opencode.state_passthrough true)"
+      if [[ -n "${CLI_OPENCODE_CONFIG_PASSTHROUGH:-}" ]]; then
+        OPENCODE_CONFIG_PASSTHROUGH="$CLI_OPENCODE_CONFIG_PASSTHROUGH"
+      else
+        OPENCODE_CONFIG_PASSTHROUGH="$(resolve OPENCODE_CONFIG_PASSTHROUGH .opencode.config_passthrough true)"
+      fi
+      if [[ -n "${CLI_OPENCODE_DATA_PASSTHROUGH:-}" ]]; then
+        OPENCODE_DATA_PASSTHROUGH="$CLI_OPENCODE_DATA_PASSTHROUGH"
+      else
+        OPENCODE_DATA_PASSTHROUGH="$(resolve OPENCODE_DATA_PASSTHROUGH .opencode.data_passthrough true)"
+      fi
+      if [[ -n "${CLI_OPENCODE_CACHE_PASSTHROUGH:-}" ]]; then
+        OPENCODE_CACHE_PASSTHROUGH="$CLI_OPENCODE_CACHE_PASSTHROUGH"
+      else
+        OPENCODE_CACHE_PASSTHROUGH="$(resolve OPENCODE_CACHE_PASSTHROUGH .opencode.cache_passthrough true)"
+      fi
+      if [[ -n "${CLI_OPENCODE_STATE_PASSTHROUGH:-}" ]]; then
+        OPENCODE_STATE_PASSTHROUGH="$CLI_OPENCODE_STATE_PASSTHROUGH"
+      else
+        OPENCODE_STATE_PASSTHROUGH="$(resolve OPENCODE_STATE_PASSTHROUGH .opencode.state_passthrough true)"
+      fi
       OPENCODE_CONFIG_DIR="$(resolve OPENCODE_CONFIG_DIR .opencode.config_dir "$HOME/.config/opencode")"
       OPENCODE_DATA_DIR="$(resolve OPENCODE_DATA_DIR .opencode.data_dir "$HOME/.local/share/opencode")"
       OPENCODE_CACHE_DIR="$(resolve OPENCODE_CACHE_DIR .opencode.cache_dir "$HOME/.cache/opencode")"
@@ -631,8 +671,16 @@ launcher_init() {
   fi
   # Browser integration. Resolved here so the progress plan knows whether the
   # reachability probe is part of this launch.
-  SANDBOX_BROWSER_ENABLED="$(resolve SANDBOX_BROWSER_ENABLED .browser.enabled false)"
-  SANDBOX_BROWSER_MCP_URL="$(resolve SANDBOX_BROWSER_MCP_URL .browser.mcp_url "http://localhost:8931/mcp")"
+  if [[ -n "${CLI_BROWSER:-}" ]]; then
+    SANDBOX_BROWSER_ENABLED="$CLI_BROWSER"
+  else
+    SANDBOX_BROWSER_ENABLED="$(resolve SANDBOX_BROWSER_ENABLED .browser.enabled false)"
+  fi
+  if [[ -n "${CLI_BROWSER_MCP_URL:-}" ]]; then
+    SANDBOX_BROWSER_MCP_URL="$CLI_BROWSER_MCP_URL"
+  else
+    SANDBOX_BROWSER_MCP_URL="$(resolve SANDBOX_BROWSER_MCP_URL .browser.mcp_url "http://localhost:8931/mcp")"
+  fi
 
   if [[ "${SERVE_ACTION:-}" == "stop" ]]; then
     # Stop has its own "Stopping ..." progress line; do not flash a startup
@@ -678,8 +726,16 @@ launcher_init() {
   # mounts.enabled / SANDBOX_EXTRA_MOUNTS_ENABLED is the master switch for the
   # whole mounts feature (both the manual extra list and auto-detection).
   SANDBOX_EXTRA_MOUNTS="$(resolve_extra_mounts)"
-  SANDBOX_EXTRA_MOUNTS_ENABLED="$(resolve SANDBOX_EXTRA_MOUNTS_ENABLED .mounts.enabled true)"
-  SANDBOX_AUTO_GIT_WORKTREE="$(resolve SANDBOX_AUTO_GIT_WORKTREE .mounts.auto.git_worktree true)"
+  if [[ -n "${CLI_MOUNTS_ENABLED:-}" ]]; then
+      SANDBOX_EXTRA_MOUNTS_ENABLED="$CLI_MOUNTS_ENABLED"
+  else
+      SANDBOX_EXTRA_MOUNTS_ENABLED="$(resolve SANDBOX_EXTRA_MOUNTS_ENABLED .mounts.enabled true)"
+  fi
+  if [[ -n "${CLI_AUTO_GIT_WORKTREE:-}" ]]; then
+      SANDBOX_AUTO_GIT_WORKTREE="$CLI_AUTO_GIT_WORKTREE"
+  else
+      SANDBOX_AUTO_GIT_WORKTREE="$(resolve SANDBOX_AUTO_GIT_WORKTREE .mounts.auto.git_worktree true)"
+  fi
   configure_extra_mounts
   configure_cli_mounts
   configure_auto_mounts
@@ -688,9 +744,21 @@ launcher_init() {
   # Not exported: these are consumed only by this launcher to build -e / -v flags
   # for `docker compose run`. The compose file does not interpolate them, so they
   # do NOT belong on the "must be exported" invariant list in docs/development.md.
-  SANDBOX_GIT_IDENTITY_NAME="$(resolve SANDBOX_GIT_IDENTITY_NAME .git.identity.name "")"
-  SANDBOX_GIT_IDENTITY_EMAIL="$(resolve SANDBOX_GIT_IDENTITY_EMAIL .git.identity.email "")"
-  SANDBOX_GIT_HOST_CONFIG_PASSTHROUGH="$(resolve SANDBOX_GIT_HOST_CONFIG_PASSTHROUGH .git.host_config_passthrough true)"
+  if [[ -n "${CLI_GIT_IDENTITY_NAME:-}" ]]; then
+      SANDBOX_GIT_IDENTITY_NAME="$CLI_GIT_IDENTITY_NAME"
+  else
+      SANDBOX_GIT_IDENTITY_NAME="$(resolve SANDBOX_GIT_IDENTITY_NAME .git.identity.name "")"
+  fi
+  if [[ -n "${CLI_GIT_IDENTITY_EMAIL:-}" ]]; then
+      SANDBOX_GIT_IDENTITY_EMAIL="$CLI_GIT_IDENTITY_EMAIL"
+  else
+      SANDBOX_GIT_IDENTITY_EMAIL="$(resolve SANDBOX_GIT_IDENTITY_EMAIL .git.identity.email "")"
+  fi
+  if [[ -n "${CLI_GIT_HOST_CONFIG_PASSTHROUGH:-}" ]]; then
+      SANDBOX_GIT_HOST_CONFIG_PASSTHROUGH="$CLI_GIT_HOST_CONFIG_PASSTHROUGH"
+  else
+      SANDBOX_GIT_HOST_CONFIG_PASSTHROUGH="$(resolve SANDBOX_GIT_HOST_CONFIG_PASSTHROUGH .git.host_config_passthrough true)"
+  fi
 
   # Cleanup toggle. When false, the cleanup container does not run.
   # Precedence: env var > workspace config > user config > default (true).
@@ -959,9 +1027,23 @@ fi
 
 # Git operation policy: user-defined allow/block regex lists that patch the
 # default wrapper policy. Passed into the container as a generated file
-# mounted at /etc/ai-sandbox/git-policy.conf.
+# mounted at /etc/ai-sandbox/git-policy.conf. Repeatable CLI --git-allow /
+# --git-block rules append to the env/config lists.
 SANDBOX_GIT_POLICY_ALLOW="$(resolve_list SANDBOX_GIT_POLICY_ALLOW .git.policy.allow)"
+local _cli_rule
+if [[ -n "${CLI_GIT_ALLOW[*]:-}" ]]; then
+    for _cli_rule in "${CLI_GIT_ALLOW[@]}"; do
+        [[ -n "$SANDBOX_GIT_POLICY_ALLOW" ]] && SANDBOX_GIT_POLICY_ALLOW+=$'\n'
+        SANDBOX_GIT_POLICY_ALLOW+="$_cli_rule"
+    done
+fi
 SANDBOX_GIT_POLICY_BLOCK="$(resolve_list SANDBOX_GIT_POLICY_BLOCK .git.policy.block)"
+if [[ -n "${CLI_GIT_BLOCK[*]:-}" ]]; then
+    for _cli_rule in "${CLI_GIT_BLOCK[@]}"; do
+        [[ -n "$SANDBOX_GIT_POLICY_BLOCK" ]] && SANDBOX_GIT_POLICY_BLOCK+=$'\n'
+        SANDBOX_GIT_POLICY_BLOCK+="$_cli_rule"
+    done
+fi
 
 # Git local-override mode: when true, the wrapper blocks only git push
 # and ignores the user policy file. CLI flag > env > config > default.

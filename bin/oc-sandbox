@@ -33,6 +33,11 @@ OPTIONS:
                                    mode).
   --git-preset <strict|daily|relaxed>
                                    Git policy preset (default: daily).
+  --git-allow <ERE>                Append a git policy allow rule (repeatable).
+  --git-block <ERE>                Append a git policy block rule (repeatable).
+  --git-identity-name <NAME>       Override git author/committer name.
+  --git-identity-email <EMAIL>     Override git author/committer email.
+  --no-git-host-config             Do not mount host git config.
   --runtime <auto|docker|bwrap|seatbelt>
                                    Sandbox backend (default: auto; see
                                    ai-sandbox --help).
@@ -48,6 +53,22 @@ OPTIONS:
                                    (default: ro; overrides
                                    SANDBOX_AUTO_SYMLINKS_MODE and
                                    mounts.auto.symlinks.mode).
+  --browser, --no-browser          Enable/disable host browser automation.
+  --browser-url <URL>              Browser MCP endpoint.
+  --deny <PATH>                    Add a secret deny path (repeatable;
+                                   applies to bwrap/seatbelt).
+  --no-mounts                      Disable all extra and auto mounts.
+  --no-language-caches             Do not share host language/package caches.
+  --no-android                     Disable Android SDK/tooling mounts.
+  --xdg-cache, --no-xdg-cache      Enable/disable the whole XDG cache root (~/.cache).
+  --no-git-worktree                Disable linked-worktree/submodule git-dir mounts.
+  --no-auto-symlinks               Disable automatic symlink-target mounts.
+  --no-claude-config               Do not mount host Claude config/data.
+  --no-codex-config                Do not mount host Codex config.
+  --no-opencode-config             Do not mount host OpenCode config.
+  --no-opencode-data               Do not mount host OpenCode data.
+  --no-opencode-cache              Do not mount host OpenCode cache.
+  --no-opencode-state              Do not mount host OpenCode state.
   --hostname <ADDRESS|all|lo>      Server bind address (default: all / 0.0.0.0).
   --port <PORT>                    Server port (default: 4096).
   --headless                       API-only server (OpenCode v1 only; no-op v2).
@@ -58,6 +79,9 @@ OPTIONS:
                                    (default) prefers the openchamber CLI and
                                    falls back to the macOS OpenChamber.app
                                    desktop app, with a warning.
+  --openchamber-bin <PATH>         openchamber only: OpenChamber CLI binary.
+  --openchamber-app <PATH>         openchamber only: OpenChamber.app executable.
+  --openchamber-data-dir <DIR>     openchamber only: OpenChamber data directory.
   --server-password-file <FILE>    read the OpenCode server password from FILE
                                    instead of the environment (see PASSWORDS).
   --ui-password-file <FILE>        openchamber only: read the OpenChamber UI
@@ -92,6 +116,26 @@ parse_oc_args() {
   CLI_TOOL_VERSION=""
   CLI_ALLOW_LOCAL_GIT=""
   CLI_GIT_PRESET=""
+  CLI_GIT_ALLOW=()
+  CLI_GIT_BLOCK=()
+  CLI_GIT_IDENTITY_NAME=""
+  CLI_GIT_IDENTITY_EMAIL=""
+  CLI_GIT_HOST_CONFIG_PASSTHROUGH=""
+  CLI_BROWSER=""
+  CLI_BROWSER_MCP_URL=""
+  CLI_DENY=()
+  CLI_MOUNTS_ENABLED=""
+  CLI_LANGUAGE_CACHES_ENABLED=""
+  CLI_ANDROID_ENABLED=""
+  CLI_XDG_CACHE_ENABLED=""
+  CLI_AUTO_GIT_WORKTREE=""
+  CLI_AUTO_SYMLINKS=""
+  CLI_CLAUDE_CONFIG_PASSTHROUGH=""
+  CLI_CODEX_CONFIG_PASSTHROUGH=""
+  CLI_OPENCODE_CONFIG_PASSTHROUGH=""
+  CLI_OPENCODE_DATA_PASSTHROUGH=""
+  CLI_OPENCODE_CACHE_PASSTHROUGH=""
+  CLI_OPENCODE_STATE_PASSTHROUGH=""
   CLI_RUNTIME=""
   CLI_READ_HOME=""
   CLI_AUTO_SYMLINKS_MODE=""
@@ -105,6 +149,9 @@ parse_oc_args() {
   OPENCHAMBER_UI_PORT=""
   OPENCHAMBER_UI_HOST=""
   OPENCHAMBER_MODE=""
+  CLI_OPENCHAMBER_BIN=""
+  CLI_OPENCHAMBER_APP=""
+  CLI_OPENCHAMBER_DATA_DIR=""
   OPENCHAMBER_KEEP_SERVER=false
   CLI_SERVER_PASSWORD_FILE=""
   CLI_UI_PASSWORD_FILE=""
@@ -115,7 +162,9 @@ parse_oc_args() {
   local _asb_args=()
   while (($#)); do
     case "$1" in
-      --tool=*|--git-preset=*|--hostname=*|--port=*|--runtime=*|--ui-port=*|--ui-host=*|--openchamber-mode=*|--server-password-file=*|--ui-password-file=*|--mount=*|--auto-symlinks-mode=*)
+      --tool=*|--git-preset=*|--hostname=*|--port=*|--runtime=*|--ui-port=*|--ui-host=*|--openchamber-mode=*|--server-password-file=*|--ui-password-file=*|--mount=*|--auto-symlinks-mode=*|\
+      --git-allow=*|--git-block=*|--git-identity-name=*|--git-identity-email=*|\
+      --browser-url=*|--deny=*|--openchamber-bin=*|--openchamber-app=*|--openchamber-data-dir=*)
         _asb_args+=("${1%%=*}" "${1#*=}")
         ;;
       *)
@@ -186,6 +235,100 @@ parse_oc_args() {
         CLI_GIT_PRESET="$2"
         shift 2
         ;;
+      --git-allow)
+        (($# >= 2)) && [[ -n "$2" ]] || { launcher_error "--git-allow requires a non-empty regex pattern"; return; }
+        CLI_GIT_ALLOW+=("$2")
+        shift 2
+        ;;
+      --git-block)
+        (($# >= 2)) && [[ -n "$2" ]] || { launcher_error "--git-block requires a non-empty regex pattern"; return; }
+        CLI_GIT_BLOCK+=("$2")
+        shift 2
+        ;;
+      --git-identity-name)
+        (($# >= 2)) && [[ -n "$2" ]] || { launcher_error "--git-identity-name requires a non-empty NAME"; return; }
+        CLI_GIT_IDENTITY_NAME="$2"
+        shift 2
+        ;;
+      --git-identity-email)
+        (($# >= 2)) && [[ -n "$2" ]] || { launcher_error "--git-identity-email requires a non-empty EMAIL"; return; }
+        CLI_GIT_IDENTITY_EMAIL="$2"
+        shift 2
+        ;;
+      --no-git-host-config)
+        CLI_GIT_HOST_CONFIG_PASSTHROUGH=false
+        shift
+        ;;
+      --browser)
+        CLI_BROWSER=true
+        shift
+        ;;
+      --no-browser)
+        CLI_BROWSER=false
+        shift
+        ;;
+      --browser-url)
+        (($# >= 2)) && [[ -n "$2" ]] || { launcher_error "--browser-url requires a URL"; return; }
+        CLI_BROWSER_MCP_URL="$2"
+        shift 2
+        ;;
+      --deny)
+        (($# >= 2)) && [[ -n "$2" ]] || { launcher_error "--deny requires a non-empty PATH"; return; }
+        CLI_DENY+=("$2")
+        shift 2
+        ;;
+      --no-mounts)
+        CLI_MOUNTS_ENABLED=false
+        shift
+        ;;
+      --no-language-caches)
+        CLI_LANGUAGE_CACHES_ENABLED=false
+        shift
+        ;;
+      --no-android)
+        CLI_ANDROID_ENABLED=false
+        shift
+        ;;
+      --xdg-cache)
+        CLI_XDG_CACHE_ENABLED=true
+        shift
+        ;;
+      --no-xdg-cache)
+        CLI_XDG_CACHE_ENABLED=false
+        shift
+        ;;
+      --no-git-worktree)
+        CLI_AUTO_GIT_WORKTREE=false
+        shift
+        ;;
+      --no-auto-symlinks)
+        CLI_AUTO_SYMLINKS=false
+        shift
+        ;;
+      --no-claude-config)
+        CLI_CLAUDE_CONFIG_PASSTHROUGH=false
+        shift
+        ;;
+      --no-codex-config)
+        CLI_CODEX_CONFIG_PASSTHROUGH=false
+        shift
+        ;;
+      --no-opencode-config)
+        CLI_OPENCODE_CONFIG_PASSTHROUGH=false
+        shift
+        ;;
+      --no-opencode-data)
+        CLI_OPENCODE_DATA_PASSTHROUGH=false
+        shift
+        ;;
+      --no-opencode-cache)
+        CLI_OPENCODE_CACHE_PASSTHROUGH=false
+        shift
+        ;;
+      --no-opencode-state)
+        CLI_OPENCODE_STATE_PASSTHROUGH=false
+        shift
+        ;;
       --runtime)
         (($# >= 2)) || { launcher_error "--runtime requires auto, docker, bwrap or seatbelt"; return; }
         CLI_RUNTIME="$2"
@@ -251,6 +394,21 @@ parse_oc_args() {
           *) launcher_error "invalid --openchamber-mode '$2'; use auto, cli or app"; return ;;
         esac
         OPENCHAMBER_MODE="$2"
+        shift 2
+        ;;
+      --openchamber-bin)
+        [[ -n "$OPENCHAMBER_ACTION" && $# -ge 2 && -n "$2" ]] || { launcher_error "--openchamber-bin requires a PATH after openchamber"; return; }
+        CLI_OPENCHAMBER_BIN="$2"
+        shift 2
+        ;;
+      --openchamber-app)
+        [[ -n "$OPENCHAMBER_ACTION" && $# -ge 2 && -n "$2" ]] || { launcher_error "--openchamber-app requires a PATH after openchamber"; return; }
+        CLI_OPENCHAMBER_APP="$2"
+        shift 2
+        ;;
+      --openchamber-data-dir)
+        [[ -n "$OPENCHAMBER_ACTION" && $# -ge 2 && -n "$2" ]] || { launcher_error "--openchamber-data-dir requires a DIR after openchamber"; return; }
+        CLI_OPENCHAMBER_DATA_DIR="$2"
         shift 2
         ;;
       --server-password-file)
@@ -395,8 +553,16 @@ openchamber_load_config() {
     OC_UI_PORT="$(resolve SANDBOX_OPENCHAMBER_UI_PORT .openchamber.ui_port "")"
   fi
 
-  OC_DATA_DIR="$(resolve SANDBOX_OPENCHAMBER_DATA_DIR .openchamber.data_dir "")"
-  OC_BIN="$(resolve SANDBOX_OPENCHAMBER_BIN .openchamber.bin openchamber)"
+  if [[ -n "${CLI_OPENCHAMBER_DATA_DIR:-}" ]]; then
+    OC_DATA_DIR="$CLI_OPENCHAMBER_DATA_DIR"
+  else
+    OC_DATA_DIR="$(resolve SANDBOX_OPENCHAMBER_DATA_DIR .openchamber.data_dir "")"
+  fi
+  if [[ -n "${CLI_OPENCHAMBER_BIN:-}" ]]; then
+    OC_BIN="$CLI_OPENCHAMBER_BIN"
+  else
+    OC_BIN="$(resolve SANDBOX_OPENCHAMBER_BIN .openchamber.bin openchamber)"
+  fi
 
   # Which UI to run: auto (CLI if installed, else the macOS desktop app), cli,
   # or app. The CLI flag wins over the env var and config.
@@ -409,7 +575,11 @@ openchamber_load_config() {
       *) warn_msg "invalid openchamber.mode '$OC_MODE'; using auto"; OC_MODE=auto ;;
     esac
   fi
-  OC_APP_BIN="$(resolve SANDBOX_OPENCHAMBER_APP .openchamber.app "")"
+  if [[ -n "${CLI_OPENCHAMBER_APP:-}" ]]; then
+    OC_APP_BIN="$CLI_OPENCHAMBER_APP"
+  else
+    OC_APP_BIN="$(resolve SANDBOX_OPENCHAMBER_APP .openchamber.app "")"
+  fi
 
   # Passwords: use the user's, or the insecure default we print and warn about.
   # Order mirrors OpenCode's own resolution: v2 reads OPENCODE_PASSWORD and only
@@ -874,7 +1044,7 @@ serve_start_host() {
   case "$RUNTIME" in
     bwrap)
       SANDBOX_BWRAP_PASSTHROUGH="$(resolve_list SANDBOX_BWRAP_PASSTHROUGH .bwrap.passthrough)"
-      SANDBOX_BWRAP_DENY="$(resolve_list SANDBOX_BWRAP_DENY .bwrap.deny)"
+      SANDBOX_BWRAP_DENY="$(resolve_deny_list SANDBOX_BWRAP_DENY .bwrap.deny)"
       BWRAP_DETACHED=true
       BWRAP_GENERATED_DIR="$SERVE_STATE_DIR"
       BWRAP_SERVER_PASSWORD_FILE="$pwfile"
@@ -885,7 +1055,7 @@ serve_start_host() {
       host_args=(bwrap "${BWRAP_ALL_ARGS[@]}")
       ;;
     seatbelt)
-      SANDBOX_SEATBELT_DENY="$(resolve_list SANDBOX_SEATBELT_DENY .seatbelt.deny)"
+      SANDBOX_SEATBELT_DENY="$(resolve_deny_list SANDBOX_SEATBELT_DENY .seatbelt.deny)"
       seatbelt_assemble /bin/sh -c \
         "pwfile=\"\$1\"; shift; export $pw_var=\"\$(cat \"\$pwfile\")\"; exec \"\$@\"" \
         _ "$pwfile" \
@@ -1016,7 +1186,7 @@ serve_attach_host() {
     bwrap)
       bwrap_available || return 2
       SANDBOX_BWRAP_PASSTHROUGH="$(resolve_list SANDBOX_BWRAP_PASSTHROUGH .bwrap.passthrough)"
-      SANDBOX_BWRAP_DENY="$(resolve_list SANDBOX_BWRAP_DENY .bwrap.deny)"
+      SANDBOX_BWRAP_DENY="$(resolve_deny_list SANDBOX_BWRAP_DENY .bwrap.deny)"
       BWRAP_DETACHED=false
       if [[ -n "${SERVE_PW_VAR:-}" && -f "$pwfile" ]]; then
         BWRAP_SERVER_PASSWORD_FILE="$pwfile"
@@ -1032,7 +1202,7 @@ serve_attach_host() {
       ;;
     seatbelt)
       seatbelt_available || return 2
-      SANDBOX_SEATBELT_DENY="$(resolve_list SANDBOX_SEATBELT_DENY .seatbelt.deny)"
+      SANDBOX_SEATBELT_DENY="$(resolve_deny_list SANDBOX_SEATBELT_DENY .seatbelt.deny)"
       GENERATED_DIR="$SERVE_STATE_DIR"
       if [[ -n "${SERVE_PW_VAR:-}" && -f "$pwfile" ]]; then
         seatbelt_assemble /bin/sh -c \

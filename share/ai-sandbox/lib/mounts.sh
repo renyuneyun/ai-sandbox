@@ -274,7 +274,11 @@ _normalize_cache_mode() {  # VAR VALUE KNOB_NAME
 # mounts.language_caches.enabled: false to keep those caches separate from the
 # host (a shared cache is writable host state by default).
 resolve_language_caches() {
-  LANGUAGE_CACHES_ENABLED="$(resolve SANDBOX_LANGUAGE_CACHES_ENABLED .mounts.language_caches.enabled true)"
+  if [[ -n "${CLI_LANGUAGE_CACHES_ENABLED:-}" ]]; then
+    LANGUAGE_CACHES_ENABLED="$CLI_LANGUAGE_CACHES_ENABLED"
+  else
+    LANGUAGE_CACHES_ENABLED="$(resolve SANDBOX_LANGUAGE_CACHES_ENABLED .mounts.language_caches.enabled true)"
+  fi
   LANGUAGE_CACHES_MODE="$(resolve SANDBOX_LANGUAGE_CACHES_MODE .mounts.language_caches.mode rw)"
   _normalize_cache_mode LANGUAGE_CACHES_MODE "$LANGUAGE_CACHES_MODE" mounts.language_caches.mode
   return 0
@@ -352,7 +356,11 @@ _android_ndk_dir() {
 # dirs simply gets nothing, while an Android development host gets its SDK and
 # build caches without extra configuration.
 resolve_android() {
-  ANDROID_ENABLED="$(resolve SANDBOX_ANDROID_ENABLED .mounts.android.enabled true)"
+  if [[ -n "${CLI_ANDROID_ENABLED:-}" ]]; then
+    ANDROID_ENABLED="$CLI_ANDROID_ENABLED"
+  else
+    ANDROID_ENABLED="$(resolve SANDBOX_ANDROID_ENABLED .mounts.android.enabled true)"
+  fi
   ANDROID_MODE="$(resolve SANDBOX_ANDROID_MODE .mounts.android.mode rw)"
   _normalize_cache_mode ANDROID_MODE "$ANDROID_MODE" mounts.android.mode
   return 0
@@ -390,7 +398,11 @@ detect_android_mounts() {
 # straddles more than package caches.
 
 resolve_xdg_cache() {
-  XDG_CACHE_ENABLED="$(resolve SANDBOX_XDG_CACHE_ENABLED .mounts.xdg_cache.enabled false)"
+  if [[ -n "${CLI_XDG_CACHE_ENABLED:-}" ]]; then
+    XDG_CACHE_ENABLED="$CLI_XDG_CACHE_ENABLED"
+  else
+    XDG_CACHE_ENABLED="$(resolve SANDBOX_XDG_CACHE_ENABLED .mounts.xdg_cache.enabled false)"
+  fi
   XDG_CACHE_MODE="$(resolve SANDBOX_XDG_CACHE_MODE .mounts.xdg_cache.mode rw)"
   _normalize_cache_mode XDG_CACHE_MODE "$XDG_CACHE_MODE" mounts.xdg_cache.mode
   return 0
@@ -647,7 +659,12 @@ resolve_symlinks() {
     # Specific env overrides win over the shorthand / YAML.
     [[ -n "${SANDBOX_AUTO_SYMLINKS_CONFIG:-}" ]] && SYMLINKS_CONFIG_ENABLED="${SANDBOX_AUTO_SYMLINKS_CONFIG}"
     [[ -n "${SANDBOX_AUTO_SYMLINKS_DEPTH:-}" ]] && SYMLINKS_WORKSPACE_DEPTH="${SANDBOX_AUTO_SYMLINKS_DEPTH}"
-    # CLI --auto-symlinks-mode > env > YAML map/whole-node precedence.
+    # CLI --no-auto-symlinks disables both scans regardless of env/config.
+    if [[ "${CLI_AUTO_SYMLINKS:-}" == "false" ]]; then
+        SYMLINKS_CONFIG_ENABLED=false
+        SYMLINKS_WORKSPACE_DEPTH=0
+    fi
+    # CLI --auto-symlinks-mode > env > YAML map/node precedence.
     if [[ -n "${CLI_AUTO_SYMLINKS_MODE:-}" ]]; then
         _normalize_cache_mode SYMLINKS_TARGET_MODE "${CLI_AUTO_SYMLINKS_MODE}" --auto-symlinks-mode
     elif [[ -n "${SANDBOX_AUTO_SYMLINKS_MODE:-}" ]]; then

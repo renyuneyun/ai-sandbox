@@ -605,6 +605,24 @@ else
     bad "resolve_list: block list from workspace (got '$result')"
 fi
 
+# --- resolve_deny_list tests (CLI --deny appended to env/config list) ---
+CLI_DENY=('~/cli-secret' '/opt/cli-secret')
+SANDBOX_BWRAP_DENY=$'^env-secret\n/env-two'
+result=$(resolve_deny_list SANDBOX_BWRAP_DENY .bwrap.deny)
+if [[ "$result" == $'^env-secret\n/env-two\n~/cli-secret\n/opt/cli-secret' ]]; then
+    ok "resolve_deny_list: CLI --deny appended after env entries"
+else
+    bad "resolve_deny_list: CLI append (got '$result')"
+fi
+unset SANDBOX_BWRAP_DENY
+CLI_DENY=()
+result=$(resolve_deny_list SANDBOX_BWRAP_DENY .bwrap.deny)
+if [[ -z "$result" ]]; then
+    ok "resolve_deny_list: empty without env/config/CLI"
+else
+    bad "resolve_deny_list: empty (got '$result')"
+fi
+
 # --- resolve_list tests for mounts.extra ---
 
 printf 'mounts:\n  enabled: false\n  extra:\n    - "~/.config/cc-switch"\n    - "/tmp/x:/opt/x:rw"\n  auto:\n    git_worktree: false\n    symlinks: false\n' > "$TMPDIR/mounts-workspace.yaml"
@@ -1181,6 +1199,30 @@ SANDBOX_XDG_CACHE_ENABLED=false
 result=$(resolve SANDBOX_XDG_CACHE_ENABLED .mounts.xdg_cache.enabled false)
 [[ "$result" == "false" ]] && ok "resolve: mounts.xdg_cache.enabled env beats config" || bad "resolve: mounts.xdg_cache.enabled env (got '$result')"
 unset SANDBOX_XDG_CACHE_ENABLED SANDBOX_XDG_CACHE_MODE
+
+# --- CLI mount-toggle overrides ---
+WORKSPACE_CONFIG="$TMPDIR/nonexistent.yaml"
+USER_CONFIG="$TMPDIR/nonexistent.yaml"
+WORKSPACE_CONFIG_VALID=false
+USER_CONFIG_VALID=false
+unset SANDBOX_LANGUAGE_CACHES_ENABLED SANDBOX_LANGUAGE_CACHES_MODE
+SANDBOX_LANGUAGE_CACHES_ENABLED=true CLI_LANGUAGE_CACHES_ENABLED=false resolve_language_caches
+[[ "$LANGUAGE_CACHES_ENABLED" == "false" ]] && ok "resolve_language_caches: CLI --no-language-caches beats env" || bad "resolve_language_caches: CLI override (got '$LANGUAGE_CACHES_ENABLED')"
+unset CLI_LANGUAGE_CACHES_ENABLED SANDBOX_LANGUAGE_CACHES_ENABLED
+
+unset SANDBOX_ANDROID_ENABLED SANDBOX_ANDROID_MODE
+SANDBOX_ANDROID_ENABLED=true CLI_ANDROID_ENABLED=false resolve_android
+[[ "$ANDROID_ENABLED" == "false" ]] && ok "resolve_android: CLI --no-android beats env" || bad "resolve_android: CLI override (got '$ANDROID_ENABLED')"
+unset CLI_ANDROID_ENABLED SANDBOX_ANDROID_ENABLED
+
+unset SANDBOX_XDG_CACHE_ENABLED SANDBOX_XDG_CACHE_MODE
+SANDBOX_XDG_CACHE_ENABLED=false CLI_XDG_CACHE_ENABLED=true resolve_xdg_cache
+[[ "$XDG_CACHE_ENABLED" == "true" ]] && ok "resolve_xdg_cache: CLI --xdg-cache beats env" || bad "resolve_xdg_cache: CLI override (got '$XDG_CACHE_ENABLED')"
+unset CLI_XDG_CACHE_ENABLED SANDBOX_XDG_CACHE_ENABLED
+
+SANDBOX_AUTO_SYMLINKS=true CLI_AUTO_SYMLINKS=false resolve_symlinks
+[[ "$(symlinks_state)" == "false:0:ro" ]] && ok "resolve_symlinks: CLI --no-auto-symlinks disables both scans" || bad "resolve_symlinks: CLI disable (got '$(symlinks_state)')"
+unset CLI_AUTO_SYMLINKS SANDBOX_AUTO_SYMLINKS
 
 echo ""
 echo "Results: $pass passed, $fail failed"

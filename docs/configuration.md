@@ -11,7 +11,7 @@ Two files are read, in priority order:
 | `$WORKSPACE_DIR/.ai-sandbox.yaml` | Per-project override |
 | `${XDG_CONFIG_HOME:-~/.config}/ai-sandbox/config.yaml` | User defaults |
 
-Both files are optional. Precedence per knob: env var > workspace config > user config > built-in default.
+Both files are optional. Precedence per knob: CLI override (where available) > env var > workspace config > user config > built-in default. Repeatable list flags (`--git-allow`, `--git-block`, `--deny`) append to the env/config list; `--mount` appends to `mounts.extra`.
 
 A commented template is installed at `<prefix>/share/ai-sandbox/config.example.yaml` (e.g. `/usr/local/share/ai-sandbox/config.example.yaml`). Copy it to get started:
 
@@ -137,6 +137,31 @@ sandbox:
   home: /home/claude-bot
 ```
 
+## One-off CLI overrides
+
+Most settings can be changed for a single invocation without editing config files. Value-taking flags also accept the `--flag=value` form; repeatable list flags append to the env/config list.
+
+| Flag | Overrides |
+|---|---|
+| `--git-allow <ERE>`, `--git-block <ERE>` | Append to `git.policy.allow` / `git.policy.block` (repeatable) |
+| `--git-identity-name <NAME>`, `--git-identity-email <EMAIL>` | `git.identity.name` / `git.identity.email` |
+| `--no-git-host-config` | `git.host_config_passthrough: false` |
+| `--browser`, `--no-browser` | `browser.enabled` |
+| `--browser-url <URL>` | `browser.mcp_url` |
+| `--deny <PATH>` | Append to both `bwrap.deny` and `seatbelt.deny` (repeatable) |
+| `--no-mounts` | `mounts.enabled: false` |
+| `--no-language-caches` | `mounts.language_caches.enabled: false` |
+| `--no-android` | `mounts.android.enabled: false` |
+| `--xdg-cache`, `--no-xdg-cache` | `mounts.xdg_cache.enabled` |
+| `--no-git-worktree` | `mounts.auto.git_worktree: false` |
+| `--no-auto-symlinks` | Disable both `mounts.auto.symlinks` scans |
+| `--no-claude-config` | `claude.config_passthrough: false` |
+| `--no-codex-config` | `codex.config_passthrough: false` |
+| `--no-opencode-config`, `--no-opencode-data`, `--no-opencode-cache`, `--no-opencode-state` | Disable the corresponding OpenCode passthrough |
+| `--openchamber-bin <PATH>`, `--openchamber-app <PATH>`, `--openchamber-data-dir <DIR>` | `openchamber.bin` / `openchamber.app` / `openchamber.data_dir` (`oc-sandbox openchamber` only) |
+
+Single-direction boolean flags still have their opposite available through the env var or config file. The pre-existing `--tool`, `--allow-local-git`, `--git-preset`, `--runtime`, `--read-home`, `--mount`, and `--auto-symlinks-mode` flags are described in their sections below.
+
 ## Runtime
 
 `runtime` selects the sandbox backend. `auto` (default) detects the platform and probes the candidates in order:
@@ -168,7 +193,7 @@ Docker remains selectable on macOS but requires Docker Desktop. Host networking 
 | YAML key | Env var | Default | Meaning |
 |---|---|---|---|
 | `bwrap.passthrough` | `SANDBOX_BWRAP_PASSTHROUGH` (newline list) | empty | Extra host paths to expose, read-only unless suffixed `:rw`. Added to the built-in system + per-user toolchain allowlist. |
-| `bwrap.deny` | `SANDBOX_BWRAP_DENY` (newline list) | empty | Extra host paths to shadow with an empty view. Added to the built-in secret list; only meaningful with `read_home`. |
+| `bwrap.deny` | `SANDBOX_BWRAP_DENY` (newline list) | empty | Extra host paths to shadow with an empty view. Added to the built-in secret list; only meaningful with `read_home`. CLI: repeatable `--deny PATH` (applied to both backend deny lists). |
 | `bwrap.read_home` | `SANDBOX_BWRAP_READ_HOME` | `false` | Whether the entire real home is readable. CLI: `--read-home`. Writes go to a per-session overlay under the workspace state dir; they are discarded at exit, and a layer that captured writes is kept for inspection (an empty one is removed). |
 
 Under `bwrap`, `$HOME` is a persistent per-workspace layer under `${XDG_STATE_HOME:-~/.local/state}/ai-sandbox/runtime/bwrap/<hash>/home`; writes there never touch the real home, except the OpenCode state directory while `opencode.state_passthrough` is on (that mount is deliberately shared with the host). With `read_home: true` the real home becomes the read-only lower layer of a separate, per-session writable overlay (overlayfs allows only one live mount per upperdir), so the whole home is readable, writes still never reach it (apart from those explicit host mounts), and read-home sessions for the same workspace can run concurrently. The session layer lives under the workspace state dir (`${XDG_STATE_HOME:-~/.local/state}/ai-sandbox/runtime/bwrap/<hash>/sessions/`), and its writes are discarded when the session ends (the per-workspace layer is only used without `read_home`). A layer that captured writes is kept after exit with its path reported so it can be inspected; a zero-write layer is removed at exit. Because it sits inside the real-home lower tree, the sandbox can see the raw layer at that path; do not modify or remove it from inside a session. `ai-sandbox overlays rm` removes explicitly named stale layers and `ai-sandbox overlays prune` removes stale zero-write layers (add `--older-than <n>[mhd]` for layers with content). The `sandbox.uid/gid/username/home` identity knobs and version pins do not apply to `bwrap` (the host user and host CLI are used). Generated files that the Docker backend puts at `/usr/local/bin/git`, `/etc/gitconfig`, and `/etc/ai-sandbox/*` are instead placed under the writable `/run/ai-sandbox` inside the namespace (with `PATH`, `GIT_CONFIG_SYSTEM`, and `GIT_POLICY_FILE` pointing at them). `serve` and `openchamber` support both backends; under `bwrap` the detached server runs the host OpenCode (version pins ignored) and is stopped by a process-group signal (see the "Serve and OpenChamber" section in `docs/architecture.md`).
@@ -177,7 +202,7 @@ Under `bwrap`, `$HOME` is a persistent per-workspace layer under `${XDG_STATE_HO
 
 | YAML key | Env var | Default | Meaning |
 |---|---|---|---|
-| `seatbelt.deny` | `SANDBOX_SEATBELT_DENY` (newline list) | empty | Extra host paths to deny (read and write). Added to the built-in secret list; `~` is expanded and paths are canonicalized. Missing paths are skipped. macOS only. |
+| `seatbelt.deny` | `SANDBOX_SEATBELT_DENY` (newline list) | empty | Extra host paths to deny (read and write). Added to the built-in secret list; `~` is expanded and paths are canonicalized. Missing paths are skipped. CLI: repeatable `--deny PATH`. macOS only. |
 
 Under `seatbelt`, the host tool runs with the real home (`HOME` is not remapped) and the inherited host environment plus `IS_SANDBOX=1`, `GIT_CONFIG_SYSTEM`, `GIT_POLICY_FILE`, and `REAL_GIT`. Writes are limited to the workspace, `$TMPDIR`/`/private/tmp`, the selected tool's config/data/cache directories (granted even before they exist, so a fresh account's tool can create them), OpenCode's state directory (`opencode.state_dir`, default `${XDG_STATE_HOME:-~/.local/state}/opencode`, which holds its locks and prompt-input history), `:rw` extra/auto mounts, and auto-detected symlink targets opted into `mounts.auto.symlinks.mode: rw` (or per-mount `symlinks_mode: rw`); reads are open except the built-in secret list (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, `~/.docker`) plus `seatbelt.deny`. Version pins do not apply (the host CLI is used), and `--read-home` has no effect. The launcher installs the git wrapper into a generated `bin/` on `PATH` and writes the push-blocking system gitconfig; credentials never enter argv. `/usr/bin/sandbox-exec` is pinned and the profile is passed with `-f`.
 
@@ -239,7 +264,7 @@ Two knobs control git identity inside the sandbox:
 | `git.identity.email` | `""` (unset) | Overrides `user.email` via `GIT_AUTHOR_EMAIL` / `GIT_COMMITTER_EMAIL` env vars |
 | `git.host_config_passthrough` | `true` | When `false`, host `~/.gitconfig` and `~/.config/git/` are not mounted |
 
-Env var overrides: `SANDBOX_GIT_IDENTITY_NAME`, `SANDBOX_GIT_IDENTITY_EMAIL`, `SANDBOX_GIT_HOST_CONFIG_PASSTHROUGH`. Same precedence as identity knobs: env > workspace config > user config > default.
+Env var overrides: `SANDBOX_GIT_IDENTITY_NAME`, `SANDBOX_GIT_IDENTITY_EMAIL`, `SANDBOX_GIT_HOST_CONFIG_PASSTHROUGH`. CLI overrides: `--git-identity-name NAME`, `--git-identity-email EMAIL`, and `--no-git-host-config` (sets host passthrough false for this run). Same precedence as identity knobs: CLI > env > workspace config > user config > default.
 
 **How identity is applied:** when `git.identity.name` is set, the launcher passes `-e GIT_AUTHOR_NAME=...` and `-e GIT_COMMITTER_NAME=...` to `docker compose run` (same for email). Git's env-var precedence is above any config file, so the override takes effect regardless of whether host `~/.gitconfig` is mounted.
 
@@ -315,11 +340,11 @@ claude:
 
 The container-side path is always `${SANDBOX_HOME}/.claude` and `${SANDBOX_HOME}/.claude.json` (that's where Claude Code expects them); only the host-side path changes. This lets you share a dedicated Claude config across projects or use a config that differs from your host user's default.
 
-The matching environment overrides are `CLAUDE_CONFIG_PASSTHROUGH`, `CLAUDE_CONFIG_DIR`, and `CLAUDE_CONFIG_FILE`.
+The matching environment overrides are `CLAUDE_CONFIG_PASSTHROUGH`, `CLAUDE_CONFIG_DIR`, and `CLAUDE_CONFIG_FILE`. For a one-off clean slate, pass `--no-claude-config`.
 
 ## Codex config passthrough
 
-Codex similarly bind-mounts the host's `~/.codex` directory read/write at `${SANDBOX_HOME}/.codex`. Disable it independently with `codex.config_passthrough: false`, or choose a custom host path with `codex.config_dir`. The matching environment overrides are `CODEX_CONFIG_PASSTHROUGH` and `CODEX_CONFIG_DIR`.
+Codex similarly bind-mounts the host's `~/.codex` directory read/write at `${SANDBOX_HOME}/.codex`. Disable it independently with `codex.config_passthrough: false`, or choose a custom host path with `codex.config_dir`. The matching environment overrides are `CODEX_CONFIG_PASSTHROUGH` and `CODEX_CONFIG_DIR`; the one-off CLI flag is `--no-codex-config`.
 
 ## OpenCode config, data, cache, and state passthrough
 
@@ -330,7 +355,7 @@ OpenCode splits its state across four host directories. Each is mounted (and tog
 - `~/.cache/opencode` - installed git plugins (e.g. the `superpowers` plugin npm-installed from a `git+https://...` spec) and other cache. Mounted read/write at `${SANDBOX_HOME}/.cache/opencode`; toggle with `opencode.cache_passthrough` / `OPENCODE_CACHE_PASSTHROUGH`; custom host path via `opencode.cache_dir` / `OPENCODE_CACHE_DIR`. Without this, a git plugin that falls back to `git clone` re-installs from scratch in each session (the sandbox home is ephemeral for fresh installs) instead of reusing the installed copy.
 - `${XDG_STATE_HOME:-~/.local/state}/opencode` - per-user locks, prompt-input history, model preference, TUI tabs, and service metadata. Mounted read/write at `${SANDBOX_HOME}/.local/state/opencode`; toggle with `opencode.state_passthrough` / `OPENCODE_STATE_PASSTHROUGH`; custom host path via `opencode.state_dir` / `OPENCODE_STATE_DIR`. The mount is applied after bwrap's home layer, so it also wins under `--read-home`, and it replaces Docker's copy inside the `ai-agent-home` volume. With the toggle off, bwrap keeps state in its per-workspace home layer and Docker in the volume. Seatbelt has no mount: the host tool always uses the real state path (a custom `state_dir` is honored by pointing `XDG_STATE_HOME` at its parent), so the toggle has no effect there. See [faq.md](faq.md#running-multiple-sessions-at-once) for concurrent-session behavior.
 
-On bwrap/docker, only host directories that already exist are mounted, like config/data/cache (Seatbelt grants its state path even when absent). Because the data directory contains session history, mounting it means sessions started in the sandbox appear on the host (and vice versa). Disable the passthroughs for a clean slate and authenticate with `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, which opencode reads from the environment.
+On bwrap/docker, only host directories that already exist are mounted, like config/data/cache (Seatbelt grants its state path even when absent). Because the data directory contains session history, mounting it means sessions started in the sandbox appear on the host (and vice versa). Disable the passthroughs for a clean slate and authenticate with `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, which opencode reads from the environment. One-off CLI flags are `--no-opencode-config`, `--no-opencode-data`, `--no-opencode-cache`, and `--no-opencode-state`.
 
 ## OpenChamber UI
 
@@ -347,12 +372,12 @@ oc-sandbox openchamber start --server-password-file ~/.secrets/opencode \
 oc-sandbox openchamber stop --tool opencode@2.0.18 ~/project
 ```
 
-- `openchamber.bin` / `SANDBOX_OPENCHAMBER_BIN` (default: `openchamber`) - the UI binary, resolved on `PATH` (an absolute path is accepted).
-- `openchamber.mode` / `SANDBOX_OPENCHAMBER_MODE` (default: `auto`; also `--openchamber-mode <auto|cli|app>`) - which UI to run. `cli` uses the `openchamber` binary. `app` uses the macOS desktop app (`/Applications/OpenChamber.app/Contents/MacOS/OpenChamber`, overridable with `openchamber.app` / `SANDBOX_OPENCHAMBER_APP`). `auto` uses the CLI when it is installed and falls back to the app on macOS, printing a warning that names the switch. `app` is refused on other platforms, and `cli` fails if the binary is missing.
+- `openchamber.bin` / `SANDBOX_OPENCHAMBER_BIN` (default: `openchamber`; also `--openchamber-bin <PATH>`) - the UI binary, resolved on `PATH` (an absolute path is accepted).
+- `openchamber.mode` / `SANDBOX_OPENCHAMBER_MODE` (default: `auto`; also `--openchamber-mode <auto|cli|app>`) - which UI to run. `cli` uses the `openchamber` binary. `app` uses the macOS desktop app (`/Applications/OpenChamber.app/Contents/MacOS/OpenChamber`, overridable with `openchamber.app` / `SANDBOX_OPENCHAMBER_APP` or `--openchamber-app <PATH>`). `auto` uses the CLI when it is installed and falls back to the app on macOS, printing a warning that names the switch. `app` is refused on other platforms, and `cli` fails if the binary is missing.
 - In app mode the desktop app picks the UI port and bind itself, so `--ui-port` / `--ui-host` and `openchamber.ui_port` / `openchamber.ui_host` do not apply there; the launcher reports the URL it reads back from `~/Library/Logs/OpenChamber/main.log`. Both modes launch the UI attached to the sandboxed server (`OPENCODE_HOST` + `OPENCODE_SKIP_START`), so the agent stays sandboxed either way.
 - `openchamber.ui_port` / `SANDBOX_OPENCHAMBER_UI_PORT` (default: unset) - the UI port; also `--ui-port`. Unset, OpenChamber uses 3000 or the next free port and the launcher reports the actual port. Set explicitly, an occupied port is an error.
 - `openchamber.ui_host` / `SANDBOX_OPENCHAMBER_UI_HOST` (default: `all`, i.e. `0.0.0.0`) - the UI bind address; also `--ui-host <all|lo|ADDRESS>`. The UI uses the password below; `--ui-host lo` keeps it loopback-only.
-- `openchamber.data_dir` / `SANDBOX_OPENCHAMBER_DATA_DIR` (default: OpenChamber's own default, `~/.config/openchamber`) - the UI's data directory. Sharing the default means the sandboxed UI shares projects, model settings (including TypeSafe/classification and protection settings), and the session list with any other OpenChamber instance on the host; a separate directory gives per-instance isolation at the cost of re-configuring each.
+- `openchamber.data_dir` / `SANDBOX_OPENCHAMBER_DATA_DIR` (default: OpenChamber's own default, `~/.config/openchamber`; also `--openchamber-data-dir <DIR>`) - the UI's data directory. Sharing the default means the sandboxed UI shares projects, model settings (including TypeSafe/classification and protection settings), and the session list with any other OpenChamber instance on the host; a separate directory gives per-instance isolation at the cost of re-configuring each.
 - **Passwords** - the server password is `OPENCODE_PASSWORD` (v2 reads it first and falls back to `OPENCODE_SERVER_PASSWORD`, which is what v1 reads) or a file given with `--server-password-file <FILE>`, and the UI password is `OPENCHAMBER_UI_PASSWORD` (OpenChamber's own env var) or `--ui-password-file <FILE>`; there is no config key, and neither value is accepted directly on the command line. When unset, `oc-sandbox openchamber start` falls back to an insecure default (`opencode` for the server, `openchamber` for the UI), **prints it, and warns** - enough to try it out, but set your own for anything exposed. (`oc-sandbox serve start` still requires a server password.) When `start` reuses a server that is already running, the UI is given the password that server was started with (its recorded state, or the container environment), so a different value in the current shell cannot lock the UI out.
 - The sandboxed server's bind uses `--port` / `--hostname` (and `serve`'s config), not the openchamber knobs.
 - `--keep-server` (openchamber stop only) stops the UI but leaves the sandboxed server running.
@@ -425,7 +450,7 @@ The environment override is `SANDBOX_EXTRA_MOUNTS` (newline-separated specs, sam
 SANDBOX_EXTRA_MOUNTS=$'~/.config/cc-switch\n~/.cache/npm:/home/user/.cache/npm:rw' ai-sandbox
 ```
 
-`mounts.enabled: false` (or `SANDBOX_EXTRA_MOUNTS_ENABLED=false`) is the master switch: it ignores **all** extra and auto mounts.
+`mounts.enabled: false` (or `SANDBOX_EXTRA_MOUNTS_ENABLED=false`, or CLI `--no-mounts`) is the master switch: it ignores **all** extra and auto mounts.
 
 The CLI equivalent is a repeatable `--mount SPEC` flag with the same grammar, handy for a one-off directory without editing config:
 
@@ -433,7 +458,7 @@ The CLI equivalent is a repeatable `--mount SPEC` flag with the same grammar, ha
 ai-sandbox --mount ~/.config/cc-switch --mount ~/.cache/npm:rw ~/my-project
 ```
 
-`--mount` specs are appended after the config/env list, so a CLI spec wins on same-path overlap, and they honor the same `mounts.enabled` master switch: when mounts are disabled a `--mount` is ignored with a warning rather than silently dropped.
+`--mount` specs are appended after the config/env list, so a CLI spec wins on same-path overlap, and they honor the same `mounts.enabled` / `--no-mounts` master switch: when mounts are disabled a `--mount` is ignored with a warning rather than silently dropped.
 
 **Notes:**
 - Extra mounts are read-only by default. This differs from the tool-config passthroughs (`.claude`, `.codex`, ...), which mount read/write by default — those are trusted, well-known paths, whereas extra mounts are arbitrary and opt-in.
@@ -455,7 +480,7 @@ mounts:
     mode: rw            # ro|rw, default: rw
 ```
 
-- **`enabled`** *(default `true`)* — mount the curated catalog. Set it to `false` to keep these caches separate from the host. Environment override: `SANDBOX_LANGUAGE_CACHES_ENABLED`.
+- **`enabled`** *(default `true`)* — mount the curated catalog. Set it to `false` to keep these caches separate from the host. Environment override: `SANDBOX_LANGUAGE_CACHES_ENABLED`; CLI `--no-language-caches`.
 - **`mode`** *(default `rw`)* — `rw` lets installs in the sandbox populate and update the host cache; `ro` reuses existing entries without allowing writes (some package managers fail or fall back to re-downloading when their cache is read-only). Environment override: `SANDBOX_LANGUAGE_CACHES_MODE`; an invalid value warns and falls back to `ro`.
 
 Only host directories that **already exist** are mounted; the launcher never creates them (a missing tool has nothing to share, and a bind mount of a missing path would make Docker create a root-owned stub). A host-side directory is mounted at the matching location in the sandbox home on Docker (for example host `~/.npm` → `${SANDBOX_HOME}/.npm`), and at its real host path under bwrap/Seatbelt, which use the host's own toolchain.
@@ -475,7 +500,7 @@ mounts:
     mode: rw            # ro|rw, default: rw
 ```
 
-- **`enabled`** *(default `true`)* — enable Android auto-detection. Hosts without Android tooling see no change because only existing directories are mounted. Environment override: `SANDBOX_ANDROID_ENABLED`.
+- **`enabled`** *(default `true`)* — enable Android auto-detection. Hosts without Android tooling see no change because only existing directories are mounted. Environment override: `SANDBOX_ANDROID_ENABLED`; CLI `--no-android`.
 - **`mode`** *(default `rw`)* — `rw` lets `sdkmanager`/Gradle install missing SDK/NDK components from inside the sandbox and update the shared tooling dirs; `ro` reuses the host's existing installation without allowing writes. Environment override: `SANDBOX_ANDROID_MODE`; an invalid value warns and falls back to `ro`.
 
 The launcher finds the SDK in this order: `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the Android Studio default (`~/Android/Sdk`, or `~/Library/Android/sdk` on macOS), then the common Linux package locations `/opt/android-sdk` and `/usr/lib/android-sdk`. An explicitly set `ANDROID_HOME`/`ANDROID_SDK_ROOT` is authoritative: if it names a missing directory, the launcher does not silently substitute another SDK. The NDK is taken from `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, or `/opt/android-ndk`; an NDK inside the SDK needs no separate mount.
@@ -501,7 +526,7 @@ mounts:
     mode: rw            # ro|rw, default: rw
 ```
 
-- **`enabled`** *(default `false`)* — mount the entire XDG cache root. Because it shares every tool's cache (not just package downloads), it is off by default. Environment override: `SANDBOX_XDG_CACHE_ENABLED`.
+- **`enabled`** *(default `false`)* — mount the entire XDG cache root. Because it shares every tool's cache (not just package downloads), it is off by default. Environment override: `SANDBOX_XDG_CACHE_ENABLED`; CLI `--xdg-cache` / `--no-xdg-cache`.
 - **`mode`** *(default `rw`)* — same meaning as above. Environment override: `SANDBOX_XDG_CACHE_MODE`.
 
 The directory must exist; it is mounted at `${SANDBOX_HOME}/.cache` on Docker (so it appears even when `sandbox.home` differs) and at the real host path under bwrap/Seatbelt. When the cache switches are enabled, the whole XDG root is mounted **first**, then the Android Gradle home, and the language catalog **last**, so every nested language cache keeps its own mode (for example general `rw` with `mounts.language_caches.mode: ro`).
@@ -521,7 +546,7 @@ mounts:
     symlinks: true       # default: config scan on + workspace scan at depth 3 + target mode ro
 ```
 
-- **`git_worktree`** — When the workspace is a *linked git worktree* or a *git submodule*, its `.git` is a file containing a `gitdir: <path>` line pointing to the worktree's git-dir, which lives inside the main worktree / superproject and therefore **outside** the workspace mount. That git-dir (`<repo>/.git/worktrees/<name>`, holding the worktree's `HEAD`/index) only sits on top of the real object store, so the launcher also mounts the **common git dir** (`<repo>/.git`, holding `objects`/`refs`/`config`) and the git-dir itself, both read-write at the same paths, so git works (checkout/status/commit) exactly as on the host. For a *submodule* the git-dir (`<repo>/.git/modules/<name>`) is itself the common dir, so just that one path is mounted. In a normal main-worktree checkout `.git` is already inside the workspace, so nothing is mounted.
+- **`git_worktree`** — When the workspace is a *linked git worktree* or a *git submodule*, its `.git` is a file containing a `gitdir: <path>` line pointing to the worktree's git-dir, which lives inside the main worktree / superproject and therefore **outside** the workspace mount. That git-dir (`<repo>/.git/worktrees/<name>`, holding the worktree's `HEAD`/index) only sits on top of the real object store, so the launcher also mounts the **common git dir** (`<repo>/.git`, holding `objects`/`refs`/`config`) and the git-dir itself, both read-write at the same paths, so git works (checkout/status/commit) exactly as on the host. For a *submodule* the git-dir (`<repo>/.git/modules/<name>`) is itself the common dir, so just that one path is mounted. In a normal main-worktree checkout `.git` is already inside the workspace, so nothing is mounted. Disable with `--no-git-worktree`.
 - **`symlinks`** — A bind mount keeps any symlink it contains as an *unresolved* symlink inside the container, so a link whose target lies outside the mounted root dangles. The launcher mounts each such out-of-root target at its own path so the link resolves as on the host. Targets are mounted **read-only by default**; set the target mode to `rw` with `mounts.auto.symlinks.mode: rw` (or per extra mount with `symlinks_mode: rw`) to make all discovered targets writable. Under Seatbelt, an `rw` target becomes a write grant (and a `ro` target adds no rule because reads are open). Targets that are already visible in the sandbox are skipped: a root mounted whole (tool config dir, workspace, extra mount, auto-mounted cache), and under bwrap its system roots (`/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`, `/opt`, `/nix`) plus the real `$HOME` with `--read-home`. Skipping a system-root target also avoids a hard failure: bwrap refuses to bind over a destination that is a symlink there, e.g. a Python venv's `.venv/bin/python3 -> /usr/bin/python3`. Two sub-scans share this behavior and are gated independently:
 
   - **`config`** *(default `true`)* — the original behavior. Scans the selected tool's mounted config dir(s) (`~/.claude`, `~/.codex`, `~/.config/opencode`, `~/.local/share/opencode` — only those whose passthrough is enabled) for symlinks whose canonical target is not already visible in the sandbox, so e.g. a skill shared from `~/code/myskill` (not under `~/.claude`) resolves instead of dangling.
@@ -538,7 +563,7 @@ mounts:
   | `symlinks: N` | config on + workspace depth `N` (`0` = workspace off, config stays on) |
   | `symlinks: {config: <bool>, workspace: <true\|false\|N>, mode: <ro\|rw>}` | per-knob; `workspace: true` = default depth, `false` = `0` = off; `mode` defaults to `ro` |
 
-Environment overrides follow normal precedence and stay flat: `SANDBOX_AUTO_GIT_WORKTREE` (bool) for git worktrees; `SANDBOX_AUTO_SYMLINKS` (bool or int — the `true|false|N` shorthand, which keeps the old boolean's meaning) plus `SANDBOX_AUTO_SYMLINKS_CONFIG` (bool), `SANDBOX_AUTO_SYMLINKS_DEPTH` (int), and `SANDBOX_AUTO_SYMLINKS_MODE` (`ro|rw`; invalid warns and falls back to `ro`) for the individual knobs, the specific ones winning over the shorthand. The CLI flag `--auto-symlinks-mode <ro|rw>` (accepted by both `ai-sandbox` and `oc-sandbox`) overrides the env var and config for the global target mode. The master `mounts.enabled` / `SANDBOX_EXTRA_MOUNTS_ENABLED` switch disables **all** extra and auto mounts.
+Environment overrides follow normal precedence and stay flat: `SANDBOX_AUTO_GIT_WORKTREE` (bool) for git worktrees; `SANDBOX_AUTO_SYMLINKS` (bool or int — the `true|false|N` shorthand, which keeps the old boolean's meaning) plus `SANDBOX_AUTO_SYMLINKS_CONFIG` (bool), `SANDBOX_AUTO_SYMLINKS_DEPTH` (int), and `SANDBOX_AUTO_SYMLINKS_MODE` (`ro|rw`; invalid warns and falls back to `ro`) for the individual knobs, the specific ones winning over the shorthand. The CLI flag `--auto-symlinks-mode <ro|rw>` (accepted by both `ai-sandbox` and `oc-sandbox`) overrides the env var and config for the global target mode. `--no-auto-symlinks` disables both symlink scans for one invocation regardless of env/config. The master `mounts.enabled` / `SANDBOX_EXTRA_MOUNTS_ENABLED` / `--no-mounts` switch disables **all** extra and auto mounts.
 
 ## Browser (automation of a visible host browser)
 
@@ -550,7 +575,7 @@ browser:
   mcp_url: http://localhost:8931/mcp  # default: http://localhost:8931/mcp
 ```
 
-The environment overrides are `SANDBOX_BROWSER_ENABLED` and `SANDBOX_BROWSER_MCP_URL`, following the normal precedence: environment override > workspace config > user config > default.
+The environment overrides are `SANDBOX_BROWSER_ENABLED` and `SANDBOX_BROWSER_MCP_URL`, following the normal precedence: CLI > environment override > workspace config > user config > default. For one-off use, pass `--browser` (or `--no-browser`) and `--browser-url <URL>`.
 
 ### Setup
 
@@ -644,7 +669,7 @@ The preset selects a named set of relaxations applied on top of the built-in str
 
 Remote operations and ref rewriting stay blocked in every preset: `push`, `reset`, `checkout -B`, `switch -C`/`--force-create`, `branch -f` (force-move), and the plumbing commands. History-rewriting `rebase` is blocked in `strict` and `daily`, and allowed only by `relaxed`. An unknown preset name falls back to `strict` (no relaxations) as a fail-safe.
 
-The preset is selectable per repo (`git.policy.preset`), per invocation (`SANDBOX_GIT_PRESET` env var), or via CLI (`--git-preset`).
+The preset is selectable per repo (`git.policy.preset`), per invocation (`SANDBOX_GIT_PRESET` env var), or via CLI (`--git-preset`). Repeatable CLI flags `--git-allow <ERE>` and `--git-block <ERE>` append one-off regex rules to the effective `git.policy.allow` / `git.policy.block` lists; allow rules still take precedence over block rules.
 
 Patterns are extended regex (ERE), matched against the git subcommand + args (global flags like `-C` are stripped first). Substring match by default; use `^` and `$` to anchor.
 
