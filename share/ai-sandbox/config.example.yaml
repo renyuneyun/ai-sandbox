@@ -257,6 +257,12 @@ mounts:
   # dir), but only when Android tooling was detected and mode is rw. mode: rw
   # (default) lets sdkmanager/Gradle install missing SDK packages from inside;
   # ro reuses the host SDK read-only.
+  # The emulator console auth token is shared too (a single file, when it
+  # exists): the emulator reads $HOME/.emulator_console_auth_token while `adb
+  # emu ...` reads the same name from the sandbox HOME, so without the mount a
+  # sandboxed `adb emu kill` fails with "missing authentication token". The
+  # file appears when the emulator first boots; only the file is shared, never
+  # the whole host home. Seatbelt grants the file for writing under mode rw.
   # Env overrides: SANDBOX_ANDROID_ENABLED (bool), SANDBOX_ANDROID_MODE (ro|rw).
   # android:
   #   enabled: true

@@ -145,6 +145,11 @@ grep -qF "(subpath \"$(host_canonicalize_path "$HOME_DIR/.konan")\")" "$TMP/andr
 grep -qF "(subpath \"$(host_canonicalize_path "$HOME_DIR/Library/Caches/TemporaryItems")\")" "$TMP/android.sb" &&
   ok "seatbelt android passthrough grants the emulator temp dir rw" ||
   bad "seatbelt android passthrough emulator temp dir grant"
+# The emulator console token lives in the real home; it is granted as a literal
+# (a file may be created on first use, and a rotated token stays writable).
+grep -qF "(literal \"$(host_canonicalize_path "$HOME_DIR/.emulator_console_auth_token")\")" "$TMP/android.sb" &&
+  ok "seatbelt android passthrough grants the emulator console token literally" ||
+  bad "seatbelt android passthrough emulator console token grant"
 ANDROID_ENV_JOINED="$(printf '<%s>' "${AUTO_ENV_ARGS[@]}")"
 [[ "$ANDROID_ENV_JOINED" == *"<ANDROID_HOME=$HOME_DIR/Library/Android/sdk>"* ]] &&
   ok "seatbelt android passthrough records the detected SDK path" ||
